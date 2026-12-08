@@ -2,6 +2,44 @@
 
 Every version of Atelier IDE. The entries come from the files of `.changeset/` (see [Versions & releases](https://atelier-ide-org.github.io/docs/contributing/releases)).
 
+## 0.7.0 (2026-12-08)
+
+### Breaking Changes
+
+#### La couleur du projet sur toute la fenêtre, une couleur et une icône au choix
+
+Le halo de la couleur du projet ne s'arrête plus à la barre du haut : il part du coin en haut à gauche et s'étend derrière toute la fenêtre, comme dans IntelliJ. Sur ce fond, le survol des menus (**Fichier**, **Édition**…) et des boutons à icône est un voile translucide au lieu d'un aplat, et les séparateurs des menus déroulants se voient enfin.
+
+Dans **Paramètres › Apparence**, chaque projet choisit sa couleur (huit couleurs proposées, une couleur libre, ou **Automatique**) et son icône : une image SVG, PNG, JPEG, WebP ou BMP, ramenée d'elle-même à 256 pixels. Les deux sont enregistrées dans le dossier `.atelier` du projet, donc partagées avec l'équipe, et se retrouvent dans la liste des projets.
+
+### Features
+
+#### Se connecter à GitHub et cloner un de ses dépôts
+
+La fenêtre **Cloner un dépôt** a une partie GitHub. **Se connecter à GitHub** lance la connexion de la CLI GitHub (`gh`) : l'IDE affiche le code à saisir sur la page que GitHub ouvre dans le navigateur, puis fait de `gh` le fournisseur d'identifiants de Git pour github.com (`gh auth setup-git`), pour que les dépôts privés se clonent sans mot de passe.
+
+Une fois connecté, la fenêtre liste les dépôts du compte, les derniers poussés d'abord, avec un champ pour chercher : un clic sur un dépôt remplit son URL.
+
+#### Les détails d'un dossier, et les projets récents dans la barre des tâches de Windows
+
+Dans l'arbre du projet, un dossier déplié a maintenant l'icône d'un dossier ouvert. **Afficher les détails**, dans le menu contextuel d'un dossier ou par le bouton de sa ligne quand il est sélectionné, donne son emplacement, le nombre de fichiers et de dossiers qu'il contient et la place qu'il occupe ; le calcul se fait en arrière-plan.
+
+Sous Windows, les projets récents apparaissent dans la liste de l'IDE : clic droit sur son bouton dans la barre des tâches, ou à droite de son nom dans la recherche du menu Démarrer.
+
+#### Des boutons de fenêtres d'outils que l'on place où l'on veut
+
+Les boutons des barres latérales se déplacent : on les glisse à gauche ou à droite, en haut ou en bas, ou on passe par **Déplacer vers** dans leur menu contextuel. Une fenêtre d'outils s'ouvre du côté où se trouve son bouton : **Traductions** glissé en haut à droite s'ouvre dans le panneau de droite. Cela vaut aussi pour **Projet**, **Terminal** et **Notifications**.
+
+Le même menu masque un bouton (**Masquer**), le fait revenir (**Boutons des fenêtres d'outils**) et remet tout en place (**Rétablir la disposition par défaut**).
+
+### Fixes
+
+#### L'écran d'accueil ouvre le projet dans sa fenêtre, et ses champs se remplissent
+
+Depuis l'écran d'accueil, **Cloner un dépôt…** ouvrait une fenêtre où l'on ne pouvait rien saisir : le champ de recherche des projets reprenait le clavier à chaque instant. Dans cette fenêtre comme dans **Nouveau tag**, le premier champ ne reprend plus non plus le clavier aux suivants.
+
+Choisir un projet sur l'écran d'accueil l'ouvre dans une nouvelle fenêtre et ferme celle de l'accueil, au lieu de redimensionner et de remplir la même fenêtre, ce qui la faisait clignoter.
+
 ## 0.6.1 (2026-11-28)
 
 ### Fixes
