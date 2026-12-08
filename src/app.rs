@@ -16,11 +16,11 @@ use eframe::egui::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -29,6 +29,7 @@ use std::{
 mod bookmarks;
 mod disk_watch;
 mod file_index;
+mod folder_details;
 mod fonts_page;
 mod groups;
 mod history;
@@ -41,6 +42,7 @@ mod reformat;
 mod run_configs;
 mod settings_page;
 mod split;
+mod stripe;
 mod symbols;
 mod terminal_windows;
 use crate::editor::FormatRequest;
@@ -275,6 +277,8 @@ struct Settings {
     language: Option<String>,
     /// The last window closed was maximized: the next one opens maximized.
     window_maximized: bool,
+    /// The buttons of the tool windows the user moved or hid (see `stripe`).
+    stripes: stripe::Layout,
 }
 
 /// How long a jump to a file that is not open waits for it to be read, before leaving it to
@@ -674,6 +678,8 @@ pub struct Ide {
     palette_text: Option<PaletteText>,
     new_name: String,
     tree_dialog: Option<TreeDialog>,
+    /// The recent projects last given to the Jump List of Windows.
+    jump_list: Vec<PathBuf>,
     /// File or folder dragged in the tree, and the folder it is over (this frame, last frame).
     tree_drag: Option<PathBuf>,
     tree_drop: Option<PathBuf>,
@@ -727,6 +733,12 @@ pub struct Ide {
     /// Tool window that has the focus (blue stripe button); None for the editor.
     focus: Option<&'static str>,
     panel_rects: Vec<(Option<&'static str>, Rect)>,
+    /// The button of a stripe being dragged to another place.
+    stripe_drag: Option<&'static ToolWindow>,
+    /// The buttons of the stripes drawn this frame: their group, their tool window, their place.
+    stripe_rects: Vec<(stripe::Slot, &'static str, Rect)>,
+    /// The left stripe and the right one, as drawn this frame.
+    stripe_areas: [Option<Rect>; 2],
     shift_down: bool,
     last_shift: Option<Instant>,
     /// Source editor scroll position (0 to 1), and its last change for the preview to follow.
@@ -775,11 +787,97 @@ fn initials(name: &str) -> String {
     letters.to_uppercase()
 }
 
-fn project_color(name: &str) -> Color32 {
-    let hash = name
+/// What a project chose for its look in its `.atelier` folder.
+#[derive(Clone, Default)]
+struct ProjectLook {
+    /// `"color": "#3F7FE0"` of `.atelier/config.json`.
+    color: Option<[u8; 3]>,
+    /// The address of `.atelier/icon.svg` or `.atelier/icon.png`, for the image loaders.
+    icon: Option<String>,
+}
+
+/// The look of each project, and when it was read.
+static PROJECT_LOOKS: Mutex<Option<HashMap<PathBuf, (Instant, ProjectLook)>>> = Mutex::new(None);
+
+/// Asked every frame: the folder is read once a second at most, so a color written by hand or an
+/// icon dropped in `.atelier` shows without reopening the project.
+fn project_look(path: &Path) -> ProjectLook {
+    const KEPT: Duration = Duration::from_secs(1);
+    let mut read = PROJECT_LOOKS.lock().unwrap_or_else(|e| e.into_inner());
+    let read = read.get_or_insert_with(HashMap::new);
+    match read.get(path) {
+        Some((at, look)) if at.elapsed() < KEPT => look.clone(),
+        _ => {
+            let look = ProjectLook {
+                color: crate::atelier::color(path),
+                icon: crate::atelier::icon(path).map(|file| icon_uri(&file)),
+            };
+            read.insert(path.to_path_buf(), (Instant::now(), look.clone()));
+            look
+        }
+    }
+}
+
+fn icon_uri(file: &Path) -> String {
+    let file = project::simplify(file).display().to_string();
+    format!("file://{}", file.replace('\\', "/"))
+}
+
+/// The look of a project changed here: read again, and its icon drawn again.
+fn forget_project_look(ctx: &egui::Context, path: &Path) {
+    let folder = crate::atelier::dir(path);
+    for name in crate::atelier::ICONS {
+        ctx.forget_image(&icon_uri(&folder.join(name)));
+    }
+    let mut read = PROJECT_LOOKS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(read) = read.as_mut() {
+        read.remove(path);
+    }
+}
+
+/// The color of a project: the one it chose, else one picked from its name.
+fn project_color(path: &Path) -> Color32 {
+    if let Some([r, g, b]) = project_look(path).color {
+        return Color32::from_rgb(r, g, b);
+    }
+    let hash = project::display_name(path)
         .bytes()
         .fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
     PROJECT_COLORS[hash as usize % PROJECT_COLORS.len()]
+}
+
+/// The badge of a project: its icon when it has one, else its initials on `color`.
+fn paint_project_badge(
+    ui: &egui::Ui,
+    path: &Path,
+    name: &str,
+    badge: Rect,
+    radius: f32,
+    font: f32,
+    color: Color32,
+) {
+    if let Some(icon) = project_look(path).icon {
+        let image = egui::Image::new(icon).corner_radius(radius);
+        // Fitted in the badge with its proportions, whatever its size. A file that is not a
+        // picture leaves the initials.
+        if let Ok(texture) = image.load_for_size(ui.ctx(), badge.size()) {
+            let size = texture.size().filter(|size| size.x > 0.0 && size.y > 0.0);
+            let fitted = size.map_or(badge, |size| {
+                let scale = (badge.width() / size.x).min(badge.height() / size.y);
+                Rect::from_center_size(badge.center(), size * scale)
+            });
+            image.paint_at(ui, fitted);
+            return;
+        }
+    }
+    ui.painter().rect_filled(badge, radius, color);
+    ui.painter().text(
+        badge.center(),
+        Align2::CENTER_CENTER,
+        initials(name),
+        ui::semibold(font),
+        Color32::WHITE,
+    );
 }
 
 fn ago(at: Instant) -> String {
@@ -825,6 +923,9 @@ fn menu_popup_style(t: ui::Theme) -> impl Fn(&mut egui::Style) + Send + Sync + '
         style.spacing.icon_spacing = 8.0;
         style.spacing.item_spacing.x = 8.0;
         let widgets = &mut style.visuals.widgets;
+        // The separators: the color of the theme for them is the background of a popup, or
+        // close to it.
+        widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, t.border);
         for state in [&mut widgets.hovered, &mut widgets.open, &mut widgets.active] {
             state.weak_bg_fill = hover;
             state.bg_fill = hover;
@@ -962,6 +1063,7 @@ impl Ide {
             inspection: None,
             new_name: String::new(),
             tree_dialog: None,
+            jump_list: Vec::new(),
             tree_drag: None,
             dragged_out: None,
             tree_drop: None,
@@ -994,6 +1096,9 @@ impl Ide {
             bottom_tool: None,
             focus: None,
             panel_rects: Vec::new(),
+            stripe_drag: None,
+            stripe_rects: Vec::new(),
+            stripe_areas: [None; 2],
             shift_down: false,
             last_shift: None,
             editor_scroll: 0.0,
@@ -1448,7 +1553,7 @@ impl Ide {
         }
     }
     /// Each project window is its own process, as IntelliJ on Windows.
-    fn open_window(&mut self, path: PathBuf) {
+    fn open_window(&mut self, path: PathBuf) -> bool {
         let result = std::env::current_exe().and_then(|exe| {
             // Detached: closing this window, or what started it, leaves the new one open.
             crate::window::spawn_detached(
@@ -1464,8 +1569,12 @@ impl Ide {
             Ok(_) => {
                 self.remember(&path);
                 self.status = trf!("project_opened_new_window", path = path.display());
+                true
             }
-            Err(e) => self.status = trf!("error_cannot_open_new_window", e = e),
+            Err(e) => {
+                self.status = trf!("error_cannot_open_new_window", e = e);
+                false
+            }
         }
     }
     /// Remembers whether the window is maximized, for the next one, and keeps its taskbar
@@ -2078,7 +2187,7 @@ impl Ide {
             2 => {
                 self.save_all();
             }
-            3 => self.set_terminal(!self.show_terminal),
+            3 => self.toggle_tool(&TERMINAL_TOOL),
             4 => self.open_settings(Page::Appearance),
             5 => self.open_settings(Page::Plugins),
             6 => self.run_file(),
@@ -2088,7 +2197,7 @@ impl Ide {
             }
             8 => self.choose_project(true),
             9 => self.show_new_file = true,
-            10 => self.show_notifications = !self.show_notifications,
+            10 => self.toggle_tool(&NOTIFICATIONS_TOOL),
             11 => self.reformat_code(),
             12 => self.reformat(FormatRequest {
                 imports_only: true,
@@ -2217,7 +2326,7 @@ impl Ide {
             self.open_palette_as(PaletteMode::Line);
         }
         if pressed(command, Key::Backtick) || pressed(Modifiers::ALT, Key::F12) {
-            self.set_terminal(!self.show_terminal);
+            self.toggle_tool(&TERMINAL_TOOL);
         }
         if pressed(Modifiers::ALT, Key::Num1) {
             self.toggle_tool(&PROJECT_TOOL);
@@ -2260,14 +2369,55 @@ impl Ide {
 
     // ---- Title bar ----------------------------------------------------------------------
 
+    fn project_name(&self) -> String {
+        self.root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Atelier".into())
+    }
+
+    /// The background of the whole window, under the title bar, the stripes, the status bar
+    /// and the gaps between the islands: the frame color, and a glow of the project color that
+    /// spreads from the top left corner, as in IntelliJ.
+    fn backdrop(&self, ui: &egui::Ui) {
+        /// Radii of the glow, in points.
+        const SIZE: egui::Vec2 = vec2(1100.0, 560.0);
+        const RINGS: u32 = 16;
+        const SEGMENTS: u32 = 24;
+        let rect = ui.ctx().content_rect();
+        let painter = ui.painter().with_clip_rect(rect);
+        painter.rect_filled(rect, 0.0, self.theme(ui.ctx()).frame);
+        let color = project_color(&self.root);
+        // The quarter of an ellipse centered on the corner: rings of vertices, fading outwards.
+        let mut mesh = egui::Mesh::default();
+        for ring in 0..=RINGS {
+            let t = ring as f32 / RINGS as f32;
+            let color = color.gamma_multiply(0.24 * (1.0 - t).powi(2));
+            for segment in 0..=SEGMENTS {
+                let angle = segment as f32 / SEGMENTS as f32 * std::f32::consts::FRAC_PI_2;
+                let offset = vec2(angle.cos() * SIZE.x, angle.sin() * SIZE.y) * t;
+                mesh.colored_vertex(rect.min + offset, color);
+            }
+        }
+        let row = SEGMENTS + 1;
+        for ring in 0..RINGS {
+            for segment in 0..SEGMENTS {
+                let (a, b) = (ring * row + segment, (ring + 1) * row + segment);
+                mesh.add_triangle(a, b, b + 1);
+                mesh.add_triangle(a, b + 1, a + 1);
+            }
+        }
+        painter.add(egui::Shape::mesh(mesh));
+    }
+
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         let ctx = &ui.ctx().clone();
-        let t = self.theme(ctx);
         egui::Panel::top("toolbar")
             .exact_size(TITLE_HEIGHT)
-            .frame(egui::Frame::new().fill(t.frame))
+            .frame(egui::Frame::new())
             .show_separator_line(false)
             .show(ui, |ui| {
+                ui::over_backdrop(ui);
                 let bar_rect = ui.max_rect();
                 // Empty areas of the bar move the window; widgets added afterwards take priority.
                 let bar = ui.interact(
@@ -2281,27 +2431,8 @@ impl Ide {
                 } else if bar.drag_started_by(egui::PointerButton::Primary) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
-                let name = self
-                    .root
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "Atelier".into());
-                let color = project_color(&name);
-                // Project color fading over the left of the bar, as in IntelliJ.
-                let mut mesh = egui::Mesh::default();
-                let fade = Rect::from_min_size(bar_rect.min, vec2(620.0, bar_rect.height()));
-                let (from, to) = (color.gamma_multiply(0.24), Color32::TRANSPARENT);
-                for (pos, color) in [
-                    (fade.left_top(), from),
-                    (fade.right_top(), to),
-                    (fade.right_bottom(), to),
-                    (fade.left_bottom(), from),
-                ] {
-                    mesh.colored_vertex(pos, color);
-                }
-                mesh.add_triangle(0, 1, 2);
-                mesh.add_triangle(0, 2, 3);
-                ui.painter().add(egui::Shape::mesh(mesh));
+                let name = self.project_name();
+                let color = project_color(&self.root);
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     // The logo lines up with the tool window icons of the stripe below it.
@@ -2391,15 +2522,14 @@ impl Ide {
             style.spacing.interact_size.y = ui::BUTTON;
             style.spacing.item_spacing.x = 2.0;
             let widgets = &mut style.visuals.widgets;
-            // Clearly lighter than the bar in a dark theme: its own hover color barely shows.
-            let (hover, open) = if t.dark {
-                (
-                    t.frame.lerp_to_gamma(Color32::WHITE, 0.12),
-                    t.frame.lerp_to_gamma(Color32::WHITE, 0.17),
-                )
+            // A veil over the bar, not a color of its own: the glow of the project shows
+            // through. Clearly lighter than the bar in a dark theme, darker in a light one.
+            let veil = if t.dark {
+                Color32::WHITE
             } else {
-                (t.pressed, t.pressed)
+                Color32::BLACK
             };
+            let (hover, open) = (veil.gamma_multiply(0.12), veil.gamma_multiply(0.17));
             for (state, fill) in [
                 (&mut widgets.hovered, hover),
                 (&mut widgets.open, open),
@@ -2668,7 +2798,7 @@ impl Ide {
                 ui.close();
             }
             if item(ui, "notifications", "Notifications", "") {
-                self.show_notifications = !self.show_notifications;
+                self.toggle_tool(&NOTIFICATIONS_TOOL);
                 ui.close();
             }
         });
@@ -2733,14 +2863,7 @@ impl Ide {
             pos2(rect.left() + 8.0, rect.center().y - 10.0),
             vec2(20.0, 20.0),
         );
-        ui.painter().rect_filled(badge, 4.0, color);
-        ui.painter().text(
-            badge.center(),
-            Align2::CENTER_CENTER,
-            initials(name),
-            ui::semibold(10.5),
-            Color32::WHITE,
-        );
+        paint_project_badge(ui, &self.root, name, badge, 4.0, 10.5, color);
         let x = badge.right() + 8.0;
         ui.painter().galley(
             pos2(x, rect.center().y - galley.size().y / 2.0),
@@ -2875,18 +2998,11 @@ impl Ide {
             vec2(24.0, 24.0),
         );
         let color = if exists {
-            project_color(&name)
+            project_color(path)
         } else {
             t.text_disabled
         };
-        ui.painter().rect_filled(badge, 5.0, color);
-        ui.painter().text(
-            badge.center(),
-            Align2::CENTER_CENTER,
-            initials(&name),
-            ui::semibold(10.0),
-            Color32::WHITE,
-        );
+        paint_project_badge(ui, path, &name, badge, 5.0, 10.0, color);
         let x = badge.right() + 10.0;
         let max = rect.right() - 4.0 - PROJECT_ROW_PAD - x;
         let main = if exists { t.text } else { t.text_disabled };
@@ -2940,15 +3056,21 @@ impl Ide {
     /// regular close request, so unsaved changes are still confirmed.
     fn window_controls(&self, ui: &mut egui::Ui, maximized: bool) {
         let ctx = ui.ctx().clone();
-        let t = self.theme(&ctx);
         let size = vec2(46.0, TITLE_HEIGHT);
         ui.spacing_mut().item_spacing.x = 0.0;
         let control = |ui: &mut egui::Ui, icon: &str, close: bool, tooltip: &str| {
             let (rect, response) = ui.allocate_exact_size(size, Sense::click());
             let hovered = response.hovered();
             if hovered {
-                ui.painter()
-                    .rect_filled(rect, 0.0, if close { CLOSE_HOVER } else { t.hover });
+                ui.painter().rect_filled(
+                    rect,
+                    0.0,
+                    if close {
+                        CLOSE_HOVER
+                    } else {
+                        ui::flat_fills(ui).hover
+                    },
+                );
             }
             let image = if close && hovered {
                 egui::Image::new(ui::icon_on_accent(icon))
@@ -3016,100 +3138,7 @@ impl Ide {
     }
 
     fn tool_visible(&self, tool: &ToolWindow) -> bool {
-        match tool.id {
-            "project" => self.show_project && self.left_tool.is_none(),
-            "terminal" => self.show_terminal && self.bottom_tool.is_none(),
-            "notifications" => self.show_notifications && self.right_tool.is_none(),
-            _ => self.tool_open(tool),
-        }
-    }
-
-    fn stripe(&mut self, ui: &mut egui::Ui, side: Dock) {
-        let ctx = &ui.ctx().clone();
-        let t = self.theme(ctx);
-        let panel = match side {
-            Dock::Right => egui::Panel::right("stripe_right"),
-            _ => egui::Panel::left("stripe_left"),
-        };
-        panel
-            .exact_size(STRIPE_WIDTH)
-            .resizable(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(t.frame)
-                    .inner_margin(Margin::symmetric(5, 6)),
-            )
-            .show_separator_line(false)
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
-                let tools = self.all_tools();
-                let top: Vec<_> = tools
-                    .iter()
-                    .copied()
-                    .filter(|t| {
-                        t.dock
-                            == if side == Dock::Right {
-                                Dock::Right
-                            } else {
-                                Dock::Left
-                            }
-                    })
-                    .collect();
-                for tool in top {
-                    if self.stripe_button(ui, tool) {
-                        self.toggle_tool(tool);
-                    }
-                }
-                if side == Dock::Right {
-                    return;
-                }
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-                    ui.add_space(2.0);
-                    let bottom: Vec<_> = tools
-                        .iter()
-                        .copied()
-                        .filter(|t| t.dock == Dock::Bottom)
-                        .collect();
-                    for tool in bottom.into_iter().rev() {
-                        if self.stripe_button(ui, tool) {
-                            self.toggle_tool(tool);
-                        }
-                    }
-                });
-            });
-    }
-
-    fn stripe_button(&self, ui: &mut egui::Ui, tool: &'static ToolWindow) -> bool {
-        let t = self.theme(ui.ctx());
-        let open = self.tool_visible(tool);
-        let focused = open && self.focus == Some(tool.id);
-        let (rect, response) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
-        let fill = if focused {
-            t.accent
-        } else if open {
-            t.tool_open
-        } else if response.hovered() {
-            t.hover
-        } else {
-            Color32::TRANSPARENT
-        };
-        ui.painter().rect_filled(rect, 6.0, fill);
-        let image = if focused {
-            egui::Image::new(ui::icon_on_accent(tool.icon))
-        } else {
-            egui::Image::new(ui::icon_source(tool.icon, t.dark))
-        };
-        image.paint_at(ui, Rect::from_center_size(rect.center(), vec2(20.0, 20.0)));
-        let tooltip = if tool.shortcut.is_empty() {
-            tool.title.get().to_string()
-        } else {
-            format!(
-                "{}  {}",
-                tool.title.get(),
-                crate::i18n::shortcut(tool.shortcut)
-            )
-        };
-        response.on_hover_text(tooltip).clicked()
+        (self.dock_content(self.dock_of(tool))).is_some_and(|shown| shown.id == tool.id)
     }
 
     /// Title row of a tool window. Returns true when its hide button was clicked.
@@ -3259,90 +3288,74 @@ impl Ide {
     // ---- Project tool window ------------------------------------------------------------
 
     fn left_panel(&mut self, ui: &mut egui::Ui) {
-        let ctx = &ui.ctx().clone();
-        if let Some(tool) = self.left_tool {
-            let response = egui::Panel::left("tool_left")
-                .default_size(340.0)
-                .size_range(220.0..=760.0)
-                .frame(self.island(ctx))
-                .show_separator_line(false)
-                .show(ui, |ui| self.tool_panel(ui, tool));
-            self.panel_focus(Some(tool.id), response.response.rect);
-            return;
+        self.dock_panel(ui, Dock::Left);
+    }
+
+    /// The project tool window: the tree of the files.
+    fn project_panel(&mut self, ui: &mut egui::Ui) {
+        let hide = self.tool_header(ui, tr!("project"), |ide, ui| {
+            if ui::icon_button(ui, "collapseAll", tr!("collapse_all")).clicked() {
+                ide.expanded = BTreeSet::from([ide.root.clone()]);
+            }
+            if ui::icon_button(ui, "refresh", tr!("refresh_files_plugins")).clicked() {
+                ide.tree.clear();
+                (ide.plugins, ide.plugin_errors) = plugins::load(&ide.root);
+            }
+            if ui::icon_button(ui, "add", tr!("new_file")).clicked() {
+                ide.show_new_file = true;
+            }
+            let graph = ui::icon_button(
+                ui,
+                "graph",
+                if ide.graph.enabled() {
+                    tr!("context_graph_enabled")
+                } else {
+                    tr!("context_graph")
+                },
+            );
+            egui::Popup::menu(&graph)
+                .id(egui::Id::unique("graph_menu"))
+                .show(|ui| ide.graph_menu(ui));
+        });
+        if hide {
+            self.show_project = false;
         }
-        if !self.show_project {
-            return;
-        }
-        let response = egui::Panel::left("project")
-            .default_size(300.0)
-            .size_range(180.0..=600.0)
-            .frame(self.island(ctx))
-            .show_separator_line(false)
+        self.graph_offer(ui);
+        let root = self.root.clone();
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
             .show(ui, |ui| {
-                let hide = self.tool_header(ui, tr!("project"), |ide, ui| {
-                    if ui::icon_button(ui, "collapseAll", tr!("collapse_all")).clicked() {
-                        ide.expanded = BTreeSet::from([ide.root.clone()]);
-                    }
-                    if ui::icon_button(ui, "refresh", tr!("refresh_files_plugins")).clicked() {
-                        ide.tree.clear();
-                        (ide.plugins, ide.plugin_errors) = plugins::load(&ide.root);
-                    }
-                    if ui::icon_button(ui, "add", tr!("new_file")).clicked() {
-                        ide.show_new_file = true;
-                    }
-                    let graph = ui::icon_button(
-                        ui,
-                        "graph",
-                        if ide.graph.enabled() {
-                            tr!("context_graph_enabled")
-                        } else {
-                            tr!("context_graph")
-                        },
-                    );
-                    egui::Popup::menu(&graph)
-                        .id(egui::Id::unique("graph_menu"))
-                        .show(|ui| ide.graph_menu(ui));
-                });
-                if hide {
-                    self.show_project = false;
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let response = self.tree_row(ui, &root, true, 0);
+                if response.clicked() && self.tree_click(ui.ctx(), &root, false) {
+                    self.toggle_folder(&root);
                 }
-                self.graph_offer(ui);
-                let root = self.root.clone();
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        let response = self.tree_row(ui, &root, true, 0);
-                        if response.clicked() && self.tree_click(ui.ctx(), &root, false) {
-                            self.toggle_folder(&root);
-                        }
-                        self.tree_menu(&response, &root, true);
-                        self.tree_drag_row(ui, &response, &root, true);
-                        if self.expanded.contains(&root) {
-                            self.tree_ui(ui, &root, 1);
-                        }
-                        ui.add_space(8.0);
-                        // Dragging near the top or bottom edge scrolls the tree.
-                        if self.tree_drag.is_some()
-                            && let Some(p) = ui.ctx().pointer_interact_pos()
-                        {
-                            let clip = ui.clip_rect();
-                            let edge = 32.0;
-                            let dy = if p.y < clip.top() + edge {
-                                clip.top() + edge - p.y
-                            } else if p.y > clip.bottom() - edge {
-                                (clip.bottom() - edge) - p.y
-                            } else {
-                                0.0
-                            };
-                            if dy != 0.0 && clip.contains(p) {
-                                ui.scroll_with_delta(vec2(0.0, dy * 0.6));
-                                ui.ctx().request_repaint();
-                            }
-                        }
-                    });
+                self.tree_menu(&response, &root, true);
+                self.tree_drag_row(ui, &response, &root, true);
+                if self.expanded.contains(&root) {
+                    self.tree_ui(ui, &root, 1);
+                }
+                ui.add_space(8.0);
+                // Dragging near the top or bottom edge scrolls the tree.
+                if self.tree_drag.is_some()
+                    && let Some(p) = ui.ctx().pointer_interact_pos()
+                {
+                    let clip = ui.clip_rect();
+                    let edge = 32.0;
+                    let dy = if p.y < clip.top() + edge {
+                        clip.top() + edge - p.y
+                    } else if p.y > clip.bottom() - edge {
+                        (clip.bottom() - edge) - p.y
+                    } else {
+                        0.0
+                    };
+                    if dy != 0.0 && clip.contains(p) {
+                        ui.scroll_with_delta(vec2(0.0, dy * 0.6));
+                        ui.ctx().request_repaint();
+                    }
+                }
             });
-        self.panel_focus(Some("project"), response.response.rect);
+        let ctx = &ui.ctx().clone();
         self.finish_tree_drag(ctx);
         self.tree_keys(ctx);
         self.scroll_to_selected = false;
@@ -3578,6 +3591,11 @@ impl Ide {
                 ui.close();
             }
             ui::menu_separator(ui);
+            if is_dir && ui::menu_item(ui, Some("info"), tr!("show_details"), None, false).clicked()
+            {
+                self.show_folder_details(ui.ctx(), path);
+                ui.close();
+            }
             if ui::menu_item(ui, Some("locate"), tr!("show_explorer"), None, false).clicked() {
                 let target = project::simplify(path);
                 #[cfg(windows)]
@@ -3832,8 +3850,7 @@ impl Ide {
 
     /// Selects `path` in the project view, opening its folders.
     fn reveal(&mut self, path: &Path) {
-        self.show_project = true;
-        self.left_tool = None;
+        self.show_tool(&PROJECT_TOOL);
         self.tree_select_only(path);
         self.scroll_to_selected = true;
         let mut dir = path.parent();
@@ -4180,6 +4197,15 @@ impl Ide {
         self.scroll_to_selected = true;
     }
 
+    /// Opens the details of a folder of the tree, and starts counting what it holds.
+    fn show_folder_details(&mut self, ctx: &egui::Context, path: &Path) {
+        let ctx = ctx.clone();
+        self.tree_dialog = Some(TreeDialog::Details(folder_details::FolderDetails::start(
+            path,
+            move || ctx.request_repaint(),
+        )));
+    }
+
     fn tree_dialogs(&mut self, ctx: &egui::Context) {
         let Some(dialog) = self.tree_dialog.take() else {
             return;
@@ -4288,6 +4314,62 @@ impl Ide {
                     }
                 } else if !(cancel || modal.should_close()) {
                     keep = Some(TreeDialog::Delete(paths));
+                }
+            }
+            TreeDialog::Details(details) => {
+                let count = details.count();
+                let modal = egui::Modal::new(egui::Id::unique("folder_details")).show(ctx, |ui| {
+                    ui.set_width(460.0);
+                    let name = details.path.file_name().unwrap_or_default();
+                    ui::dialog_title(ui, &name.to_string_lossy());
+                    let size = folder_details::size_text(count.bytes);
+                    let rows = [
+                        (
+                            tr!("folder_details_location"),
+                            project::simplify(&details.path).display().to_string(),
+                        ),
+                        (
+                            tr!("size"),
+                            trf!("folder_details_size", size = size, bytes = count.bytes),
+                        ),
+                        (
+                            tr!("folder_details_content"),
+                            trf!(
+                                "folder_details_count",
+                                files = count.files,
+                                folders = count.folders
+                            ),
+                        ),
+                    ];
+                    egui::Grid::new("folder_details_rows")
+                        .num_columns(2)
+                        .spacing(vec2(16.0, 8.0))
+                        .show(ui, |ui| {
+                            for (label, value) in rows {
+                                ui.label(RichText::new(label).color(t.text_secondary));
+                                ui.add(egui::Label::new(value).wrap());
+                                ui.end_row();
+                            }
+                        });
+                    if !count.done {
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(
+                                RichText::new(tr!("folder_details_counting"))
+                                    .color(t.text_secondary),
+                            );
+                        });
+                    }
+                    ui.add_space(10.0);
+                    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui::button(ui, tr!("close")).clicked() || escape
+                    })
+                    .inner
+                });
+                if !(modal.inner || modal.should_close()) {
+                    keep = Some(TreeDialog::Details(details));
                 }
             }
         }
@@ -4410,7 +4492,14 @@ impl Ide {
         if is_dir {
             ui::paint_icon(
                 ui,
-                folder_mark.as_ref().map_or("folder", |m| m.icon),
+                folder_mark.as_ref().map_or(
+                    if self.expanded.contains(path) {
+                        "folderOpen"
+                    } else {
+                        "folder"
+                    },
+                    |m| m.icon,
+                ),
                 icon_rect,
             );
         } else {
@@ -4460,6 +4549,25 @@ impl Ide {
                 FontId::proportional(12.5),
             );
         }
+        // The folder that is selected alone has a button for its details, at the end of its row.
+        if is_dir && selected && self.tree_selected.as_deref() == Some(path) {
+            let button = Rect::from_center_size(
+                pos2(ui.clip_rect().right().min(rect.right()) - 16.0, center_y),
+                vec2(ui::BUTTON, ui::BUTTON),
+            );
+            let details = ui
+                .interact(button, response.id.with("details"), Sense::click())
+                .on_hover_text(tr!("show_details"));
+            ui::paint_hover(ui, button, &details, false);
+            ui::paint_icon(
+                ui,
+                "info",
+                Rect::from_center_size(button.center(), vec2(16.0, 16.0)),
+            );
+            if details.clicked() {
+                self.show_folder_details(ui.ctx(), path);
+            }
+        }
         // Which ignore file ignores it, or what the folder is.
         match (self.ignored_by(path), folder_mark) {
             (Some(by), _) => response.on_hover_text(trf!("ignored_by_file", file = by)),
@@ -4471,24 +4579,7 @@ impl Ide {
     // ---- Bottom and right tool windows --------------------------------------------------
 
     fn bottom_panel(&mut self, ui: &mut egui::Ui) {
-        let ctx = &ui.ctx().clone();
-        let tool = match self.bottom_tool {
-            Some(tool) => Some(tool),
-            None if self.show_terminal => None,
-            None => return,
-        };
-        let response = egui::Panel::bottom("tool_bottom")
-            .default_size(300.0)
-            .size_range(140.0..=820.0)
-            .resizable(true)
-            .frame(self.island(ctx))
-            .show_separator_line(false)
-            .show(ui, |ui| match tool {
-                Some(tool) => self.tool_panel(ui, tool),
-                None => self.terminal_panel(ui),
-            });
-        let id = tool.map_or("terminal", |t| t.id);
-        self.panel_focus(Some(id), response.response.rect);
+        self.dock_panel(ui, Dock::Bottom);
     }
 
     fn terminal_panel(&mut self, ui: &mut egui::Ui) {
@@ -4931,87 +5022,59 @@ impl Ide {
     }
 
     fn right_panel(&mut self, ui: &mut egui::Ui) {
-        let ctx = &ui.ctx().clone();
-        if let Some(tool) = self.right_tool {
-            let response = egui::Panel::right("tool_right")
-                .default_size(340.0)
-                .size_range(220.0..=760.0)
-                .frame(self.island(ctx))
-                .show_separator_line(false)
-                .show(ui, |ui| self.tool_panel(ui, tool));
-            self.panel_focus(Some(tool.id), response.response.rect);
-            return;
+        self.dock_panel(ui, Dock::Right);
+    }
+
+    /// The notifications tool window: what the IDE and its plugins said.
+    fn notifications_panel(&mut self, ui: &mut egui::Ui) {
+        let hide = self.tool_header(ui, "Notifications", |ide, ui| {
+            if ui::icon_button(ui, "delete", tr!("clear_all")).clicked() {
+                ide.notes.clear();
+                ide.balloons.clear();
+            }
+        });
+        if hide {
+            self.show_notifications = false;
         }
-        if !self.show_notifications {
-            return;
-        }
-        let response = egui::Panel::right("notifications")
-            .default_size(340.0)
-            .size_range(240.0..=600.0)
-            .frame(self.island(ctx))
-            .show_separator_line(false)
+        let t = self.theme(ui.ctx());
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
             .show(ui, |ui| {
-                let hide = self.tool_header(ui, "Notifications", |ide, ui| {
-                    if ui::icon_button(ui, "delete", tr!("clear_all")).clicked() {
-                        ide.notes.clear();
-                        ide.balloons.clear();
-                    }
-                });
-                if hide {
-                    self.show_notifications = false;
+                if self.notes.is_empty() {
+                    ui.add_space(30.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new(tr!("no_notifications")).color(t.text_secondary));
+                    });
                 }
-                let t = self.theme(ui.ctx());
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if self.notes.is_empty() {
-                            ui.add_space(30.0);
-                            ui.vertical_centered(|ui| {
-                                ui.label(
-                                    RichText::new(tr!("no_notifications")).color(t.text_secondary),
+                for note in self.notes.iter().rev() {
+                    egui::Frame::new()
+                        .inner_margin(Margin::symmetric(14, 8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.add(ui::icon(ui, if note.error { "error" } else { "info" }));
+                                ui.label(RichText::new(&note.title).font(ui::semibold(13.0)));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui::icon_button(ui, "copy", tr!("copy_notification"))
+                                            .clicked()
+                                        {
+                                            ui.ctx().copy_text(note.copy_text());
+                                        }
+                                        ui.label(
+                                            RichText::new(ago(note.at))
+                                                .small()
+                                                .color(t.text_secondary),
+                                        );
+                                    },
                                 );
                             });
-                        }
-                        for note in self.notes.iter().rev() {
-                            egui::Frame::new()
-                                .inner_margin(Margin::symmetric(14, 8))
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.horizontal(|ui| {
-                                        ui.add(ui::icon(
-                                            ui,
-                                            if note.error { "error" } else { "info" },
-                                        ));
-                                        ui.label(
-                                            RichText::new(&note.title).font(ui::semibold(13.0)),
-                                        );
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                if ui::icon_button(
-                                                    ui,
-                                                    "copy",
-                                                    tr!("copy_notification"),
-                                                )
-                                                .clicked()
-                                                {
-                                                    ui.ctx().copy_text(note.copy_text());
-                                                }
-                                                ui.label(
-                                                    RichText::new(ago(note.at))
-                                                        .small()
-                                                        .color(t.text_secondary),
-                                                );
-                                            },
-                                        );
-                                    });
-                                    ui.label(&note.text);
-                                });
-                            ui.separator();
-                        }
-                    });
+                            ui.label(&note.text);
+                        });
+                    ui.separator();
+                }
             });
-        self.panel_focus(Some("notifications"), response.response.rect);
     }
 
     fn balloons(&mut self, ctx: &egui::Context) {
@@ -5070,7 +5133,7 @@ impl Ide {
             self.balloons.retain(|&i| i != index);
         }
         if open_log {
-            self.show_notifications = true;
+            self.show_tool(&NOTIFICATIONS_TOOL);
             self.balloons.clear();
         }
     }
@@ -5860,13 +5923,10 @@ impl Ide {
         let mut ending_change: Option<crate::encoding::LineEnding> = None;
         egui::Panel::bottom("status")
             .exact_size(STATUS_HEIGHT)
-            .frame(
-                egui::Frame::new()
-                    .fill(t.frame)
-                    .inner_margin(Margin::symmetric(8, 0)),
-            )
+            .frame(egui::Frame::new().inner_margin(Margin::symmetric(8, 0)))
             .show_separator_line(false)
             .show(ui, |ui| {
+                ui::over_backdrop(ui);
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     // A project in a WSL distribution: WSL before its path.
@@ -5923,8 +5983,7 @@ impl Ide {
                                 .paint_at(ui, rect.expand(1.0));
                         }
                         if ui::status_text(ui, &name).clicked() && i < last {
-                            self.show_project = true;
-                            self.left_tool = None;
+                            self.show_tool(&PROJECT_TOOL);
                             self.tree_select_only(&path);
                             let mut dir = Some(path.as_path());
                             while let Some(d) = dir.filter(|d| d.starts_with(&self.root)) {
@@ -7017,7 +7076,7 @@ impl Ide {
     fn set_terminal(&mut self, show: bool) {
         self.show_terminal = show;
         if show {
-            self.bottom_tool = None;
+            self.show_tool(&TERMINAL_TOOL);
             self.focus = Some("terminal");
         }
     }
@@ -7344,23 +7403,14 @@ impl Ide {
         }
     }
 
-    fn tool_open(&self, tool: &ToolWindow) -> bool {
-        let open = match tool.dock {
-            Dock::Left => self.left_tool,
-            Dock::Bottom => self.bottom_tool,
-            Dock::Right => self.right_tool,
-        };
-        open.is_some_and(|t| t.id == tool.id)
-    }
-
     fn toggle_tool(&mut self, tool: &'static ToolWindow) {
         if self.tool_visible(tool) {
             match tool.id {
                 "project" => self.show_project = false,
                 "terminal" => self.show_terminal = false,
                 "notifications" => self.show_notifications = false,
-                _ if tool.dock == Dock::Left => self.left_tool = None,
-                _ if tool.dock == Dock::Right => self.right_tool = None,
+                _ if self.dock_of(tool) == Dock::Left => self.left_tool = None,
+                _ if self.dock_of(tool) == Dock::Right => self.right_tool = None,
                 _ => self.bottom_tool = None,
             }
         } else {
@@ -7369,26 +7419,7 @@ impl Ide {
     }
 
     fn open_tool(&mut self, tool: &'static ToolWindow) {
-        match (tool.id, tool.dock) {
-            ("project", _) => {
-                self.show_project = true;
-                self.left_tool = None;
-            }
-            ("terminal", _) => self.set_terminal(true),
-            ("notifications", _) => {
-                self.show_notifications = true;
-                self.right_tool = None;
-            }
-            (_, Dock::Left) => self.left_tool = Some(tool),
-            (_, Dock::Bottom) => {
-                self.bottom_tool = Some(tool);
-                self.show_terminal = false;
-            }
-            (_, Dock::Right) => {
-                self.right_tool = Some(tool);
-                self.show_notifications = false;
-            }
-        }
+        self.show_tool(tool);
         self.focus = Some(tool.id);
     }
 
@@ -7527,8 +7558,13 @@ impl Ide {
 /// Dialog opened from the file tree.
 enum TreeDialog {
     NewFolder(String),
-    Rename { path: PathBuf, name: String },
+    Rename {
+        path: PathBuf,
+        name: String,
+    },
     Delete(Vec<PathBuf>),
+    /// What a folder holds, counted while the dialog is open.
+    Details(folder_details::FolderDetails),
 }
 
 /// Action chosen in the menu of an editor tab.
@@ -8039,10 +8075,22 @@ impl eframe::App for Ide {
         self.track_recent_files();
         self.update_window_title(ctx);
         self.serve_command_line(ctx);
+        if self.settings.recent != self.jump_list {
+            self.jump_list = self.settings.recent.clone();
+            crate::jump_list::publish(self.jump_list.clone(), tr!("recent_projects").into());
+        }
         self.follow_auto_plugins();
         self.sync_native_plugins();
         if let Some(project) = self.pending_start.take() {
-            self.leave_start_screen(ctx, project);
+            // The project gets a window of its own and this one closes, as the Welcome window of
+            // IntelliJ: resized and filled again, it flickered. Under `cargo dev` the window
+            // stays, the one that is reloaded.
+            let watched = std::env::var_os(crate::dev::CHILD_ENV).is_some();
+            if !watched && self.open_window(project.clone()) {
+                self.can_quit = true;
+            } else {
+                self.leave_start_screen(ctx, project);
+            }
         }
         self.track_window(ctx);
         if self
@@ -8122,10 +8170,12 @@ impl eframe::App for Ide {
         self.dropped_files(ctx);
         Self::resize_edges(ctx);
         self.close_missing_tools();
+        self.backdrop(ui);
         self.toolbar(ui);
         self.status_bar(ui);
         self.stripe(ui, Dock::Left);
         self.stripe(ui, Dock::Right);
+        self.stripe_drag_ui(ctx);
         self.left_panel(ui);
         self.right_panel(ui);
         self.bottom_panel(ui);

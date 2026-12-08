@@ -571,15 +571,53 @@ pub fn paint_icon(ui: &Ui, name: &str, rect: Rect) {
 
 // ---- Widgets ----------------------------------------------------------------------------
 
+/// Says that what `ui` holds is drawn over the backdrop of the window (the title bar, the
+/// stripes, the status bar), where the glow of the project shows: the flat controls there get
+/// veils for backgrounds (see [`flat_fills`]). Kept in the style of the ui, as a panel color no
+/// panel has: the uis made inside it know it too, the popups opened from it do not.
+pub fn over_backdrop(ui: &mut Ui) {
+    ui.visuals_mut().panel_fill = Color32::TRANSPARENT;
+}
+
+/// The backgrounds of a flat control: under the pointer, pressed, and selected or open. The
+/// colors of the theme; over the backdrop, veils that let its glow through, where those colors
+/// were dull patches on it.
+pub fn flat_fills(ui: &Ui) -> FlatFills {
+    let t = theme(ui.ctx());
+    if ui.visuals().panel_fill != Color32::TRANSPARENT {
+        return FlatFills {
+            hover: t.hover,
+            pressed: t.pressed,
+            open: t.tool_open,
+        };
+    }
+    let (veil, strength) = if t.dark {
+        (Color32::WHITE, 1.0)
+    } else {
+        (Color32::BLACK, 0.7)
+    };
+    FlatFills {
+        hover: veil.gamma_multiply(0.09 * strength),
+        pressed: veil.gamma_multiply(0.16 * strength),
+        open: veil.gamma_multiply(0.13 * strength),
+    }
+}
+
+pub struct FlatFills {
+    pub hover: Color32,
+    pub pressed: Color32,
+    pub open: Color32,
+}
+
 /// Background of a hovered or pressed flat control.
 pub fn paint_hover(ui: &Ui, rect: Rect, response: &Response, selected: bool) {
-    let t = theme(ui.ctx());
+    let fills = flat_fills(ui);
     let fill = if response.is_pointer_button_down_on() {
-        t.pressed
+        fills.pressed
     } else if selected {
-        t.tool_open
+        fills.open
     } else if response.hovered() {
-        t.hover
+        fills.hover
     } else {
         return;
     };
@@ -1040,7 +1078,8 @@ pub fn menu_separator(ui: &mut Ui) {
     ui.painter().hline(
         rect.left() + 8.0..=rect.right() - 8.0,
         rect.center().y,
-        Stroke::new(1.0_f32, t.separator),
+        // Not `separator`: it is the background of a popup, or close to it.
+        Stroke::new(1.0_f32, t.border),
     );
 }
 

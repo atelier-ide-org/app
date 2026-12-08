@@ -819,6 +819,82 @@ impl Ide {
                                     }
                                 });
                         });
+                        // Kept in the project (`.atelier/config.json`), not in the draft: it
+                        // shows at once.
+                        form_row(ui, tr!("project_color_label"), |ui| {
+                            let current = super::project_color(&self.root);
+                            let mut chosen = None;
+                            for color in super::PROJECT_COLORS {
+                                let (rect, response) =
+                                    ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
+                                ui.painter().rect_filled(rect, 5.0, color);
+                                if color == current {
+                                    ui.painter().rect_stroke(
+                                        rect.expand(2.0),
+                                        7.0,
+                                        egui::Stroke::new(1.5_f32, t.text),
+                                        egui::StrokeKind::Outside,
+                                    );
+                                }
+                                if response
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    chosen = Some(Some(color));
+                                }
+                            }
+                            ui.add_space(6.0);
+                            let mut rgb = [current.r(), current.g(), current.b()];
+                            if ui.color_edit_button_srgb(&mut rgb).changed() {
+                                let [r, g, b] = rgb;
+                                chosen = Some(Some(egui::Color32::from_rgb(r, g, b)));
+                            }
+                            if ui.link(tr!("project_color_auto")).clicked() {
+                                chosen = Some(None);
+                            }
+                            if let Some(color) = chosen {
+                                let color = color.map(|c| [c.r(), c.g(), c.b()]);
+                                crate::atelier::set_color(&self.root, color);
+                                super::forget_project_look(ui.ctx(), &self.root);
+                            }
+                        });
+                        // `.atelier/icon.svg` or `icon.png`, in place of the initials.
+                        let mut icon_change = None;
+                        form_row(ui, tr!("project_icon_label"), |ui| {
+                            let (badge, _) =
+                                ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+                            super::paint_project_badge(
+                                ui,
+                                &self.root,
+                                &crate::project::display_name(&self.root),
+                                badge,
+                                5.0,
+                                10.0,
+                                super::project_color(&self.root),
+                            );
+                            ui.add_space(6.0);
+                            if ui::button(ui, tr!("project_icon_choose")).clicked()
+                                && let Some(picture) = rfd::FileDialog::new()
+                                    .add_filter(
+                                        tr!("project_icon_pictures"),
+                                        &crate::atelier::ICON_SOURCES,
+                                    )
+                                    .set_directory(&self.root)
+                                    .pick_file()
+                            {
+                                icon_change = Some(Some(picture));
+                            }
+                            if crate::atelier::icon(&self.root).is_some()
+                                && ui.link(tr!("project_icon_remove")).clicked()
+                            {
+                                icon_change = Some(None);
+                            }
+                        });
+                        if let Some(picture) = icon_change {
+                            let result = crate::atelier::set_icon(&self.root, picture.as_deref());
+                            super::forget_project_look(ui.ctx(), &self.root);
+                            self.report(result);
+                        }
                     }
                     Page::LanguageRegion => {
                         form_row(ui, tr!("language_label"), |ui| {

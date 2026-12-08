@@ -2,10 +2,10 @@
 //! recent first, to search, open here or in a new window, show in the file manager, copy the
 //! path of or take off the list.
 
-use super::{Ide, Pending, TITLE_HEIGHT, initials, project_color};
+use super::{Ide, Pending, TITLE_HEIGHT, paint_project_badge, project_color};
 use crate::{project, ui};
 use eframe::egui::{
-    self, Align, Align2, Color32, FontId, Layout, Margin, Rect, RichText, Sense, pos2, vec2,
+    self, Align, Align2, FontId, Layout, Margin, Rect, RichText, Sense, pos2, vec2,
 };
 use std::{
     fs,
@@ -285,7 +285,13 @@ impl Ide {
                 tr!("projects.search"),
                 (width - 480.0).max(200.0),
             );
-            if self.projects_filter.is_empty() && !field.has_focus() && self.new_project.is_none() {
+            // Not under a dialog, whose fields it would take the keyboard from at each frame.
+            let reachable = ui.memory(|memory| memory.allows_interaction(ui.layer_id()));
+            if self.projects_filter.is_empty()
+                && !field.has_focus()
+                && self.new_project.is_none()
+                && reachable
+            {
                 field.request_focus();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -355,7 +361,7 @@ impl Ide {
                     );
                     ui::paint_row(ui, rect, current, response.hovered());
                     let color = if exists {
-                        project_color(&name)
+                        project_color(&path)
                     } else {
                         t.text_disabled
                     };
@@ -363,14 +369,7 @@ impl Ide {
                         pos2(rect.left() + 28.0, rect.center().y),
                         vec2(30.0, 30.0),
                     );
-                    ui.painter().rect_filled(badge, 7.0, color);
-                    ui.painter().text(
-                        badge.center(),
-                        Align2::CENTER_CENTER,
-                        initials(&name),
-                        ui::semibold(12.0),
-                        Color32::WHITE,
-                    );
+                    paint_project_badge(ui, &path, &name, badge, 7.0, 12.0, color);
                     let main = if exists { t.text } else { t.text_disabled };
                     let x = badge.right() + 12.0;
                     let painter = ui.painter().with_clip_rect(rect.shrink2(vec2(0.0, 2.0)));
