@@ -286,6 +286,8 @@ pub struct GitPlugin {
     base_jobs: HashMap<PathBuf, JoinHandle<Option<String>>>,
     /// A diff being read and computed, shown when it is ready.
     diff_job: Option<JoinHandle<crate::diff_tab::DiffRequest>>,
+    /// The GitHub account, in the Clone dialog.
+    github: super::github::account::Account,
 }
 
 impl Default for GitPlugin {
@@ -342,6 +344,7 @@ impl Default for GitPlugin {
             blame_jobs: HashMap::new(),
             base_jobs: HashMap::new(),
             diff_job: None,
+            github: Default::default(),
         }
     }
 }
