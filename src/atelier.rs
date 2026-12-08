@@ -56,6 +56,96 @@ pub fn set_graph_setting(root: &Path, enabled: bool) {
     set_setting(root, "graph", json!({"enabled": enabled}));
 }
 
+/// The color of the project chosen by the user (`"color": "#3F7FE0"` in `.atelier/config.json`),
+/// None while the IDE picks one from the name of the project.
+pub fn color(root: &Path) -> Option<[u8; 3]> {
+    parse_color(config(root)["color"].as_str()?)
+}
+
+/// `#RRGGBB`, the `#` being optional.
+fn parse_color(text: &str) -> Option<[u8; 3]> {
+    let hex = text.trim().trim_start_matches('#');
+    if hex.len() != 6 || !hex.is_ascii() {
+        return None;
+    }
+    let byte = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
+    Some([byte(0)?, byte(2)?, byte(4)?])
+}
+
+/// Keeps the color of the project, or forgets it (None): the IDE picks one again.
+pub fn set_color(root: &Path, color: Option<[u8; 3]>) {
+    match color {
+        Some([r, g, b]) => set_setting(root, "color", json!(format!("#{r:02X}{g:02X}{b:02X}"))),
+        None => {
+            let mut config = config(root);
+            let removed = config.as_object_mut().and_then(|map| map.remove("color"));
+            if removed.is_some() {
+                write_config(root, &config);
+            }
+        }
+    }
+}
+
+/// The files that can be the icon of a project, in its `.atelier` folder: the first one there.
+pub const ICONS: [&str; 2] = ["icon.svg", "icon.png"];
+
+/// The icon of the project, shown in place of its initials: `.atelier/icon.svg` or `icon.png`.
+pub fn icon(root: &Path) -> Option<PathBuf> {
+    let folder = dir(root);
+    ICONS
+        .iter()
+        .map(|name| folder.join(name))
+        .find(|file| file.is_file())
+}
+
+/// The pictures that can be chosen as the icon of a project.
+pub const ICON_SOURCES: [&str; 6] = ["svg", "png", "jpg", "jpeg", "webp", "bmp"];
+/// The side of the icon kept in the project, in pixels: enough for a badge on any screen.
+const ICON_SIDE: u32 = 256;
+
+/// Keeps a picture as the icon of the project, in place of the one it had; None removes the
+/// icon. An SVG is copied as it is; another picture becomes `icon.png`, made smaller when it is
+/// larger than [`ICON_SIDE`], its proportions kept.
+pub fn set_icon(root: &Path, picture: Option<&Path>) -> anyhow::Result<()> {
+    let folder = dir(root);
+    // Read first: the picture can be the icon the project already has.
+    let icon = match picture {
+        Some(picture) => {
+            let extension = picture.extension().unwrap_or_default().to_string_lossy();
+            let extension = extension.to_lowercase();
+            anyhow::ensure!(
+                ICON_SOURCES.contains(&extension.as_str()),
+                "the icon of a project is an SVG, PNG, JPEG, WebP or BMP picture"
+            );
+            let bytes = fs::read(picture)?;
+            Some(if extension == "svg" {
+                ("icon.svg", bytes)
+            } else {
+                ("icon.png", icon_png(&bytes)?)
+            })
+        }
+        None => None,
+    };
+    for old in ICONS {
+        let _ = fs::remove_file(folder.join(old));
+    }
+    if let Some((name, bytes)) = icon {
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join(name), bytes)?;
+    }
+    Ok(())
+}
+
+/// A picture as a PNG that fits in a square of [`ICON_SIDE`].
+fn icon_png(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let mut picture = image::load_from_memory(bytes)?;
+    if picture.width() > ICON_SIDE || picture.height() > ICON_SIDE {
+        picture = picture.resize(ICON_SIDE, ICON_SIDE, image::imageops::FilterType::Lanczos3);
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, image::ImageFormat::Png)?;
+    Ok(png.into_inner())
+}
 /// The plugins that are on (`true`) and off (`false`) in the project, in the `plugins` section of
 /// `.atelier/config.json`: the built-in ones by their id, the external ones by the id of their
 /// manifest. A plugin it does not list has not been decided yet; `"auto"` leaves it to the IDE
@@ -107,8 +197,12 @@ pub fn setting(root: &Path, key: &str) -> Value {
 pub fn set_setting(root: &Path, key: &str, value: Value) {
     let mut config = config(root);
     config[key] = value;
+    write_config(root, &config);
+}
+
+fn write_config(root: &Path, config: &Value) {
     let _ = fs::create_dir_all(dir(root));
-    if let Ok(json) = serde_json::to_vec_pretty(&config) {
+    if let Ok(json) = serde_json::to_vec_pretty(config) {
         let _ = fs::write(config_path(root), json);
     }
 }

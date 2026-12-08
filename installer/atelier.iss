@@ -66,8 +66,10 @@ Source: "atelier.cmd"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "atelier"; DestDir: "{app}\bin"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Atelier IDE"; Filename: "{app}\atelier.exe"
-Name: "{autodesktop}\Atelier IDE"; Filename: "{app}\atelier.exe"; Tasks: desktopicon
+; The application id of the IDE (src/jump_list.rs): Windows shows its recent projects next to
+; the shortcuts that carry it.
+Name: "{autoprograms}\Atelier IDE"; Filename: "{app}\atelier.exe"; AppUserModelID: "AtelierIDE.Atelier"
+Name: "{autodesktop}\Atelier IDE"; Filename: "{app}\atelier.exe"; AppUserModelID: "AtelierIDE.Atelier"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}\bin"; Tasks: addtopath; Check: NotOnPath(ExpandConstant('{app}\bin'))

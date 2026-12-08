@@ -104,6 +104,17 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# The Jump List of the recent projects: the COM interfaces of the shell, which windows-sys does
+# not have. Already built for the web viewer (wry), with these features.
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
 
 
 [build-dependencies]
@@ -113,8 +124,11 @@ yaml-rust2 = { version = "0.13", default-features = false }
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
+# Only the lines in the debug information: the backtraces keep their line numbers, and the
+# link is faster (the full debug information is most of its time on Windows).
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3

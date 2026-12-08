@@ -17,6 +17,7 @@ mod graph;
 mod highlight;
 mod icon_set;
 mod icons;
+mod jump_list;
 mod languages;
 mod plugins;
 mod project;
@@ -36,6 +37,7 @@ fn main() -> eframe::Result {
     i18n::set(i18n::system());
     crash::install();
     allow_ctrl_c();
+    jump_list::set_app_id();
     if std::env::args_os().any(|a| a == dev::FLAG) {
         if let Err(e) = dev::supervise() {
             eprintln!("[dev] {e:#}");

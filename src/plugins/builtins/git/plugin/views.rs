@@ -463,6 +463,14 @@ fn field(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
     )
 }
 
+/// Gives the keyboard to the first field of a dialog that has several, as long as none has it:
+/// asked at each frame, the others could never be typed in.
+fn focus_first(ui: &Ui, field: &Response) {
+    if ui.memory(|memory| memory.focused().is_none()) {
+        field.request_focus();
+    }
+}
+
 /// A form row: a label in a fixed column, then the control.
 fn labeled<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
@@ -2320,8 +2328,8 @@ impl GitPlugin {
                     Dialog::NewTag { rev, name, message } => {
                         kit::dialog_title(ui, tr!("git.new_tag"));
                         secondary(ui, trf!("git.on_commit", rev = short(rev)));
-                        labeled(ui, tr!("git.name"), |ui| field(ui, name, "v1.0.0"))
-                            .request_focus();
+                        let first = labeled(ui, tr!("git.name"), |ui| field(ui, name, "v1.0.0"));
+                        focus_first(ui, &first);
                         labeled(ui, tr!("git.message"), |ui| {
                             field(ui, message, tr!("git.annotated_tag_optional"))
                         });
@@ -2499,10 +2507,12 @@ impl GitPlugin {
                     }
                     Dialog::Clone { url, parent, name } => {
                         kit::dialog_title(ui, tr!("git.clone_repository"));
-                        labeled(ui, "URL :", |ui| {
+                        let first = labeled(ui, "URL :", |ui| {
                             field(ui, url, tr!("git.https_github_com_user_project"))
-                        })
-                        .request_focus();
+                        });
+                        focus_first(ui, &first);
+                        self.github.ui(ui, url);
+                        ui.add_space(6.0);
                         labeled(ui, tr!("git.parent_folder_label"), |ui| {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if kit::icon_button(ui, "folder", tr!("git.choose_folder"))

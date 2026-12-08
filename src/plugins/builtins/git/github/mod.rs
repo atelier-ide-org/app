@@ -3,6 +3,7 @@
 //! a conversation opens its file at its line. It also brings the schemas of the workflows of
 //! GitHub Actions and of the configuration of Dependabot.
 
+pub mod account;
 pub mod pull;
 
 use crate::i18n::Text;

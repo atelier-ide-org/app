@@ -1,3 +1,7 @@
 [alias]
 # Hot reload of the IDE itself, see src/dev.rs.
 dev = "run -- --dev"
+
+# The linker that comes with the compiler, much faster than `link.exe` on a rebuild.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"

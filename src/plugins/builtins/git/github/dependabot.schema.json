@@ -15,7 +15,11 @@
         "type": "string",
         "enum": ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
       }
+    },    "group-update-types": {
+      "type": "array",
+      "items": { "type": "string", "enum": ["major", "minor", "patch"] }
     },
+
     "update": {
       "type": "object",
       "required": ["package-ecosystem", "schedule"],
@@ -95,7 +99,7 @@
               "dependency-type": { "type": "string", "enum": ["production", "development"], "description": "The kind of dependencies of the group." },
               "patterns": { "$ref": "#/definitions/strings", "description": "The dependencies of the group (* for any part)." },
               "exclude-patterns": { "$ref": "#/definitions/strings", "description": "The dependencies left out of the group." },
-              "update-types": { "$ref": "#/definitions/update-types", "description": "The kinds of updates of the group." }
+              "update-types": { "$ref": "#/definitions/group-update-types", "description": "The kinds of updates of the group." }
             }
           }
         },
