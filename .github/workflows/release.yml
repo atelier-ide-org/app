@@ -27,18 +27,59 @@ on:
 
 permissions:
   contents: write
+  # Reads the artifacts of the build of `prepare-release.yml`.
+  actions: read
 
 jobs:
-  build:
+  # `prepare-release.yml` already built the release branch. When the files of the commit to
+  # release are exactly those it built (the same Git tree), its files are the release: nothing
+  # is built again. Otherwise (main moved before the merge, artifacts older than their 7 days,
+  # started by hand on other files), `build` builds them.
+  reuse:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.merged == true && github.head_ref == 'release')
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+      - name: A build of these files
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          runs="$(gh run list --workflow prepare-release.yml --branch main --status success \
+            --limit 10 --json databaseId --jq '.[].databaseId')"
+          for run in $runs; do
+            rm -rf built
+            # A run that built nothing, or whose artifacts expired, has no such artifact.
+            gh run download "$run" --name built-tree --dir built 2> /dev/null || continue
+            if [ "$(cat built/TREE)" = "$tree" ]; then
+              echo "The run $run built these files: its files are published."
+              echo "run_id=$run" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "No run built these files: they are built now."
+
+  build:
+    needs: reuse
+    if: needs.reuse.outputs.run_id == ''
     uses: ./.github/workflows/build.yml
     with:
       ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
 
   release:
-    needs: build
+    needs: [reuse, build]
+    # `build` is skipped when the files of another run are published.
+    if: >-
+      !cancelled() && needs.reuse.result == 'success' &&
+      (needs.build.result == 'success' ||
+      (needs.build.result == 'skipped' && needs.reuse.outputs.run_id != ''))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -46,10 +87,14 @@ jobs:
           ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
           fetch-depth: 0
 
+      # The files of this run, or of the run that built the same files (not `built-tree`).
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
+          pattern: atelier-*
           merge-multiple: true
+          run-id: ${{ needs.reuse.outputs.run_id || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Checksums of the archives the bootstrap downloads
         run: |

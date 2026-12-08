@@ -22,7 +22,30 @@ permissions:
   contents: read
 
 jobs:
+  # The commit every target builds, even if the branch moves meanwhile, and the tree of its
+  # files, kept as an artifact: `release.yml` publishes the files of a run that built the very
+  # tree it releases, rather than building them again.
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - id: source
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          git rev-parse 'HEAD^{tree}' > TREE
+      - uses: actions/upload-artifact@v7
+        with:
+          name: built-tree
+          path: TREE
+          if-no-files-found: error
+          retention-days: 7
+
   build:
+    needs: source
     name: build (${{ matrix.os_name }}-${{ matrix.arch }})
     strategy:
       fail-fast: false
@@ -39,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.source.outputs.sha }}
       # The plugin interface, a submodule (the other submodules are not part of the IDE).
       - run: git submodule update --init --depth 1 api
 
