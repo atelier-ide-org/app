@@ -1,5 +1,5 @@
 ---
-default: minor
+default: major
 ---
 
 # La couleur du projet sur toute la fenêtre, une couleur et une icône au choix
