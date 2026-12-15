@@ -1,7 +1,27 @@
 use super::*;
 
-fn rgb(c: u32) -> Color32 {
-    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+static DARK: std::sync::LazyLock<Scheme> =
+    std::sync::LazyLock::new(|| crate::theme::builtin()[0].1.syntax);
+
+/// The colors follow the theme: another one colors the same code otherwise, and the editor
+/// knows its highlighter is outdated.
+#[test]
+fn the_colors_are_those_of_the_theme() {
+    let lines = ["fn main() {}"];
+    let custom = Scheme {
+        keyword: Color32::from_rgb(1, 2, 3),
+        ..*DARK
+    };
+    let mut h = Incremental::new("rs", &custom);
+    assert!(h.advance(
+        |i| lines.get(i).map(|l| l.to_string()),
+        1,
+        Duration::from_secs(5)
+    ));
+    assert_eq!(color_at(&mut h, 0, lines[0], "fn"), custom.keyword);
+    assert_eq!(color_at(&mut h, 0, lines[0], "main"), DARK.function);
+    assert!(h.outdated("rs", &DARK));
+    assert!(!h.outdated("rs", &custom));
 }
 
 fn color_at(h: &mut Incremental, line: usize, text: &str, needle: &str) -> Color32 {
@@ -18,22 +38,22 @@ fn color_at(h: &mut Incremental, line: usize, text: &str, needle: &str) -> Color
 #[test]
 fn keywords_strings_and_comments_use_intellij_colors() {
     let lines = ["fn main() {", "    let s = \"x\"; // c", "}"];
-    let mut h = Incremental::new("rs", true);
+    let mut h = Incremental::new("rs", &DARK);
     assert!(h.advance(
         |i| lines.get(i).map(|l| l.to_string()),
         3,
         Duration::from_secs(5)
     ));
-    assert_eq!(color_at(&mut h, 0, lines[0], "fn"), rgb(DARK.keyword));
-    assert_eq!(color_at(&mut h, 0, lines[0], "main"), rgb(DARK.function));
-    assert_eq!(color_at(&mut h, 1, lines[1], "\"x\""), rgb(DARK.string));
-    assert_eq!(color_at(&mut h, 1, lines[1], "// c"), rgb(DARK.comment));
+    assert_eq!(color_at(&mut h, 0, lines[0], "fn"), DARK.keyword);
+    assert_eq!(color_at(&mut h, 0, lines[0], "main"), DARK.function);
+    assert_eq!(color_at(&mut h, 1, lines[1], "\"x\""), DARK.string);
+    assert_eq!(color_at(&mut h, 1, lines[1], "// c"), DARK.comment);
 }
 
 #[test]
 fn edits_recompute_from_the_edited_line_only() {
     let mut lines: Vec<String> = (0..200).map(|i| format!("let a{i} = {i};")).collect();
-    let mut h = Incremental::new("rs", true);
+    let mut h = Incremental::new("rs", &DARK);
     let snapshot = |lines: &Vec<String>| {
         let lines = lines.clone();
         move |i: usize| lines.get(i).cloned()
@@ -56,7 +76,7 @@ fn edits_recompute_from_the_edited_line_only() {
         .iter()
         .map(|s| s.1)
         .collect();
-    assert!(colors.iter().all(|&c| c == rgb(DARK.comment)));
+    assert!(colors.iter().all(|&c| c == DARK.comment));
     // A line changed behind the highlighter's back is detected.
     assert!(h.line(10, "autre texte").is_none());
     assert_eq!(h.lines.len(), 0);
@@ -64,11 +84,11 @@ fn edits_recompute_from_the_edited_line_only() {
 
 #[test]
 fn work_stops_at_the_time_budget() {
-    let mut h = Incremental::new("rs", true);
+    let mut h = Incremental::new("rs", &DARK);
     let lines = |i: usize| (i < 100_000).then(|| format!("let x{i} = \"{i}\";"));
     assert!(!h.advance(lines, 100_000, Duration::from_millis(5)));
     assert!(h.lines.len() < 100_000);
-    assert!(Incremental::new("txt", true).advance(|_| None, 10, Duration::ZERO));
+    assert!(Incremental::new("txt", &DARK).advance(|_| None, 10, Duration::ZERO));
 }
 
 /// The color of the first `needle` of the line, the text color where nothing colors it.
@@ -79,38 +99,34 @@ fn shown_at(h: &mut Incremental, line: usize, text: &str, needle: &str) -> Color
         .spans
         .iter()
         .find(|(r, _)| r.contains(&start))
-        .map_or(rgb(DARK.text), |(_, c)| *c)
+        .map_or(DARK.text, |(_, c)| *c)
 }
 
 #[test]
 fn the_code_of_a_template_string_is_colored_as_code() {
     let line = r#"log(`${project.name} : ${project.languages.join(", ")}`);"#;
     for language in ["js", "ts"] {
-        let mut h = Incremental::new(language, true);
+        let mut h = Incremental::new(language, &DARK);
         assert!(h.advance(
             |i| (i == 0).then(|| line.to_string()),
             1,
             Duration::from_secs(5)
         ));
         // The text of the template is a string, the code between `${` and `}` is not.
-        assert_eq!(
-            shown_at(&mut h, 0, line, " : "),
-            rgb(DARK.string),
-            "{language}"
-        );
+        assert_eq!(shown_at(&mut h, 0, line, " : "), DARK.string, "{language}");
         assert_eq!(
             shown_at(&mut h, 0, line, "project"),
-            rgb(DARK.text),
+            DARK.text,
             "{language}"
         );
         assert_eq!(
             shown_at(&mut h, 0, line, "join"),
-            rgb(DARK.function),
+            DARK.function,
             "{language}"
         );
         assert_eq!(
             shown_at(&mut h, 0, line, "\", \""),
-            rgb(DARK.string),
+            DARK.string,
             "{language}"
         );
     }
@@ -127,20 +143,20 @@ fn the_code_of_a_page_takes_the_colors_of_its_language() {
         "  const x = 1;",
         "</script>",
     ];
-    let mut h = Incremental::new("html", true);
+    let mut h = Incremental::new("html", &DARK);
     assert!(h.advance(
         |i| lines.get(i).map(|l| l.to_string()),
         lines.len(),
         Duration::from_secs(5)
     ));
-    assert_eq!(color_at(&mut h, 0, lines[0], "div"), rgb(DARK.tag));
-    assert_eq!(color_at(&mut h, 0, lines[0], "class"), rgb(DARK.attribute));
-    assert_eq!(color_at(&mut h, 0, lines[0], "\"a\""), rgb(DARK.string));
+    assert_eq!(color_at(&mut h, 0, lines[0], "div"), DARK.tag);
+    assert_eq!(color_at(&mut h, 0, lines[0], "class"), DARK.attribute);
+    assert_eq!(color_at(&mut h, 0, lines[0], "\"a\""), DARK.string);
     // The handler is JavaScript: a call, not a string.
-    assert_eq!(color_at(&mut h, 0, lines[0], "go"), rgb(DARK.function));
-    assert_eq!(color_at(&mut h, 2, lines[2], "color"), rgb(DARK.key));
-    assert_eq!(color_at(&mut h, 5, lines[5], "const"), rgb(DARK.keyword));
-    assert_eq!(color_at(&mut h, 5, lines[5], "1"), rgb(DARK.number));
+    assert_eq!(color_at(&mut h, 0, lines[0], "go"), DARK.function);
+    assert_eq!(color_at(&mut h, 2, lines[2], "color"), DARK.key);
+    assert_eq!(color_at(&mut h, 5, lines[5], "const"), DARK.keyword);
+    assert_eq!(color_at(&mut h, 5, lines[5], "1"), DARK.number);
 }
 
 #[test]
@@ -151,16 +167,16 @@ fn the_blocks_of_pug_take_the_colors_of_their_language() {
         "    const y = 2;",
         "  //- note",
     ];
-    let mut h = Incremental::new("pug", true);
+    let mut h = Incremental::new("pug", &DARK);
     assert!(h.advance(
         |i| lines.get(i).map(|l| l.to_string()),
         lines.len(),
         Duration::from_secs(5)
     ));
-    assert_eq!(color_at(&mut h, 0, lines[0], "div"), rgb(DARK.tag));
-    assert_eq!(color_at(&mut h, 0, lines[0], "'x'"), rgb(DARK.string));
-    assert_eq!(color_at(&mut h, 2, lines[2], "const"), rgb(DARK.keyword));
-    assert_eq!(color_at(&mut h, 3, lines[3], "//- note"), rgb(DARK.comment));
+    assert_eq!(color_at(&mut h, 0, lines[0], "div"), DARK.tag);
+    assert_eq!(color_at(&mut h, 0, lines[0], "'x'"), DARK.string);
+    assert_eq!(color_at(&mut h, 2, lines[2], "const"), DARK.keyword);
+    assert_eq!(color_at(&mut h, 3, lines[3], "//- note"), DARK.comment);
 }
 
 #[test]
@@ -171,31 +187,61 @@ fn toml_comes_from_its_plugin_syntax() {
         "deps = { serde = 1.5, on = true }",
         "when = 1979-05-27",
     ];
-    let mut h = Incremental::new("toml", true);
+    let mut h = Incremental::new("toml", &DARK);
     assert!(h.advance(
         |i| lines.get(i).map(|l| l.to_string()),
         4,
         Duration::from_secs(5)
     ));
-    assert_eq!(color_at(&mut h, 0, lines[0], "package"), rgb(DARK.tag));
-    assert_eq!(color_at(&mut h, 0, lines[0], "# the"), rgb(DARK.comment));
-    assert_eq!(color_at(&mut h, 1, lines[1], "name"), rgb(DARK.key));
-    assert_eq!(color_at(&mut h, 1, lines[1], "\"x\""), rgb(DARK.string));
-    assert_eq!(color_at(&mut h, 2, lines[2], "serde"), rgb(DARK.key));
-    assert_eq!(color_at(&mut h, 2, lines[2], "1.5"), rgb(DARK.number));
-    assert_eq!(color_at(&mut h, 2, lines[2], "true"), rgb(DARK.keyword));
-    assert_eq!(color_at(&mut h, 3, lines[3], "1979"), rgb(DARK.constant));
+    assert_eq!(color_at(&mut h, 0, lines[0], "package"), DARK.tag);
+    assert_eq!(color_at(&mut h, 0, lines[0], "# the"), DARK.comment);
+    assert_eq!(color_at(&mut h, 1, lines[1], "name"), DARK.key);
+    assert_eq!(color_at(&mut h, 1, lines[1], "\"x\""), DARK.string);
+    assert_eq!(color_at(&mut h, 2, lines[2], "serde"), DARK.key);
+    assert_eq!(color_at(&mut h, 2, lines[2], "1.5"), DARK.number);
+    assert_eq!(color_at(&mut h, 2, lines[2], "true"), DARK.keyword);
+    assert_eq!(color_at(&mut h, 3, lines[3], "1979"), DARK.constant);
 }
 
 #[test]
 fn cargo_lock_is_colored_as_toml() {
     let lines = ["[[package]]", "name = \"serde\""];
-    let mut h = Incremental::new("cargo-lock", true);
+    let mut h = Incremental::new("cargo-lock", &DARK);
     assert!(h.advance(
         |i| lines.get(i).map(|l| l.to_string()),
         2,
         Duration::from_secs(5)
     ));
-    assert_eq!(color_at(&mut h, 0, lines[0], "package"), rgb(DARK.tag));
-    assert_eq!(color_at(&mut h, 1, lines[1], "name"), rgb(DARK.key));
+    assert_eq!(color_at(&mut h, 0, lines[0], "package"), DARK.tag);
+    assert_eq!(color_at(&mut h, 1, lines[1], "name"), DARK.key);
+}
+
+#[test]
+fn ndjson_is_colored_as_json_line_after_line() {
+    let lines = [
+        "{\"name\": \"a\", \"n\": 1, \"ok\": true}",
+        "{\"name\": \"b\", \"n\": 2, \"ok\": null}",
+    ];
+    let mut h = Incremental::new("ndjson", &DARK);
+    let mut json = Incremental::new("json", &DARK);
+    for h in [&mut h, &mut json] {
+        assert!(h.advance(
+            |i| lines.get(i).map(|l| l.to_string()),
+            2,
+            Duration::from_secs(5)
+        ));
+    }
+    assert_eq!(color_at(&mut h, 0, lines[0], "\"a\""), DARK.string);
+    assert_eq!(color_at(&mut h, 0, lines[0], "1"), DARK.number);
+    // The second value of the file is colored as the first one.
+    assert_eq!(color_at(&mut h, 1, lines[1], "\"b\""), DARK.string);
+    assert_eq!(color_at(&mut h, 1, lines[1], "2"), DARK.number);
+    assert_eq!(
+        color_at(&mut h, 1, lines[1], "\"name\""),
+        color_at(&mut json, 0, lines[0], "\"name\"")
+    );
+    assert_eq!(
+        color_at(&mut h, 1, lines[1], "null"),
+        color_at(&mut json, 0, lines[0], "true")
+    );
 }

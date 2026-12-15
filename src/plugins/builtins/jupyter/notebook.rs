@@ -615,7 +615,7 @@ impl View {
                         t.border
                     },
                 ))
-                .corner_radius(4)
+                .corner_radius(t.components.control.radius)
                 .inner_margin(Margin::same(6))
                 .show(ui, |ui| {
                     ui.add(

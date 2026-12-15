@@ -9,3 +9,5 @@ tags: [csv, tsv, psv, table, spreadsheet]
 # CSV
 
 A table preview of delimiter-separated files (`.csv`, `.tsv`, `.psv`, `.tab`) next to the source or instead of it, with sortable columns.
+
+The **Search a column** field keeps only the columns whose title holds the typed text.

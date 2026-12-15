@@ -130,10 +130,14 @@ impl BuiltinPlugin for ProblemsPlugin {
                     egui::Sense::click(),
                 );
                 if *on {
-                    ui.painter().rect_filled(rect, 5.0, t.hover);
-                } else if response.hovered() {
                     ui.painter()
-                        .rect_filled(rect, 5.0, t.hover.gamma_multiply(0.6));
+                        .rect_filled(rect, t.components.icon_button.radius, t.hover);
+                } else if response.hovered() {
+                    ui.painter().rect_filled(
+                        rect,
+                        t.components.icon_button.radius,
+                        t.hover.gamma_multiply(0.6),
+                    );
                 }
                 ui.painter().circle_filled(
                     egui::pos2(rect.left() + 12.0, rect.center().y),

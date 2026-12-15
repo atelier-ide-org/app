@@ -1,0 +1,43 @@
+{
+  "name": "One Dark",
+  "base": "Dark",
+  "dark": true,
+  "colors": {
+    "frame": "#21252B",
+    "island": "#282C34",
+    "popup": "#2F343D",
+    "border": "#3E4451",
+    "separator": "#181A1F",
+    "hover": "#2F343D",
+    "pressed": "#3A3F4B",
+    "selection": "#3E4451",
+    "selection_inactive": "#333842",
+    "tool_open": "#3E4451",
+    "accent": "#528BFF",
+    "accent_hover": "#6A9BFF",
+    "text": "#ABB2BF",
+    "text_secondary": "#8B92A0",
+    "text_disabled": "#5C6370",
+    "link": "#61AFEF",
+    "line_number": "#4B5263",
+    "line_number_current": "#ABB2BF",
+    "caret_row": "#2C313A",
+    "text_selection": "#3E4451",
+    "field": "#21252B"
+  },
+  "syntax": {
+    "text": "#ABB2BF",
+    "keyword": "#C678DD",
+    "string": "#98C379",
+    "number": "#D19A66",
+    "comment": "#5C6370",
+    "doc": "#5C6370",
+    "function": "#61AFEF",
+    "constant": "#D19A66",
+    "annotation": "#E5C07B",
+    "tag": "#E06C75",
+    "attribute": "#D19A66",
+    "key": "#E06C75",
+    "escape": "#56B6C2"
+  }
+}

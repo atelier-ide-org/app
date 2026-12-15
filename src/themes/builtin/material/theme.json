@@ -1,0 +1,137 @@
+{
+  "name": "Material",
+  "fonts": {
+    "code": "Roboto Mono"
+  },
+  "icons": "icons",
+  "components": {
+    "button": {
+      "radius": 16,
+      "height": 32,
+      "padding": 24,
+      "min_width": 72,
+      "border_width": 1,
+      "background": "#00000000",
+      "background_hover": "hover",
+      "border": "border",
+      "text": "accent"
+    },
+    "primary_button": {
+      "radius": 16,
+      "height": 32,
+      "padding": 24,
+      "min_width": 72,
+      "background": "accent",
+      "background_hover": "accent_hover",
+      "text": "island"
+    },
+    "icon_button": {
+      "radius": 13,
+      "background_hover": "hover",
+      "background_pressed": "pressed",
+      "background_selected": "selection"
+    },
+    "checkbox": {
+      "size": 18,
+      "radius": 2,
+      "border_width": 2,
+      "background": "#00000000",
+      "border": "text_secondary",
+      "border_hover": "text",
+      "checked": "accent",
+      "checked_hover": "accent_hover",
+      "mark": "island"
+    },
+    "radio": {
+      "size": 20,
+      "border_width": 2,
+      "background": "#00000000",
+      "border": "text_secondary",
+      "border_hover": "text",
+      "checked": "accent",
+      "mark": "island"
+    },
+    "field": {
+      "radius": 4,
+      "height": 32,
+      "border_width": 1,
+      "background": "field",
+      "border": "border",
+      "border_focus": "accent"
+    },
+    "control": {
+      "radius": 4,
+      "border_width": 1,
+      "background": "field",
+      "background_hover": "hover",
+      "background_pressed": "pressed",
+      "border": "border",
+      "border_focus": "accent"
+    },
+    "row": {
+      "radius": 0,
+      "inset": 0,
+      "background_hover": "hover",
+      "background_selected": "selection"
+    },
+    "tab": {
+      "radius": 8,
+      "border_width": 0,
+      "background_active": "selection",
+      "background_hover": "hover",
+      "border_active": "#00000000"
+    },
+    "island": {
+      "radius": 12
+    },
+    "menu": {
+      "radius": 4,
+      "margin": 8,
+      "item_height": 32,
+      "item_radius": 0,
+      "item_hover": "pressed",
+      "separator": "separator",
+      "shadow": "#00000066",
+      "shadow_blur": 6,
+      "shadow_offset": 2
+    },
+    "window": {
+      "radius": 28,
+      "margin": 24,
+      "border_width": 0,
+      "background": "popup",
+      "border": "#00000000",
+      "shadow": "#00000080",
+      "shadow_blur": 12,
+      "shadow_offset": 4
+    },
+    "scrollbar": {
+      "width": 8,
+      "idle_width": 4,
+      "min_length": 32,
+      "opacity": 0.22,
+      "opacity_hover": 0.42
+    },
+    "badge": {
+      "radius": 8
+    },
+    "popup": {
+      "radius": 4,
+      "border_width": 0,
+      "row_radius": 0,
+      "background": "popup",
+      "border": "border",
+      "row_selected": "selection"
+    },
+    "card": {
+      "radius": 12
+    },
+    "tool_button": {
+      "radius": 13
+    },
+    "editor": {
+      "caret_width": 2,
+      "swatch_radius": 2
+    }
+  }
+}

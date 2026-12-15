@@ -1,0 +1,43 @@
+{
+  "name": "Light High Contrast",
+  "base": "Light",
+  "dark": false,
+  "colors": {
+    "frame": "#FFFFFF",
+    "island": "#FFFFFF",
+    "popup": "#FFFFFF",
+    "border": "#20252C",
+    "separator": "#88929D",
+    "hover": "#E7ECF0",
+    "pressed": "#CED5DC",
+    "selection": "#CFE4FF",
+    "selection_inactive": "#E7ECF0",
+    "tool_open": "#CED5DC",
+    "accent": "#0349B4",
+    "accent_hover": "#023B95",
+    "text": "#000000",
+    "text_secondary": "#20252C",
+    "text_disabled": "#66707B",
+    "link": "#0349B4",
+    "line_number": "#4D4D4D",
+    "line_number_current": "#000000",
+    "caret_row": "#F2F5F8",
+    "text_selection": "#9CC8FF",
+    "field": "#FFFFFF"
+  },
+  "syntax": {
+    "text": "#000000",
+    "keyword": "#0000C0",
+    "string": "#005A00",
+    "number": "#0033CC",
+    "comment": "#4D4D4D",
+    "doc": "#3B5F3B",
+    "function": "#004D66",
+    "constant": "#6A0080",
+    "annotation": "#6B5900",
+    "tag": "#0000C0",
+    "attribute": "#0033CC",
+    "key": "#6A0080",
+    "escape": "#A00000"
+  }
+}

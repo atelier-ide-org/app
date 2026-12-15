@@ -40,6 +40,8 @@ fn language_extensions() {
         ("lib.rs", "rs"),
         ("Cargo.toml", "toml"),
         ("Cargo.lock", "cargo-lock"),
+        ("events.ndjson", "ndjson"),
+        ("session.JSONL", "ndjson"),
         ("yarn.lock", "txt"),
     ] {
         assert_eq!(language(Path::new(name)), expected);

@@ -63,4 +63,4 @@ The documentation has a repository of its own, [atelier-ide-org/docs](https://gi
 
 ## License
 
-Atelier IDE is released under the [MIT License](LICENSE). The bundled Source Sans 3, Inter, Source Code Pro and JetBrains Mono fonts are under the SIL Open Font License (`assets/fonts/`).
+Atelier IDE is released under the [MIT License](LICENSE). The bundled Source Sans 3, Inter, Source Code Pro, JetBrains Mono and Roboto Mono fonts are under the SIL Open Font License (`assets/fonts/`). The icons of the Material theme are Google's Material Symbols, under the Apache License 2.0 (`src/themes/builtin/material/icons/`).

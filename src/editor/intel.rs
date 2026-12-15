@@ -649,9 +649,12 @@ fn draw_signature(
     let rect = Rect::from_min_size(pos2(x, y), vec2(width, height));
     painter.rect(
         rect,
-        5.0,
-        t.popup,
-        Stroke::new(1.0_f32, t.border),
+        t.components.popup.radius,
+        t.paint(t.components.popup.background),
+        Stroke::new(
+            t.components.popup.border_width,
+            t.paint(t.components.popup.border),
+        ),
         StrokeKind::Inside,
     );
     painter.galley(
@@ -717,9 +720,12 @@ fn draw_code(
     let rect = Rect::from_min_size(pos2(x, y), vec2(width, height));
     painter.rect(
         rect,
-        5.0,
-        t.popup,
-        Stroke::new(1.0_f32, t.border),
+        t.components.popup.radius,
+        t.paint(t.components.popup.background),
+        Stroke::new(
+            t.components.popup.border_width,
+            t.paint(t.components.popup.border),
+        ),
         StrokeKind::Inside,
     );
     painter.galley(

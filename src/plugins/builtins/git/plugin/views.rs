@@ -187,7 +187,8 @@ fn menu_row(ui: &mut Ui, icon: Option<&str>, text: &str, keys: &str, submenu: bo
     let width = desired.max(ui.min_rect().width());
     let (rect, response) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click());
     if enabled && response.hovered() {
-        ui.painter().rect_filled(rect, 4.0, t.selection);
+        ui.painter()
+            .rect_filled(rect, t.components.row.radius, t.selection);
     }
     if let Some(icon) = icon {
         kit::paint_icon(
@@ -275,7 +276,7 @@ fn row_check(ui: &Ui, id: Id, x: f32, row: Rect, state: Option<bool>) -> Respons
         } else {
             t.accent
         };
-        painter.rect_filled(boxed, 4.0, fill);
+        painter.rect_filled(boxed, t.components.checkbox.radius, fill);
         let white = stroke(1.6, Color32::WHITE);
         let c = boxed.center();
         if state.is_none() {
@@ -292,7 +293,7 @@ fn row_check(ui: &Ui, id: Id, x: f32, row: Rect, state: Option<bool>) -> Respons
         };
         painter.rect(
             boxed,
-            4.0,
+            t.components.checkbox.radius,
             t.field,
             stroke(1.0, border),
             egui::StrokeKind::Inside,
@@ -680,7 +681,7 @@ impl GitPlugin {
             .show(ctx, |ui| {
                 Frame::popup(ui.style())
                     .inner_margin(6)
-                    .corner_radius(8)
+                    .corner_radius(t.components.card.radius)
                     .show(ui, |ui| {
                         ui.set_width(WIDTH);
                         ui.spacing_mut().item_spacing.y = 0.0;
@@ -824,7 +825,7 @@ impl GitPlugin {
                 .show(ctx, |ui| {
                     Frame::popup(ui.style())
                         .inner_margin(6)
-                        .corner_radius(8)
+                        .corner_radius(t.components.card.radius)
                         .show(ui, |ui| {
                             ui.set_min_width(260.0);
                             ui.spacing_mut().item_spacing.y = 0.0;
@@ -857,7 +858,8 @@ impl GitPlugin {
         let t = self.theme;
         let (rect, r) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click());
         if active || r.hovered() {
-            ui.painter().rect_filled(rect, 4.0, t.selection);
+            ui.painter()
+                .rect_filled(rect, t.components.row.radius, t.selection);
         }
         let icon = if branch.current { "star" } else { "branch" };
         kit::paint_icon(
@@ -1122,7 +1124,7 @@ impl GitPlugin {
             Frame::new()
                 .fill(t.warning.gamma_multiply(0.12))
                 .stroke(stroke(1.0, t.warning.gamma_multiply(0.35)))
-                .corner_radius(6)
+                .corner_radius(t.components.card.radius)
                 .inner_margin(Margin::symmetric(10, 8))
                 .outer_margin(Margin::symmetric(6, 4))
                 .show(ui, |ui| {
@@ -2248,11 +2250,7 @@ impl GitPlugin {
         let mut force = false;
         let mut remove_remote = None;
         let modal = egui::Modal::new(Id::unique("git_dialog"))
-            .frame(
-                Frame::popup(&ctx.global_style())
-                    .inner_margin(20)
-                    .corner_radius(10),
-            )
+            .frame(crate::ui::dialog_frame(ctx))
             .show(ctx, |ui| {
                 ui.set_width(480.0);
                 ui.spacing_mut().item_spacing.y = 8.0;
@@ -2265,7 +2263,7 @@ impl GitPlugin {
                         if !items.is_empty() {
                             Frame::new()
                                 .stroke(stroke(1.0, t.border))
-                                .corner_radius(6)
+                                .corner_radius(t.components.card.radius)
                                 .inner_margin(4)
                                 .show(ui, |ui| {
                                     egui::ScrollArea::vertical()
@@ -2398,7 +2396,7 @@ impl GitPlugin {
                         });
                         Frame::new()
                             .stroke(stroke(1.0, t.border))
-                            .corner_radius(6)
+                            .corner_radius(t.components.card.radius)
                             .inner_margin(4)
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
@@ -2536,7 +2534,7 @@ impl GitPlugin {
                         kit::dialog_title(ui, tr!("git.git_remotes"));
                         Frame::new()
                             .stroke(stroke(1.0, t.border))
-                            .corner_radius(6)
+                            .corner_radius(t.components.card.radius)
                             .inner_margin(4)
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
@@ -2950,7 +2948,7 @@ fn paint_graph(painter: &egui::Painter, rect: Rect, row: &graph::GraphRow, head:
 fn conflict_block(ui: &mut Ui, t: &Theme, number: usize, c: &mut conflict::Conflict) {
     Frame::new()
         .stroke(stroke(1.0, t.border))
-        .corner_radius(6)
+        .corner_radius(t.components.card.radius)
         .inner_margin(10)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -2995,7 +2993,7 @@ fn conflict_block(ui: &mut Ui, t: &Theme, number: usize, c: &mut conflict::Confl
                     Frame::new()
                         .fill(fill)
                         .inner_margin(8)
-                        .corner_radius(4)
+                        .corner_radius(t.components.control.radius)
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             let shown = if text.is_empty() {

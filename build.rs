@@ -10,6 +10,8 @@
 //! - `src/plugins/builtins/<path>`  → `<path>`       (a plugin's own icons, e.g. `git/icons/branch`
 //!   or `cargo/icon`)
 //! - `src/languages/<path>`         → `languages/<path>` (a language's own icons)
+//! - `src/themes/builtin/<path>`    → `theme/<path>` (the icons a theme draws in place of the
+//!   ones above, e.g. `theme/material/icons/search`; see `icon_set::use_theme_icons`)
 //!
 //! Interface and plugin icons can also be asked for by their last word (`branch`), unless it is
 //! `icon`, which every plugin uses.
@@ -219,6 +221,8 @@ fn main() {
     collect(&ui, &ui, "", false, &mut icons);
     let plugins = root.join("src/plugins/builtins");
     collect(&plugins, &plugins, "", true, &mut icons);
+    let themes = root.join("src/themes/builtin");
+    collect(&themes, &themes, "theme/", true, &mut icons);
 
     let mut cards = BTreeMap::new();
     let mut card_icons = BTreeMap::new();
@@ -229,6 +233,7 @@ fn main() {
     for (key, entry) in &icons {
         let short = key.rsplit('/').next().unwrap();
         if !key.starts_with("file/")
+            && !key.starts_with("theme/")
             && short != "icon"
             && !key.contains("/extensions/")
             && let Some(other) = shorts.insert(short.to_string(), key.clone())

@@ -432,6 +432,8 @@ pub fn language(path: &Path) -> &'static str {
         "py" | "pyi" | "pyw" => "py",
         "rs" => "rs",
         "json" => "json",
+        // One JSON value a line: colored as JSON, but not checked or reformatted as one document.
+        "ndjson" | "jsonl" => "ndjson",
         "toml" => "toml",
         "md" => "md",
         "yaml" | "yml" => "yaml",

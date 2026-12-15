@@ -944,7 +944,7 @@ fn table(ui: &mut egui::Ui, id: egui::Id, rows: &[Vec<Vec<Inline>>], page: &Page
             1.0,
             ui.visuals().widgets.noninteractive.bg_stroke.color,
         ))
-        .corner_radius(4)
+        .corner_radius(crate::ui::theme(ui.ctx()).components.control.radius)
         .inner_margin(egui::Margin::symmetric(10, 6))
         .show(ui, |ui| {
             egui::Grid::new(id)

@@ -86,6 +86,19 @@ impl Drop for FolderDetails {
     }
 }
 
+/// `1 234 567`: a count with its thousands apart, by a narrow space that does not break.
+pub(super) fn grouped(count: u64) -> String {
+    let digits = count.to_string();
+    let mut text = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            text.push('\u{202F}');
+        }
+        text.push(digit);
+    }
+    text
+}
+
 /// `1,4 Go`-like: a size in the binary units Windows shows (1 KB = 1024 bytes).
 pub(super) fn size_text(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];

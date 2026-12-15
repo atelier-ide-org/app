@@ -215,13 +215,15 @@ fn toggle(ui: &mut Ui, t: &Theme, label: &str, on: bool, tooltip: &str) -> bool 
         Sense::click(),
     );
     if on {
-        ui.painter().rect_filled(rect, 5.0, t.accent);
+        ui.painter()
+            .rect_filled(rect, t.components.icon_button.radius, t.accent);
     } else if response.hovered() {
-        ui.painter().rect_filled(rect, 5.0, t.hover);
+        ui.painter()
+            .rect_filled(rect, t.components.icon_button.radius, t.hover);
     } else {
         ui.painter().rect_stroke(
             rect,
-            5.0,
+            t.components.icon_button.radius,
             Stroke::new(1.0_f32, t.border),
             StrokeKind::Inside,
         );

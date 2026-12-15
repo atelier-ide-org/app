@@ -29,6 +29,7 @@ mod terminal;
 mod terminal_layout;
 mod terminal_links;
 mod terminal_ui;
+mod theme;
 mod ui;
 mod window;
 mod wsl;

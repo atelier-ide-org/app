@@ -329,7 +329,8 @@ impl Ide {
         } else {
             Color32::TRANSPARENT
         };
-        ui.painter().rect_filled(rect, 6.0, fill);
+        ui.painter()
+            .rect_filled(rect, t.components.tool_button.radius, fill);
         let image = if focused {
             egui::Image::new(ui::icon_on_accent(tool.icon))
         } else {

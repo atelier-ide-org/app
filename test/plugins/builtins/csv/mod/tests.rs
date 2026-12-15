@@ -69,3 +69,44 @@ fn csv_files_get_a_split_layout_and_the_table_renders() {
     }
     assert_eq!(plugin.states[path].order.len(), 2);
 }
+
+#[test]
+fn columns_are_found_by_their_title() {
+    let header = ["Name".to_string(), "Unit price".to_string(), String::new()];
+    let header = Some(header.as_slice());
+    assert_eq!(matching_columns(header, 3, ""), [0, 1, 2]);
+    assert_eq!(matching_columns(header, 3, " PRICE "), [1]);
+    assert_eq!(matching_columns(header, 3, "n"), [0, 1]);
+    // A column without a name, or a file without a header, is found by its letter.
+    assert_eq!(matching_columns(header, 3, "c"), [1, 2]);
+    assert_eq!(matching_columns(None, 30, "ab"), [27]);
+    assert_eq!(matching_columns(header, 3, "zzz"), Vec::<usize>::new());
+}
+
+#[test]
+fn the_table_shows_only_the_searched_columns() {
+    let mut plugin = CsvPlugin::default();
+    let path = Path::new("C:/projet/data.csv");
+    let ctx = egui::Context::default();
+    ui::install(&ctx, ui::theme_by_index(0), 14.0);
+    let mut text = "name,qty,price\napple,3,1.5\n".to_string();
+    for query in ["", "qty", "none"] {
+        plugin
+            .states
+            .entry(path.to_path_buf())
+            .or_default()
+            .column_query = query.into();
+        let mut shown = String::new();
+        for _ in 0..2 {
+            let output = ctx.run_ui(Default::default(), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    plugin.preview(ui, path, &mut text, None);
+                });
+            });
+            shown = format!("{:?}", output.shapes);
+            output.drop_without_applying_deltas();
+        }
+        assert_eq!(shown.contains("apple"), query.is_empty(), "{query}");
+        assert_eq!(shown.contains("\"3\""), query != "none", "{query}");
+    }
+}

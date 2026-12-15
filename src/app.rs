@@ -8,6 +8,7 @@ use crate::{
     project::{self, Document},
     terminal::{Shell, Terminal},
     terminal_layout::Node,
+    theme,
     ui::{self, Theme},
 };
 use eframe::egui::{
@@ -56,7 +57,6 @@ const START_SCREEN_SIZE: [f32; 2] = [980.0, 680.0];
 const STATUS_HEIGHT: f32 = 28.0;
 const STRIPE_WIDTH: f32 = 40.0;
 const HEADER_HEIGHT: f32 = 38.0;
-const ISLAND_RADIUS: u8 = 10;
 const CLOSE_HOVER: Color32 = Color32::from_rgb(0xE8, 0x11, 0x23);
 
 /// The IDE's own tool windows, next to those of the built-in plugins.
@@ -241,7 +241,15 @@ const PROJECT_COLORS: [Color32; 8] = [
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 struct Settings {
+    /// The theme of Atelier that is used, by its place in `theme::builtin`. With a theme of
+    /// the user (`theme_name`), the one it looks like: what an older Atelier falls back to.
     theme: usize,
+    /// The theme of the user that is used, by its name; none for a theme of Atelier.
+    theme_name: Option<String>,
+    /// The interface is light or dark as the system is, with the two themes below.
+    theme_follow_system: bool,
+    theme_light: Option<String>,
+    theme_dark: Option<String>,
     font_size: f32,
     recent: Vec<PathBuf>,
     /// The external plugins that are on in the project (`<project>::<id>`), and the built-in
@@ -279,6 +287,45 @@ struct Settings {
     window_maximized: bool,
     /// The buttons of the tool windows the user moved or hid (see `stripe`).
     stripes: stripe::Layout,
+}
+
+impl Settings {
+    /// The theme the user wants.
+    fn theme_choice(&self) -> theme::Choice {
+        let default = theme::Choice::default();
+        theme::Choice {
+            name: self.theme_name.clone().unwrap_or_else(|| {
+                let themes = theme::builtin();
+                themes[self.theme.min(themes.len() - 1)].0.clone()
+            }),
+            follow_system: self.theme_follow_system,
+            light: self.theme_light.clone().unwrap_or(default.light),
+            dark: self.theme_dark.clone().unwrap_or(default.dark),
+        }
+    }
+
+    /// Keeps the theme the user wants. `themes` tells the themes of Atelier from the others.
+    fn set_theme_choice(&mut self, choice: &theme::Choice, themes: &theme::Themes) {
+        let builtin = theme::builtin()
+            .iter()
+            .position(|(name, _)| name.eq_ignore_ascii_case(&choice.name));
+        match builtin {
+            Some(index) => {
+                self.theme = index;
+                self.theme_name = None;
+            }
+            None => {
+                // The theme of Atelier of the same kind, for an Atelier that does not know
+                // the themes of the user.
+                let dark = themes.get(&choice.name).is_none_or(|t| t.dark);
+                self.theme = theme::default_index(dark);
+                self.theme_name = Some(choice.name.clone());
+            }
+        }
+        self.theme_follow_system = choice.follow_system;
+        self.theme_light = Some(choice.light.clone());
+        self.theme_dark = Some(choice.dark.clone());
+    }
 }
 
 /// How long a jump to a file that is not open waits for it to be read, before leaving it to
@@ -330,6 +377,11 @@ pub(crate) fn project_extensions(root: &Path) -> BTreeSet<String> {
         }
     }
     found
+}
+
+/// Whether the system asks for a dark interface, when it says.
+fn system_dark(ctx: &egui::Context) -> Option<bool> {
+    ctx.system_theme().map(|theme| theme == egui::Theme::Dark)
 }
 
 fn settings_path() -> PathBuf {
@@ -567,6 +619,13 @@ pub struct Ide {
     shells: Option<Vec<Shell>>,
     terminal_error: String,
     last_watch: Instant,
+    /// The themes of Atelier and of the user, and when their files were last looked at.
+    themes: theme::Themes,
+    last_theme_check: Instant,
+    /// The theme the window is drawn with.
+    theme_now: Theme,
+    /// Whether the system was dark the last time the theme was applied, when it says.
+    system_dark: Option<bool>,
     /// The dates of the open files and listed folders, asked in the background.
     disk_watch: disk_watch::Watch,
     /// The reading of the extensions of the project under way, and the project it reads.
@@ -997,6 +1056,15 @@ impl Ide {
             shells: None,
             terminal_error: String::new(),
             last_watch: Instant::now(),
+            // The tests draw with the themes of Atelier, whatever the machine has.
+            themes: if cfg!(test) {
+                theme::Themes::builtin()
+            } else {
+                theme::Themes::load(&theme::dir())
+            },
+            last_theme_check: Instant::now(),
+            theme_now: ui::theme_by_index(0),
+            system_dark: None,
             disk_watch: disk_watch::Watch::default(),
             extensions_job: None,
             languages_key: None,
@@ -1229,13 +1297,47 @@ impl Ide {
         }
     }
 
-    fn apply_theme(&self, ctx: &egui::Context) {
-        ui::set_fonts(ctx, &self.settings.fonts);
-        ui::install(
-            ctx,
-            ui::theme_by_index(self.settings.theme),
-            self.settings.font_size,
-        );
+    fn apply_theme(&mut self, ctx: &egui::Context) {
+        self.system_dark = system_dark(ctx);
+        self.theme_now = self.themes.resolve(&self.wanted_theme(), self.system_dark);
+        ui::set_fonts(ctx, &self.settings.fonts.with_theme(&self.theme_now));
+        ui::install(ctx, self.theme_now, self.settings.font_size);
+    }
+
+    /// Follows what changes the theme from outside: the system going dark or light, and the
+    /// theme files of the user, read again when one is written, added or removed.
+    fn follow_themes(&mut self, ctx: &egui::Context) {
+        const EVERY: Duration = Duration::from_secs(1);
+        let mut changed = system_dark(ctx) != self.system_dark;
+        if self.last_theme_check.elapsed() >= EVERY {
+            self.last_theme_check = Instant::now();
+            if !cfg!(test) && self.themes.outdated(&theme::dir()) {
+                self.reload_themes();
+                changed = true;
+            }
+        }
+        // The theme picked in the settings shows at once, and the one before comes back when
+        // they are cancelled.
+        changed |= self.themes.resolve(&self.wanted_theme(), self.system_dark) != self.theme_now;
+        if changed {
+            self.apply_theme(ctx);
+        }
+    }
+
+    /// The theme to show: the one being picked while the settings are open, the one of the
+    /// settings otherwise.
+    fn wanted_theme(&self) -> theme::Choice {
+        if self.show_settings {
+            self.settings_draft.theme.clone()
+        } else {
+            self.settings.theme_choice()
+        }
+    }
+
+    /// Reads the theme files of the user again.
+    fn reload_themes(&mut self) {
+        crate::icon_set::forget_theme_icons();
+        self.themes = theme::Themes::load(&theme::dir());
     }
 
     fn theme(&self, ctx: &egui::Context) -> Theme {
@@ -1315,9 +1417,10 @@ impl Ide {
 
     /// Rounded panel floating on the window background, as in IntelliJ's Islands theme.
     fn island(&self, ctx: &egui::Context) -> egui::Frame {
+        let t = self.theme(ctx);
         egui::Frame::new()
-            .fill(self.theme(ctx).island)
-            .corner_radius(CornerRadius::same(ISLAND_RADIUS))
+            .fill(t.island)
+            .corner_radius(CornerRadius::same(ui::points(t.components.island.radius)))
             .outer_margin(Margin {
                 left: 2,
                 right: 3,
@@ -2737,12 +2840,44 @@ impl Ide {
             });
             ui.menu_button((menu_icon(ui, "show"), tr!("theme")), |ui| {
                 ui.set_min_width(MENU_WIDTH);
-                for (index, name) in ui::THEMES.iter().enumerate() {
-                    if ui.radio(self.settings.theme == index, *name).clicked() {
-                        self.settings.theme = index;
-                        self.apply_theme(ui.ctx());
-                        ui.close();
+                let choice = self.settings.theme_choice();
+                let mut picked = None;
+                if ui
+                    .radio(choice.follow_system, tr!("theme.follow_system"))
+                    .clicked()
+                {
+                    picked = Some(theme::Choice {
+                        follow_system: true,
+                        ..choice.clone()
+                    });
+                }
+                ui.separator();
+                // A theme of Atelier opens on its color schemes; one of the user is picked as is.
+                for group in self.themes.groups() {
+                    let entries = || self.themes.list.iter().filter(|e| e.group == group);
+                    let mut radios = |ui: &mut egui::Ui, label: fn(&theme::Entry) -> &str| {
+                        for entry in entries() {
+                            let current = !choice.follow_system
+                                && choice.name.eq_ignore_ascii_case(&entry.name);
+                            if ui.radio(current, label(entry)).clicked() {
+                                picked = Some(theme::Choice {
+                                    name: entry.name.clone(),
+                                    follow_system: false,
+                                    ..choice.clone()
+                                });
+                            }
+                        }
+                    };
+                    if entries().count() > 1 {
+                        ui.menu_button(group, |ui| radios(ui, |entry| &entry.scheme));
+                    } else {
+                        radios(ui, |entry| &entry.name);
                     }
+                }
+                if let Some(choice) = picked {
+                    self.settings.set_theme_choice(&choice, &self.themes);
+                    self.apply_theme(ui.ctx());
+                    ui.close();
                 }
             });
         });
@@ -2858,7 +2993,8 @@ impl Ide {
         let size = vec2(8.0 + 20.0 + 8.0 + galley.size().x + 6.0 + 16.0 + 8.0, 28.0);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         let fill = color.gamma_multiply(if response.hovered() { 0.42 } else { 0.3 });
-        ui.painter().rect_filled(rect, 6.0, fill);
+        ui.painter()
+            .rect_filled(rect, t.components.icon_button.radius, fill);
         let badge = Rect::from_min_size(
             pos2(rect.left() + 8.0, rect.center().y - 10.0),
             vec2(20.0, 20.0),
@@ -3258,7 +3394,7 @@ impl Ide {
         let t = self.theme(ui.ctx());
         egui::Frame::new()
             .fill(t.hover)
-            .corner_radius(8)
+            .corner_radius(t.components.card.radius)
             .inner_margin(Margin::same(10))
             .outer_margin(Margin::symmetric(8, 4))
             .show(ui, |ui| {
@@ -4214,7 +4350,7 @@ impl Ide {
         let mut keep = None;
         match dialog {
             TreeDialog::NewFolder(mut name) => {
-                let modal = egui::Modal::new(egui::Id::unique("new_folder")).show(ctx, |ui| {
+                let modal = crate::ui::modal(ctx, "new_folder").show(ctx, |ui| {
                     ui.set_width(420.0);
                     ui::dialog_title(ui, tr!("new_folder"));
                     ui.add(
@@ -4248,7 +4384,7 @@ impl Ide {
                 }
             }
             TreeDialog::Rename { path, mut name } => {
-                let modal = egui::Modal::new(egui::Id::unique("rename")).show(ctx, |ui| {
+                let modal = crate::ui::modal(ctx, "rename").show(ctx, |ui| {
                     ui.set_width(420.0);
                     ui::dialog_title(ui, tr!("rename"));
                     ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY))
@@ -4272,7 +4408,7 @@ impl Ide {
                 }
             }
             TreeDialog::Delete(paths) => {
-                let modal = egui::Modal::new(egui::Id::unique("delete")).show(ctx, |ui| {
+                let modal = crate::ui::modal(ctx, "delete").show(ctx, |ui| {
                     ui.set_width(420.0);
                     ui::dialog_title(ui, tr!("delete"));
                     if let [path] = &paths[..] {
@@ -4318,53 +4454,67 @@ impl Ide {
             }
             TreeDialog::Details(details) => {
                 let count = details.count();
-                let modal = egui::Modal::new(egui::Id::unique("folder_details")).show(ctx, |ui| {
+                let modal = crate::ui::modal(ctx, "folder_details").show(ctx, |ui| {
                     ui.set_width(460.0);
+                    // The folder and where it is, then what it holds in three cards.
                     let name = details.path.file_name().unwrap_or_default();
-                    ui::dialog_title(ui, &name.to_string_lossy());
-                    let size = folder_details::size_text(count.bytes);
-                    let rows = [
-                        (
-                            tr!("folder_details_location"),
-                            project::simplify(&details.path).display().to_string(),
-                        ),
+                    ui.label(RichText::new(name.to_string_lossy()).font(ui::semibold(15.0)));
+                    let place = project::simplify(&details.path).display().to_string();
+                    ui.add(
+                        egui::Label::new(RichText::new(place).small().color(t.text_secondary))
+                            .wrap(),
+                    );
+                    ui.add_space(12.0);
+                    let stats = [
                         (
                             tr!("size"),
-                            trf!("folder_details_size", size = size, bytes = count.bytes),
-                        ),
-                        (
-                            tr!("folder_details_content"),
+                            folder_details::size_text(count.bytes),
                             trf!(
-                                "folder_details_count",
-                                files = count.files,
-                                folders = count.folders
+                                "folder_details_bytes",
+                                bytes = folder_details::grouped(count.bytes)
                             ),
                         ),
+                        (
+                            tr!("folder_details_files"),
+                            folder_details::grouped(count.files),
+                            String::new(),
+                        ),
+                        (
+                            tr!("folder_details_folders"),
+                            folder_details::grouped(count.folders),
+                            String::new(),
+                        ),
                     ];
-                    egui::Grid::new("folder_details_rows")
-                        .num_columns(2)
-                        .spacing(vec2(16.0, 8.0))
-                        .show(ui, |ui| {
-                            for (label, value) in rows {
-                                ui.label(RichText::new(label).color(t.text_secondary));
-                                ui.add(egui::Label::new(value).wrap());
-                                ui.end_row();
-                            }
-                        });
-                    if !count.done {
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
+                    ui.columns(3, |columns| {
+                        for (ui, (label, value, note)) in columns.iter_mut().zip(stats) {
+                            egui::Frame::new()
+                                .fill(t.field)
+                                .stroke(Stroke::new(1.0_f32, t.separator))
+                                .corner_radius(t.components.card.radius)
+                                .inner_margin(Margin::symmetric(12, 10))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.label(RichText::new(label).small().color(t.text_secondary));
+                                    ui.label(RichText::new(value).font(ui::semibold(18.0)));
+                                    // Even when empty: the three cards are as tall.
+                                    ui.label(RichText::new(note).small().color(t.text_secondary));
+                                });
+                        }
+                    });
+                    ui.add_space(14.0);
+                    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                    ui.horizontal(|ui| {
+                        if !count.done {
                             ui.spinner();
                             ui.label(
                                 RichText::new(tr!("folder_details_counting"))
                                     .color(t.text_secondary),
                             );
-                        });
-                    }
-                    ui.add_space(10.0);
-                    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui::button(ui, tr!("close")).clicked() || escape
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui::button(ui, tr!("close")).clicked() || escape
+                        })
+                        .inner
                     })
                     .inner
                 });
@@ -4549,25 +4699,6 @@ impl Ide {
                 FontId::proportional(12.5),
             );
         }
-        // The folder that is selected alone has a button for its details, at the end of its row.
-        if is_dir && selected && self.tree_selected.as_deref() == Some(path) {
-            let button = Rect::from_center_size(
-                pos2(ui.clip_rect().right().min(rect.right()) - 16.0, center_y),
-                vec2(ui::BUTTON, ui::BUTTON),
-            );
-            let details = ui
-                .interact(button, response.id.with("details"), Sense::click())
-                .on_hover_text(tr!("show_details"));
-            ui::paint_hover(ui, button, &details, false);
-            ui::paint_icon(
-                ui,
-                "info",
-                Rect::from_center_size(button.center(), vec2(16.0, 16.0)),
-            );
-            if details.clicked() {
-                self.show_folder_details(ui.ctx(), path);
-            }
-        }
         // Which ignore file ignores it, or what the folder is.
         match (self.ignored_by(path), folder_mark) {
             (Some(by), _) => response.on_hover_text(trf!("ignored_by_file", file = by)),
@@ -4667,22 +4798,7 @@ impl Ide {
             if response.dragged() && ui.input(|i| i.pointer.is_decidedly_dragging()) {
                 self.drag = Some(Drag::Tab(index));
             }
-            if active || response.hovered() {
-                ui.painter().rect(
-                    rect,
-                    6.0,
-                    if active { t.frame } else { t.hover },
-                    Stroke::new(
-                        1.0_f32,
-                        if active {
-                            t.border
-                        } else {
-                            Color32::TRANSPARENT
-                        },
-                    ),
-                    StrokeKind::Inside,
-                );
-            }
+            ui::paint_tab(ui, rect, active, response.hovered());
             ui.painter().galley(
                 pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0),
                 galley,
@@ -4707,7 +4823,8 @@ impl Ide {
                 Sense::click(),
             );
             if cross_response.hovered() {
-                ui.painter().rect_filled(cross, 4.0, t.pressed);
+                ui.painter()
+                    .rect_filled(cross, t.components.control.radius, t.pressed);
             }
             ui.painter().text(
                 cross.center(),
@@ -4827,7 +4944,7 @@ impl Ide {
             } else {
                 ui.painter().rect_stroke(
                     bar.shrink(2.0),
-                    4.0,
+                    t.components.control.radius,
                     Stroke::new(1.5_f32, t.accent),
                     StrokeKind::Inside,
                 );
@@ -4849,7 +4966,7 @@ impl Ide {
                 egui::Order::Tooltip,
                 egui::Id::unique("terminal_drag_out"),
             ));
-            painter.rect_filled(rect, 6.0, t.accent);
+            painter.rect_filled(rect, t.components.card.radius, t.accent);
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
@@ -5098,7 +5215,7 @@ impl Ide {
                     let note = &self.notes[index];
                     egui::Frame::popup(ui.style())
                         .fill(t.popup)
-                        .corner_radius(10)
+                        .corner_radius(t.components.window.radius)
                         .inner_margin(Margin::symmetric(14, 12))
                         .show(ui, |ui| {
                             ui.set_width(360.0);
@@ -5153,7 +5270,7 @@ impl Ide {
         // rectangle, does not hide their rounding.
         let response = egui::CentralPanel::default()
             .frame(self.island(ctx).inner_margin(Margin {
-                bottom: ISLAND_RADIUS as i8,
+                bottom: ui::points(t.components.island.radius).min(127) as i8,
                 ..Margin::ZERO
             }))
             .show(ui, |ui| {
@@ -5242,7 +5359,7 @@ impl Ide {
                                 egui::Frame::new()
                                     .fill(t.frame)
                                     .stroke(Stroke::new(1.0_f32, t.border))
-                                    .corner_radius(7)
+                                    .corner_radius(t.components.card.radius)
                                     .inner_margin(2)
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
@@ -5331,7 +5448,7 @@ impl Ide {
                         if size != self.settings.font_size {
                             self.settings.font_size = size;
                             self.zoom_hint = Some(Instant::now());
-                            ui::install(ui.ctx(), ui::theme_by_index(self.settings.theme), size);
+                            ui::install(ui.ctx(), self.theme_now, size);
                         }
                     }
                 }
@@ -5358,7 +5475,7 @@ impl Ide {
                         );
                         painter.rect(
                             rect,
-                            6.0,
+                            t.components.card.radius,
                             t.popup,
                             Stroke::new(1.0_f32, t.border),
                             StrokeKind::Inside,
@@ -5612,17 +5729,7 @@ impl Ide {
                                 self.tab_drag =
                                     Some((groups::TabDrag::Main(i), egui::ViewportId::ROOT));
                             }
-                            if active {
-                                ui.painter().rect(
-                                    rect,
-                                    6.0,
-                                    t.frame,
-                                    Stroke::new(1.0_f32, t.border),
-                                    StrokeKind::Inside,
-                                );
-                            } else if response.hovered() {
-                                ui.painter().rect_filled(rect, 6.0, t.hover);
-                            }
+                            ui::paint_tab(ui, rect, active, response.hovered());
                             let icon = Rect::from_min_size(
                                 pos2(rect.left() + 10.0, rect.center().y - 8.0),
                                 vec2(16.0, 16.0),
@@ -6217,7 +6324,7 @@ impl Ide {
         self.run_dialog(ctx);
         self.tree_dialogs(ctx);
         if self.show_new_file {
-            let modal = egui::Modal::new(egui::Id::unique("new_file")).show(ctx, |ui| {
+            let modal = crate::ui::modal(ctx, "new_file").show(ctx, |ui| {
                 ui.set_width(420.0);
                 ui::dialog_title(ui, tr!("new_file"));
                 let field = ui.add(
@@ -6264,7 +6371,7 @@ impl Ide {
         self.switcher(ctx);
         self.each_builtin(|plugin, ide| plugin.windows(ctx, ide));
         if let Some((pane, agent)) = self.mcp_offer {
-            let modal = egui::Modal::new(egui::Id::unique("mcp_offer")).show(ctx, |ui| {
+            let modal = crate::ui::modal(ctx, "mcp_offer").show(ctx, |ui| {
                 ui.set_width(500.0);
                 ui::dialog_title(ui, &trf!("connect_atelier", agent = agent.name()));
                 ui.label(trf!("atelier_can_give_access_tools", agent = agent.name()));
@@ -6321,7 +6428,7 @@ impl Ide {
             }
         }
         if let Some(path) = self.project_choice.clone() {
-            let modal = egui::Modal::new(egui::Id::unique("project_choice")).show(ctx, |ui| {
+            let modal = crate::ui::modal(ctx, "project_choice").show(ctx, |ui| {
                 ui.set_width(460.0);
                 ui::dialog_title(ui, tr!("open_project"));
                 ui.label(trf!(
@@ -6360,7 +6467,7 @@ impl Ide {
             }
         }
         if let Some(action) = self.pending.clone() {
-            egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
+            crate::ui::modal(ctx, "unsaved").show(ctx, |ui| {
                 ui.set_width(460.0);
                 ui::dialog_title(ui, tr!("unsaved_changes"));
                 ui.label(tr!("save_modified_files_before_continuing"));
@@ -6824,7 +6931,7 @@ impl Ide {
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style())
                     .fill(t.popup)
-                    .corner_radius(10)
+                    .corner_radius(t.components.window.radius)
                     .inner_margin(Margin::same(0))
                     .show(ui, |ui| {
                         ui.set_width(width);
@@ -8074,6 +8181,7 @@ impl eframe::App for Ide {
         self.poll_inspection();
         self.track_recent_files();
         self.update_window_title(ctx);
+        self.follow_themes(ctx);
         self.serve_command_line(ctx);
         if self.settings.recent != self.jump_list {
             self.jump_list = self.settings.recent.clone();
@@ -8189,9 +8297,7 @@ impl eframe::App for Ide {
         self.release_closed_files(ctx);
     }
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        ui::theme_by_index(self.settings.theme)
-            .frame
-            .to_normalized_gamma_f32()
+        self.theme_now.frame.to_normalized_gamma_f32()
     }
     /// eframe calls it every 30 seconds and on exit; the window's own state stays with eframe.
     fn save(&mut self, _storage: &mut dyn eframe::Storage) {

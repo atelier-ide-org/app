@@ -418,7 +418,7 @@ impl Ide {
         let mut close = false;
         let mut apply = false;
         let mut run = None;
-        egui::Modal::new(egui::Id::unique("run_configurations")).show(ctx, |ui| {
+        crate::ui::modal(ctx, "run_configurations").show(ctx, |ui| {
             ui.set_width(720.0);
             ui::dialog_title(ui, tr!("run_configurations"));
             ui.horizontal_top(|ui| {
@@ -472,7 +472,7 @@ impl Ide {
                     });
                     egui::Frame::new()
                         .stroke(egui::Stroke::new(1.0_f32, t.border))
-                        .corner_radius(4)
+                        .corner_radius(t.components.control.radius)
                         .show(ui, |ui| {
                             ui.set_min_size(egui::vec2(228.0, 300.0));
                             egui::ScrollArea::vertical().show(ui, |ui| {

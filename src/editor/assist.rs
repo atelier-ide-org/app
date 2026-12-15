@@ -1790,7 +1790,7 @@ impl EditorState {
                 egui::Frame::new()
                     .fill(t.popup)
                     .stroke(Stroke::new(1.0_f32, t.border))
-                    .corner_radius(6)
+                    .corner_radius(t.components.popup.radius)
                     .inner_margin(egui::Margin::same(10))
                     .show(ui, |ui| {
                         ui.set_width(320.0);
@@ -2077,9 +2077,12 @@ fn draw_popup(
     let rect = Rect::from_min_size(pos2(x, y), vec2(width, height));
     painter.rect(
         rect,
-        5.0,
-        t.popup,
-        Stroke::new(1.0_f32, t.border),
+        t.components.popup.radius,
+        t.paint(t.components.popup.background),
+        Stroke::new(
+            t.components.popup.border_width,
+            t.paint(t.components.popup.border),
+        ),
         StrokeKind::Inside,
     );
     let mono = FontId::proportional(font.size.clamp(12.0, 14.0));
@@ -2095,14 +2098,18 @@ fn draw_popup(
         let row_rect =
             Rect::from_min_size(pos2(rect.left() + 3.0, top), vec2(width - 6.0, ROW_HEIGHT));
         if popup.scroll + visible == popup.selected {
-            painter.rect_filled(row_rect, 4.0, t.selection);
+            painter.rect_filled(
+                row_rect,
+                t.components.popup.row_radius,
+                t.paint(t.components.popup.row_selected),
+            );
         }
         let (letter, color) = kind_style(item.kind);
         let badge = Rect::from_center_size(
             pos2(row_rect.left() + 14.0, row_rect.center().y),
             vec2(15.0, 15.0),
         );
-        painter.rect_filled(badge, 4.0, color.gamma_multiply(0.22));
+        painter.rect_filled(badge, t.components.badge.radius, color.gamma_multiply(0.22));
         painter.text(
             badge.center(),
             Align2::CENTER_CENTER,
@@ -2221,9 +2228,12 @@ fn draw_chooser(
     let rect = Rect::from_min_size(pos2(x, y), vec2(width, height));
     painter.rect(
         rect,
-        5.0,
-        t.popup,
-        Stroke::new(1.0_f32, t.border),
+        t.components.popup.radius,
+        t.paint(t.components.popup.background),
+        Stroke::new(
+            t.components.popup.border_width,
+            t.paint(t.components.popup.border),
+        ),
         StrokeKind::Inside,
     );
     painter.text(
@@ -2268,7 +2278,11 @@ fn draw_chooser(
         let row_rect =
             Rect::from_min_size(pos2(rect.left() + 3.0, top), vec2(width - 6.0, ROW_HEIGHT));
         if chooser.scroll + visible == chooser.selected {
-            painter.rect_filled(row_rect, 4.0, t.selection);
+            painter.rect_filled(
+                row_rect,
+                t.components.popup.row_radius,
+                t.paint(t.components.popup.row_selected),
+            );
         }
         let detail = painter.layout_no_wrap(
             entry.detail.clone(),
@@ -2289,7 +2303,7 @@ fn draw_chooser(
             let (letter, color) = kind_style(kind);
             let badge =
                 Rect::from_center_size(pos2(left + 7.5, row_rect.center().y), vec2(15.0, 15.0));
-            painter.rect_filled(badge, 4.0, color.gamma_multiply(0.22));
+            painter.rect_filled(badge, t.components.badge.radius, color.gamma_multiply(0.22));
             painter.text(
                 badge.center(),
                 Align2::CENTER_CENTER,
@@ -2378,9 +2392,12 @@ pub(super) fn draw_hover(
     let rect = Rect::from_min_size(at, size);
     painter.rect(
         rect,
-        5.0,
-        t.popup,
-        Stroke::new(1.0_f32, t.border),
+        t.components.popup.radius,
+        t.paint(t.components.popup.background),
+        Stroke::new(
+            t.components.popup.border_width,
+            t.paint(t.components.popup.border),
+        ),
         StrokeKind::Inside,
     );
     let mut y = rect.top() + 7.0;

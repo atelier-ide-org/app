@@ -1,0 +1,133 @@
+{
+  "name": "Cuboid",
+  "components": {
+    "button": {
+      "radius": 0,
+      "height": 30,
+      "padding": 14,
+      "min_width": 72,
+      "border_width": 2,
+      "background": "#00000000",
+      "background_hover": "hover",
+      "border": "border",
+      "text": "text"
+    },
+    "primary_button": {
+      "radius": 0,
+      "height": 30,
+      "padding": 14,
+      "min_width": 72,
+      "background": "accent",
+      "background_hover": "accent_hover",
+      "text": "#FFFFFF"
+    },
+    "icon_button": {
+      "radius": 0,
+      "background_hover": "hover",
+      "background_pressed": "pressed",
+      "background_selected": "tool_open"
+    },
+    "checkbox": {
+      "size": 16,
+      "radius": 0,
+      "border_width": 2,
+      "background": "field",
+      "border": "border",
+      "border_hover": "accent",
+      "checked": "accent",
+      "checked_hover": "accent_hover",
+      "mark": "#FFFFFF"
+    },
+    "radio": {
+      "size": 16,
+      "border_width": 2,
+      "background": "field",
+      "border": "border",
+      "border_hover": "accent",
+      "checked": "accent",
+      "mark": "#FFFFFF"
+    },
+    "field": {
+      "radius": 0,
+      "height": 30,
+      "border_width": 2,
+      "background": "field",
+      "border": "border",
+      "border_focus": "accent"
+    },
+    "control": {
+      "radius": 0,
+      "border_width": 1,
+      "background": "field",
+      "background_hover": "hover",
+      "background_pressed": "pressed",
+      "border": "border",
+      "border_focus": "accent"
+    },
+    "row": {
+      "radius": 0,
+      "inset": 0,
+      "background_hover": "hover",
+      "background_selected": "selection"
+    },
+    "tab": {
+      "radius": 0,
+      "border_width": 2,
+      "background_active": "frame",
+      "background_hover": "hover",
+      "border_active": "border"
+    },
+    "island": {
+      "radius": 0
+    },
+    "menu": {
+      "radius": 0,
+      "margin": 4,
+      "item_height": 28,
+      "item_radius": 0,
+      "item_hover": "selection",
+      "separator": "border",
+      "shadow": "#0000005A",
+      "shadow_blur": 0,
+      "shadow_offset": 4
+    },
+    "window": {
+      "radius": 0,
+      "margin": 14,
+      "border_width": 2,
+      "background": "popup",
+      "border": "border",
+      "shadow": "#0000006E",
+      "shadow_blur": 0,
+      "shadow_offset": 6
+    },
+    "scrollbar": {
+      "width": 10,
+      "idle_width": 6,
+      "min_length": 32,
+      "opacity": 0.22,
+      "opacity_hover": 0.42
+    },
+    "badge": {
+      "radius": 0
+    },
+    "popup": {
+      "radius": 0,
+      "border_width": 2,
+      "row_radius": 0,
+      "background": "popup",
+      "border": "border",
+      "row_selected": "selection"
+    },
+    "card": {
+      "radius": 0
+    },
+    "tool_button": {
+      "radius": 0
+    },
+    "editor": {
+      "caret_width": 2,
+      "swatch_radius": 0
+    }
+  }
+}

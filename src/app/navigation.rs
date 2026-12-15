@@ -190,7 +190,7 @@ impl Ide {
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style())
                     .fill(t.popup)
-                    .corner_radius(10)
+                    .corner_radius(t.components.window.radius)
                     .inner_margin(Margin::symmetric(0, 8))
                     .show(ui, |ui| {
                         ui.set_width(width);
@@ -439,7 +439,7 @@ impl Ide {
         };
         let t = self.theme(ctx);
         let mut restore = false;
-        let modal = egui::Modal::new(egui::Id::unique("history_comparison")).show(ctx, |ui| {
+        let modal = crate::ui::modal(ctx, "history_comparison").show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() * 0.7).clamp(420.0, 1000.0));
             ui::dialog_title(ui, &trf!("version_of", when = comparison.when));
             ui.label(

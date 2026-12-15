@@ -1,0 +1,43 @@
+{
+  "name": "Dark High Contrast",
+  "base": "Dark",
+  "dark": true,
+  "colors": {
+    "frame": "#000000",
+    "island": "#000000",
+    "popup": "#0A0A0A",
+    "border": "#B4BCC6",
+    "separator": "#6E7681",
+    "hover": "#1F2428",
+    "pressed": "#30363D",
+    "selection": "#0F4C9A",
+    "selection_inactive": "#30363D",
+    "tool_open": "#30363D",
+    "accent": "#1F6FEB",
+    "accent_hover": "#388BFD",
+    "text": "#FFFFFF",
+    "text_secondary": "#D9DEE3",
+    "text_disabled": "#8B949E",
+    "link": "#79C0FF",
+    "line_number": "#B4BCC6",
+    "line_number_current": "#FFFFFF",
+    "caret_row": "#161B22",
+    "text_selection": "#1F5FBF",
+    "field": "#000000"
+  },
+  "syntax": {
+    "text": "#FFFFFF",
+    "keyword": "#FFA657",
+    "string": "#7EE787",
+    "number": "#79C0FF",
+    "comment": "#B4BCC6",
+    "doc": "#9BD49B",
+    "function": "#6CB6FF",
+    "constant": "#D2A8FF",
+    "annotation": "#F0E68C",
+    "tag": "#FFD866",
+    "attribute": "#A5D6FF",
+    "key": "#D2A8FF",
+    "escape": "#FF9492"
+  }
+}

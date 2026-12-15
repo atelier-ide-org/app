@@ -733,7 +733,7 @@ fn editor(
             egui::Frame::new()
                 .fill(t.field)
                 .stroke(Stroke::new(1.0, t.accent))
-                .corner_radius(6)
+                .corner_radius(t.components.card.radius)
                 .inner_margin(Margin::symmetric(10, 8))
                 // The text stays where it was rendered, the frame around it.
                 .outer_margin(Margin::symmetric(-10, -8)),

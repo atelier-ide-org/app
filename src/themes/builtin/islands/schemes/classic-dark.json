@@ -1,0 +1,19 @@
+{
+  "name": "Classic Dark",
+  "base": "Dark",
+  "colors": {
+    "frame": "#2B2D30",
+    "island": "#1E1F22",
+    "popup": "#2B2D30",
+    "border": "#43454A",
+    "separator": "#393B40",
+    "hover": "#393B40",
+    "pressed": "#43454A",
+    "selection_inactive": "#393B40",
+    "tool_open": "#43454A",
+    "accent": "#3574F0",
+    "caret_row": "#26282E",
+    "field": "#1E1F22",
+    "diff_empty": "#26272A"
+  }
+}
