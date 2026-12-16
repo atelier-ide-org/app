@@ -1,7 +1,6 @@
 # Versions and releases, like Changesets: each change worth a line in the changelog comes with a
-# file in `.changeset/` (`knope document-change`). On `main`, `.github/workflows/prepare-release.yml`
-# keeps a "chore: prepare release" pull request up to date; merging it releases the version
-# (`.github/workflows/release.yml`).
+# file in `.changeset/` (`knope document-change`). A push to `main` with change files releases the
+# next version, with no one to wait for (`.github/workflows/release.yml`).
 
 # Only the change files decide the version and the changelog, not the commit messages.
 [changes]
@@ -20,33 +19,17 @@ name = "document-change"
 [[workflows.steps]]
 type = "CreateChangeFile"
 
+# Run by `.github/workflows/release.yml`, which gives the version (`--override-version`, from
+# `.github/scripts/next-version.sh`) and pushes the commit.
 [[workflows]]
 name = "prepare-release"
-
-[[workflows.steps]]
-type = "Command"
-command = "git switch -C release"
 
 [[workflows.steps]]
 type = "PrepareRelease"
 
 [[workflows.steps]]
 type = "Command"
-command = "git commit -m \"chore: prepare release $version\""
-
-[[workflows.steps]]
-type = "Command"
-command = "git push --force --set-upstream origin release"
-
-[[workflows.steps]]
-type = "CreatePullRequest"
-base = "main"
-
-[workflows.steps.title]
-template = "chore: prepare release $version"
-
-[workflows.steps.body]
-template = "Merging this pull request releases $version.\n\n$changelog"
+command = "git commit -m \"chore: release $version\""
 
 [[workflows]]
 name = "release"

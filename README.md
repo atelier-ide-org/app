@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/atelier-ide-org/releases/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/atelier-ide-org/releases?color=6d3df5&label=release"></a>
-  <a href="https://github.com/atelier-ide-org/app/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/atelier-ide-org/app/ci.yml?branch=main&label=CI"></a>
+  <a href="https://github.com/atelier-ide-org/app/actions/workflows/release.yml"><img alt="Checks and release of main" src="https://img.shields.io/github/actions/workflow/status/atelier-ide-org/app/release.yml?branch=main&label=main"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-8b39f6"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-555">
 </p>

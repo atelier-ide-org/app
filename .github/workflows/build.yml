@@ -3,8 +3,7 @@ name: Build
 # Builds the IDE and its bootstrap for Windows, Linux and macOS and keeps the files as artifacts.
 # The native plugins are built afterwards, by the CI of their repositories, for the tag of the
 # release (see atelier-ide-org/api).
-# `prepare-release.yml` calls it on the release branch (a preview, and the cache of the release),
-# `release.yml` before publishing a release; started by hand, it only builds.
+# `release.yml` calls it on the commit it releases; started by hand, it only builds.
 
 on:
   workflow_call:
@@ -23,8 +22,7 @@ permissions:
 
 jobs:
   # The commit every target builds, even if the branch moves meanwhile, and the tree of its
-  # files, kept as an artifact: `release.yml` publishes the files of a run that built the very
-  # tree it releases, rather than building them again.
+  # files, kept as an artifact: it says what the files of a run were built from.
   source:
     runs-on: ubuntu-latest
     outputs:
@@ -79,9 +77,8 @@ jobs:
           rustup toolchain install
           rustup target add ${{ matrix.target }}
       # Only the compiled dependencies are worth keeping: downloading them takes seconds, compiling
-      # them takes minutes, and each target compiles its own. A release (pull_request event)
-      # restores the cache that `prepare-release.yml` saved on `main` but saves none: the cache of
-      # a pull request is visible only to that pull request.
+      # them takes minutes, and each target compiles its own. A release runs on `main` and saves
+      # its cache there, where the next one finds it.
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
