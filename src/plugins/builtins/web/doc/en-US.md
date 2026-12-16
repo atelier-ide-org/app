@@ -1,5 +1,6 @@
 ---
 name: Web viewer
+category: viewers
 summary: Web pages in the editor, as in a browser, and the page of an HTML file next to its source.
 ---
 

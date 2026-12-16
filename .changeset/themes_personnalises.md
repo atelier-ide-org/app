@@ -36,6 +36,8 @@ Le thème donne les formes, la **coloration** donne les couleurs de l'interface,
 
 Les thèmes d'Atelier sont eux-mêmes des fichiers, qui servent de modèle : `src/themes/builtin/<thème>/theme.json` pour les composants, et `src/themes/builtin/<thème>/schemes/` pour ses colorations. La base d'un thème à vous se nomme par les deux : `"base": "Material Dracula"`.
 
+Le composant `menu` vaut pour tous les menus, ceux du clic droit comme ceux du menu principal (☰) : la marge du menu, la hauteur, les coins et le survol de ses entrées, ses séparateurs, ses coins et son ombre.
+
 Les thèmes vont aussi jusqu'au code : les popups de l'éditeur (complétion, documentation, paramètres, listes d'actions : `popup`), le curseur et les aperçus de couleurs (`editor`), les blocs encadrés des pages et des fenêtres d'outils (`card`) et les boutons des fenêtres d'outils (`tool_button`) prennent leurs formes dans le thème.
 
 Un thème a aussi ses polices et ses icônes :

@@ -763,8 +763,8 @@ fn git_plugin_windows_render_on_this_repository() {
     let tools = ide.tool_windows();
     assert_eq!(
         tools.len(),
-        7,
-        "Commit, Git, Kubernetes, Search, Problems, AI sessions and Runtimes: no npm, \
+        8,
+        "Commit, Git, Kubernetes, Search, Problems, Tests, AI sessions and Runtimes: no npm, \
          Maven or Gradle here"
     );
     for tool in tools {
@@ -1295,4 +1295,32 @@ fn find_in_files_shows_the_matches_of_the_text_only() {
         let shown: String = hit.label.chars().skip(start).take(end - start).collect();
         assert_eq!(shown, "[package]");
     }
+}
+
+/// The dropdowns of the main menu take the `menu` component of the theme, as the context
+/// menus do: the margin, the height, the corners and the hover of the items, the separators.
+#[test]
+fn main_menu_dropdowns_follow_the_menu_component_of_the_theme() {
+    let custom = crate::theme::parse(
+        r##"{"components": { "menu": {
+            "margin": 10, "item_height": 40, "item_radius": 3,
+            "item_hover": "#112233", "separator": "accent"
+        }}}"##,
+        "custom",
+    )
+    .unwrap();
+    assert!(custom.warnings.is_empty(), "{:?}", custom.warnings);
+    let t = custom.theme;
+    let mut style = egui::Style::default();
+    menu_popup_style(t)(&mut style);
+    assert_eq!(style.spacing.menu_margin, Margin::same(10));
+    assert_eq!(style.spacing.interact_size.y, 40.0);
+    let widgets = &style.visuals.widgets;
+    assert_eq!(widgets.hovered.corner_radius, egui::CornerRadius::same(3));
+    assert_eq!(
+        widgets.hovered.weak_bg_fill,
+        Color32::from_rgb(0x11, 0x22, 0x33)
+    );
+    assert_eq!(widgets.open.bg_fill, Color32::from_rgb(0x11, 0x22, 0x33));
+    assert_eq!(widgets.noninteractive.bg_stroke.color, t.accent);
 }

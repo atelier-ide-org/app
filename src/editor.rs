@@ -25,7 +25,7 @@ mod templates;
 use crate::{
     highlight::Incremental,
     languages::lsp::extras::{HintKind, InlayHint},
-    plugins::builtin::{Command, LineMark, MarkKind},
+    plugins::builtin::{Command, LineMark, MarkKind, RunMark, RunState},
     ui::Theme,
 };
 use assist::AssistState;
@@ -489,6 +489,34 @@ impl Hints {
     }
 }
 
+/// The width of the run icon of a line, left of the change bar.
+const RUN_ZONE: f32 = 22.0;
+
+/// The icon of a line that can be run, with a dot for how it went the last time.
+fn paint_run(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    center: Pos2,
+    side: f32,
+    state: RunState,
+    t: &Theme,
+) {
+    crate::ui::paint_icon(
+        ui,
+        "run",
+        Rect::from_center_size(center, egui::Vec2::splat(side)),
+    );
+    let color = match state {
+        RunState::New => return,
+        RunState::Running => t.accent,
+        RunState::Passed => t.success,
+        RunState::Failed => t.error,
+    };
+    let dot = center + egui::Vec2::splat(side * 0.32);
+    painter.circle_filled(dot, 4.5, t.island);
+    painter.circle_filled(dot, 3.2, color);
+}
+
 /// What the editor needs from the IDE for one frame.
 pub struct Options<'a> {
     pub language: &'a str,
@@ -497,6 +525,8 @@ pub struct Options<'a> {
     pub font: FontId,
     pub theme: Theme,
     pub marks: &'a [LineMark],
+    /// The lines that can be run: an icon is in the place of their number.
+    pub run_marks: &'a [RunMark],
     /// One annotation per line (Git blame), shown left of the line numbers.
     pub annotations: Option<&'a str>,
     pub gutter_commands: &'a [(&'static str, Command)],
@@ -531,6 +561,8 @@ pub struct Output {
     pub column: usize,
     /// A gutter menu command chosen by the user: (plugin, command).
     pub command: Option<(&'static str, &'static str)>,
+    /// The line whose run icon was clicked (0-based).
+    pub run: Option<usize>,
     /// The vertical scroll position moved this frame.
     pub scrolled: bool,
     /// Problems found in the document.
@@ -2691,6 +2723,13 @@ impl EditorState {
                 if row_index >= 0.0 && (row_index as usize) < self.row_count() {
                     let line = self.line_at(row_index as usize);
                     let local_x = pos.x - origin.x - viewport.min.x;
+                    // The run icon, in the place of the number.
+                    if (marks_x - RUN_ZONE..marks_x - 1.0).contains(&local_x)
+                        && opt.run_marks.iter().any(|m| m.line == line)
+                    {
+                        output.run = Some(line);
+                        self.fold_press = true;
+                    }
                     // The bulb of the caret line: its fixes, and no selection of the line.
                     if opt.assist.is_some()
                         && self.bulb().is_some_and(|(l, _)| l == line)
@@ -3111,7 +3150,20 @@ impl EditorState {
                 } else {
                     t.line_number
                 };
-                if opt.line_numbers {
+                if let Some(mark) = opt.run_marks.iter().find(|m| m.line == index) {
+                    let center = pos2(left + marks_x - 12.0, y + row / 2.0);
+                    let side = (row - 2.0).min(16.0);
+                    paint_run(ui, &painter, center, side, mark.state, &t);
+                    let zone = Rect::from_min_max(
+                        pos2(left + marks_x - RUN_ZONE, y),
+                        pos2(left + marks_x - 1.0, y + row),
+                    );
+                    let tip = ui.interact(zone, id.with(("run", index)), egui::Sense::hover());
+                    if tip.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    tip.on_hover_text(&mark.label);
+                } else if opt.line_numbers {
                     painter.text(
                         pos2(left + marks_x - 6.0, y + row / 2.0),
                         egui::Align2::RIGHT_CENTER,

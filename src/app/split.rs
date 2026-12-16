@@ -96,6 +96,7 @@ pub fn show(
         font,
         theme,
         marks: &[],
+        run_marks: &[],
         annotations: None,
         gutter_commands: &[],
         assist,

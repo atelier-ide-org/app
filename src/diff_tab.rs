@@ -293,6 +293,7 @@ impl DiffTab {
             font: font.clone(),
             theme: *t,
             marks: &[],
+            run_marks: &[],
             annotations,
             gutter_commands: &[],
             assist: None,

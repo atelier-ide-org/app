@@ -170,7 +170,7 @@ pub(crate) fn slice<'a>(node: Node, src: &'a str) -> &'a str {
     &src[node.byte_range()]
 }
 
-fn parse_tree(text: &str) -> Option<Tree> {
+pub fn parse_tree(text: &str) -> Option<Tree> {
     let mut parser = Parser::new();
     let language = match dialect() {
         Dialect::Js => tree_sitter_javascript::LANGUAGE.into(),

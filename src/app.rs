@@ -967,28 +967,25 @@ fn open_on_hover(ui: &egui::Ui, title: &egui::Response) {
     }
 }
 
-/// Dropdowns of the main menu: a clear hover background, room on the sides of the items.
+/// Dropdowns of the main menu, shaped by the `menu` component of the theme as the context
+/// menus are (`ui::menu_entry`): the margin, the height, corners and hover of the items, the
+/// separators. Their corners and shadow come with the style of the window (`ui::install`).
 fn menu_popup_style(t: ui::Theme) -> impl Fn(&mut egui::Style) + Send + Sync + 'static {
     move |style: &mut egui::Style| {
         egui::containers::menu::menu_style(style);
-        // The background of every other popup; only the hover is lighter.
-        let hover = if t.dark {
-            t.popup.lerp_to_gamma(Color32::WHITE, 0.15)
-        } else {
-            t.pressed
-        };
-        style.spacing.menu_margin = Margin::symmetric(4, 6);
+        let menu = t.components.menu;
+        let hover = t.paint(menu.item_hover);
+        style.spacing.menu_margin = Margin::same(ui::points(menu.margin).min(127) as i8);
         style.spacing.button_padding = vec2(6.0, 5.0);
+        style.spacing.interact_size.y = menu.item_height;
         style.spacing.icon_spacing = 8.0;
         style.spacing.item_spacing.x = 8.0;
         let widgets = &mut style.visuals.widgets;
-        // The separators: the color of the theme for them is the background of a popup, or
-        // close to it.
-        widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, t.border);
+        widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, t.paint(menu.separator));
         for state in [&mut widgets.hovered, &mut widgets.open, &mut widgets.active] {
             state.weak_bg_fill = hover;
             state.bg_fill = hover;
-            state.corner_radius = 5.into();
+            state.corner_radius = ui::points(menu.item_radius).into();
             state.expansion = 0.0;
         }
     }
@@ -5261,6 +5258,7 @@ impl Ide {
         let ctx = &ui.ctx().clone();
         let gutter = self.gutter();
         let mut gutter_command = None;
+        let mut run_line = None;
         let mut reformat = false;
         let mut navigate: Option<(crate::languages::Location, Option<PathBuf>, usize)> = None;
         let mut file_edits: Vec<(PathBuf, Vec<crate::languages::TextEdit>)> = Vec::new();
@@ -5511,6 +5509,7 @@ impl Ide {
                     font,
                     theme: t,
                     marks: &gutter.marks,
+                    run_marks: &gutter.runs,
                     annotations,
                     gutter_commands: &gutter.commands,
                     assist,
@@ -5542,6 +5541,7 @@ impl Ide {
                 if output.command.is_some() {
                     gutter_command = output.command;
                 }
+                run_line = output.run;
                 reformat |= output.reformat;
                 {
                     use crate::find::Action;
@@ -5610,6 +5610,11 @@ impl Ide {
         self.panel_focus(None, response.response.rect);
         if let Some((plugin, path, layout)) = new_layout {
             self.builtins[plugin].set_editor_layout(&path, layout);
+        }
+        if let Some(line) = run_line
+            && let Some(path) = self.documents.get(self.active).and_then(|d| d.path.clone())
+        {
+            self.each_builtin(|plugin, ide| plugin.run_mark(&path, line, ide));
         }
         if let Some((plugin, command)) = gutter_command {
             self.run_builtin_command(plugin, command);
@@ -7550,8 +7555,12 @@ impl Ide {
             if !enabled {
                 continue;
             }
-            let text = &self.documents[self.active].text;
+            let doc = &self.documents[self.active];
+            let text = &doc.text;
             gutter.marks.extend(plugin.line_marks(&path, text));
+            gutter
+                .runs
+                .extend(plugin.run_marks(&path, &doc.language, text));
             if gutter.annotations.is_none() {
                 gutter.annotations = plugin.annotations(&path);
             }
@@ -7760,6 +7769,7 @@ fn drop_zone(rect: Rect, pointer: egui::Pos2) -> (bool, bool, Rect) {
 #[derive(Default)]
 struct Gutter {
     marks: Vec<builtin::LineMark>,
+    runs: Vec<builtin::RunMark>,
     annotations: Option<String>,
     commands: Vec<(&'static str, builtin::Command)>,
 }
@@ -7770,6 +7780,9 @@ impl Host for Ide {
     }
     fn find_in_files(&mut self) {
         self.open_find_in_files();
+    }
+    fn run_active_file(&mut self) {
+        self.run_file();
     }
     fn root(&self) -> &Path {
         &self.root
