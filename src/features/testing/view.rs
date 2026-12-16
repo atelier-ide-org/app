@@ -367,7 +367,8 @@ static PLACE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// The file an output names, when it is there.
 fn locate(name: &str, dir: &Path, root: &Path) -> Option<PathBuf> {
-    let name = name.trim_start_matches("file:///");
+    // Off Windows, `file:///home/a.js` is found as `e:///home/a.js`.
+    let name = name.find("://").map_or(name, |at| &name[at + 3..]);
     [dir, root]
         .iter()
         .map(|d| super::modules::normalize(&d.join(name)))
