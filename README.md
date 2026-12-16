@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/atelier-ide-org/releases/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/atelier-ide-org/releases?color=6d3df5&label=release"></a>
-  <a href="https://github.com/atelier-ide-org/app/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/atelier-ide-org/app/ci.yml?branch=main&label=CI"></a>
+  <a href="https://github.com/atelier-ide-org/app/actions/workflows/release.yml"><img alt="Checks and release of main" src="https://img.shields.io/github/actions/workflow/status/atelier-ide-org/app/release.yml?branch=main&label=main"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-8b39f6"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-555">
 </p>
@@ -21,9 +21,11 @@
 
 ## Features
 
-- **A clean, modern interface**: Islands themes, tool window rails, Search Everywhere, run widget and familiar shortcuts. Interface in English and French.
+- **A clean, modern interface**: tool window rails, Search Everywhere, run widget and familiar shortcuts. Interface in English and French.
+- **Themes**: Islands, Material and Cuboid, each in a dozen color schemes, light or dark with the system. A theme of your own is a JSON file: colors, components (buttons, tabs, menus, windows…), fonts and icons.
 - **Code intelligence** for JavaScript, TypeScript, Rust and Java: tree-sitter right away, then tsserver, rust-analyzer or jdtls (completion, navigation, rename, quick actions, reformat).
 - **Git**: commit window, log with branch graph, branch widget, diff, conflict resolution, blame.
+- **Tests**: run a test, a group or a file from the editor gutter, with the results as a tree (Cargo, Vitest, Jest, Node.js, Bun, pytest, Maven, Gradle).
 - **Project tools**: terminal, run configurations, npm, Maven, Gradle, translations, Kubernetes, and viewers for Markdown, Mermaid, SVG, CSV and images.
 - **Native plugins** to install from **Plugins › Marketplace**: a database viewer (MongoDB, PostgreSQL, MySQL), a Microsoft Office viewer, a media player and a 3D model viewer. They keep their dependencies out of the IDE; `atelier-cli` (in `api/`) creates and compiles new ones.
 - **For AI agents**: an MCP server for Claude Code, Codex and Gemini CLI, AI sessions, a context graph, and commits that follow the conventions of the repository.
@@ -63,4 +65,4 @@ The documentation has a repository of its own, [atelier-ide-org/docs](https://gi
 
 ## License
 
-Atelier IDE is released under the [MIT License](LICENSE). The bundled Source Sans 3, Inter, Source Code Pro and JetBrains Mono fonts are under the SIL Open Font License (`assets/fonts/`).
+Atelier IDE is released under the [MIT License](LICENSE). The bundled Source Sans 3, Inter, Source Code Pro, JetBrains Mono and Roboto Mono fonts are under the SIL Open Font License (`assets/fonts/`). The icons of the Material theme are Google's Material Symbols, under the Apache License 2.0 (`src/themes/builtin/material/icons/`).

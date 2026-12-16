@@ -4,13 +4,14 @@
 //! recomputes from the edited line, and the work is spread over frames within a time budget.
 //! A large file never blocks the interface; lines not reached yet show as plain text.
 
+use crate::theme::Syntax as Scheme;
 use eframe::egui::Color32;
 use egui_extras::syntax_highlighting::SyntectSettings;
 use std::{
     hash::{Hash, Hasher},
     ops::Range,
     str::FromStr,
-    sync::OnceLock,
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
 use syntect::{
@@ -21,77 +22,38 @@ use syntect::{
     parsing::{ParseState, ScopeStack, SyntaxDefinition, SyntaxReference},
 };
 
-const DARK_KEY: &str = "intellij-dark";
-const LIGHT_KEY: &str = "intellij-light";
 /// Lines between two saved parser states.
 /// Longest line that is colored, in bytes.
 const MAX_LINE: usize = 4000;
 const CHECKPOINT: usize = 32;
 
-struct Scheme {
-    text: u32,
-    background: u32,
-    keyword: u32,
-    string: u32,
-    number: u32,
-    comment: u32,
-    doc: u32,
-    function: u32,
-    constant: u32,
-    annotation: u32,
-    tag: u32,
-    attribute: u32,
-    key: u32,
-    escape: u32,
-}
-
-const DARK: Scheme = Scheme {
-    text: 0xBCBEC4,
-    background: 0x191A1C,
-    keyword: 0xCF8E6D,
-    string: 0x6AAB73,
-    number: 0x2AACB8,
-    comment: 0x7A7E85,
-    doc: 0x5F826B,
-    function: 0x56A8F5,
-    constant: 0xC77DBB,
-    annotation: 0xB3AE60,
-    tag: 0xD5B778,
-    attribute: 0xBABABA,
-    key: 0xC77DBB,
-    escape: 0xCF8E6D,
-};
-
-const LIGHT: Scheme = Scheme {
-    text: 0x080808,
-    background: 0xFFFFFF,
-    keyword: 0x0033B3,
-    string: 0x067D17,
-    number: 0x1750EB,
-    comment: 0x8C8C8C,
-    doc: 0x8C8C8C,
-    function: 0x00627A,
-    constant: 0x871094,
-    annotation: 0x9E880D,
-    tag: 0x0033B3,
-    attribute: 0x174AD4,
-    key: 0x871094,
-    escape: 0x0037A6,
-};
-
-fn color(rgb: u32) -> Color {
+fn color(c: Color32) -> Color {
     Color {
-        r: (rgb >> 16) as u8,
-        g: (rgb >> 8) as u8,
-        b: rgb as u8,
+        r: c.r(),
+        g: c.g(),
+        b: c.b(),
         a: 0xFF,
     }
+}
+
+/// The theme of syntect for the colors of a theme of the IDE. It is made once and kept for
+/// good: a highlighter borrows it for as long as its document is open, and there are only as
+/// many as the themes the user went through.
+fn syntect_theme(scheme: &Scheme) -> &'static Theme {
+    static THEMES: Mutex<Vec<(Scheme, &'static Theme)>> = Mutex::new(Vec::new());
+    let mut themes = THEMES.lock().expect("themes");
+    if let Some((_, theme)) = themes.iter().find(|(s, _)| s == scheme) {
+        return theme;
+    }
+    let theme: &'static Theme = Box::leak(Box::new(theme(scheme)));
+    themes.push((*scheme, theme));
+    theme
 }
 
 fn theme(scheme: &Scheme) -> Theme {
     let bold = Some(FontStyle::BOLD);
     // Later rules win over earlier ones of the same specificity.
-    let rules: &[(&str, u32, Option<FontStyle>)] = &[
+    let rules: &[(&str, Color32, Option<FontStyle>)] = &[
         (
             "comment, punctuation.definition.comment",
             scheme.comment,
@@ -155,7 +117,6 @@ fn theme(scheme: &Scheme) -> Theme {
         author: None,
         settings: ThemeSettings {
             foreground: Some(color(scheme.text)),
-            background: Some(color(scheme.background)),
             ..Default::default()
         },
         scopes: rules
@@ -196,8 +157,6 @@ fn settings() -> &'static SyntectSettings {
             }
         }
         settings.ps = syntaxes.build();
-        settings.ts.themes.insert(DARK_KEY.into(), theme(&DARK));
-        settings.ts.themes.insert(LIGHT_KEY.into(), theme(&LIGHT));
         settings
     })
 }
@@ -207,6 +166,7 @@ fn syntax(language: &str) -> &str {
     match language {
         "ts" => "js",
         "cargo-lock" => "toml",
+        "ndjson" => "json",
         "txt" => "",
         other => other,
     }
@@ -311,7 +271,7 @@ enum TreeColors {
 }
 
 fn palette(scheme: &Scheme) -> crate::languages::typescript::highlight::Palette {
-    let c = |rgb: u32| Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+    let c = |color: Color32| color;
     crate::languages::typescript::highlight::Palette {
         keyword: c(scheme.keyword),
         string: c(scheme.string),
@@ -337,7 +297,7 @@ fn style_colors(
     if text.len() > crate::languages::css::analysis::MAX_TEXT {
         return None;
     }
-    let c = |rgb: u32| Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+    let c = |color: Color32| color;
     let color = |role: Role| match role {
         Role::Comment => c(scheme.comment),
         Role::String => c(scheme.string),
@@ -377,13 +337,7 @@ fn markup_colors(
     if text.len() > crate::languages::html::analysis::MAX_TEXT {
         return None;
     }
-    let c = |rgb: u32| {
-        Some(Color32::from_rgb(
-            (rgb >> 16) as u8,
-            (rgb >> 8) as u8,
-            rgb as u8,
-        ))
-    };
+    let c = Some::<Color32>;
     let mut paint: Vec<Option<Color32>> = vec![None; text.len()];
     let fill = |paint: &mut [Option<Color32>], range: Range<usize>, color: Option<Color32>| {
         let end = range.end.min(paint.len());
@@ -482,7 +436,7 @@ fn markup_colors(
 pub struct Incremental {
     tree_colors: TreeColors,
     language: String,
-    dark: bool,
+    scheme: Scheme,
     syntax: Option<&'static SyntaxReference>,
     highlighter: Highlighter<'static>,
     /// Parser state at the start of lines 0, CHECKPOINT, 2 × CHECKPOINT…
@@ -493,7 +447,7 @@ pub struct Incremental {
 }
 
 impl Incremental {
-    pub fn new(language: &str, dark: bool) -> Self {
+    pub fn new(language: &str, scheme: &Scheme) -> Self {
         let settings = settings();
         let name = syntax(language);
         let syntax = if name.is_empty() {
@@ -504,7 +458,6 @@ impl Incremental {
                 .find_syntax_by_extension(name)
                 .or_else(|| settings.ps.find_syntax_by_name(name))
         };
-        let theme = &settings.ts.themes[if dark { DARK_KEY } else { LIGHT_KEY }];
         let mut highlighter = Self {
             tree_colors: if language == "ts"
                 || crate::languages::css::is_style(language)
@@ -515,9 +468,9 @@ impl Incremental {
                 TreeColors::Unavailable
             },
             language: language.into(),
-            dark,
+            scheme: *scheme,
             syntax,
-            highlighter: Highlighter::new(theme),
+            highlighter: Highlighter::new(syntect_theme(scheme)),
             checkpoints: Vec::new(),
             state: None,
             lines: Vec::new(),
@@ -526,9 +479,9 @@ impl Incremental {
         highlighter
     }
 
-    /// True when the highlighter was made for another language or theme.
-    pub fn outdated(&self, language: &str, dark: bool) -> bool {
-        self.language != language || self.dark != dark
+    /// True when the highlighter was made for another language or other colors.
+    pub fn outdated(&self, language: &str, scheme: &Scheme) -> bool {
+        self.language != language || self.scheme != *scheme
     }
 
     /// Forgets lines from `line` on; they are computed again when needed.
@@ -581,7 +534,7 @@ impl Incremental {
                 while let Some(line) = line_text(all.len()) {
                     all.push(line);
                 }
-                let scheme = if self.dark { &DARK } else { &LIGHT };
+                let scheme = &self.scheme;
                 let colored = if self.language == "ts" {
                     crate::languages::typescript::highlight::colors(
                         &all.join("\n"),
@@ -649,16 +602,7 @@ impl Incremental {
                     .collect();
             // The tree could not color it: the words JavaScript does not know are added.
             if self.language == "ts" {
-                let keyword = if self.dark {
-                    DARK.keyword
-                } else {
-                    LIGHT.keyword
-                };
-                typescript_overlay(
-                    &text,
-                    &mut spans,
-                    Color32::from_rgb((keyword >> 16) as u8, (keyword >> 8) as u8, keyword as u8),
-                );
+                typescript_overlay(&text, &mut spans, self.scheme.keyword);
             }
             self.lines.push(LineSpans {
                 hash: line_hash(&text),

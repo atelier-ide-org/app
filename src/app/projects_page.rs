@@ -126,7 +126,7 @@ impl Ide {
         };
         let t = ui::theme(ctx);
         let mut browse = false;
-        let modal = egui::Modal::new(egui::Id::unique("new_project")).show(ctx, |ui| {
+        let modal = crate::ui::modal(ctx, "new_project").show(ctx, |ui| {
             ui.set_width(480.0);
             ui::dialog_title(ui, tr!("projects.new_title"));
             egui::Grid::new("new_project_grid")
@@ -248,7 +248,7 @@ impl Ide {
         );
         let mut action = None;
         let mut close = false;
-        let modal = egui::Modal::new(egui::Id::unique("projects")).show(ctx, |ui| {
+        let modal = crate::ui::modal(ctx, "projects").show(ctx, |ui| {
             ui.set_width(size.x);
             ui.set_height(size.y);
             self.projects_body(ui, size.x, &mut action, Some(&mut close));

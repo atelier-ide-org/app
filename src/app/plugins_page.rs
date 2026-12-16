@@ -248,7 +248,7 @@ fn key_badge(ui: &mut egui::Ui, t: &Theme, text: &str) {
     let (rect, _) = ui.allocate_exact_size(galley.size() + vec2(12.0, 6.0), Sense::hover());
     ui.painter().rect(
         rect,
-        4.0,
+        t.components.control.radius,
         t.hover,
         Stroke::new(1.0_f32, t.border),
         StrokeKind::Inside,

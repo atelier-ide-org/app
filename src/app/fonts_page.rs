@@ -92,6 +92,20 @@ impl Ide {
                 &code,
             );
         });
+        form_row(ui, "", |ui| {
+            ui::checkbox(ui, &mut draft.fonts.from_theme, tr!("theme.use_fonts"));
+        });
+        // What the theme in use gives, which the two lists above do not show.
+        if draft.fonts.from_theme {
+            let given = draft.fonts.with_theme(t);
+            if given.interface != draft.fonts.interface {
+                let text = trf!("theme.gives_interface_font", name = given.interface);
+                note(ui, t, &text);
+            }
+            if given.code != draft.fonts.code {
+                note(ui, t, &trf!("theme.gives_code_font", name = given.code));
+            }
+        }
         form_row(ui, tr!("size_label"), |ui| {
             ui.add(
                 egui::DragValue::new(&mut draft.font_size)
@@ -105,7 +119,7 @@ impl Ide {
         egui::Frame::new()
             .fill(t.island)
             .stroke(egui::Stroke::new(1.0_f32, t.border))
-            .corner_radius(6)
+            .corner_radius(t.components.card.radius)
             .inner_margin(Margin::same(12))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());

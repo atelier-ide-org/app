@@ -1,0 +1,43 @@
+{
+  "name": "Solarized Dark",
+  "base": "Dark",
+  "dark": true,
+  "colors": {
+    "frame": "#00212B",
+    "island": "#002B36",
+    "popup": "#073642",
+    "border": "#0F4A58",
+    "separator": "#00212B",
+    "hover": "#073642",
+    "pressed": "#0B4250",
+    "selection": "#0B4250",
+    "selection_inactive": "#073642",
+    "tool_open": "#0B4250",
+    "accent": "#268BD2",
+    "accent_hover": "#3A9BE0",
+    "text": "#93A1A1",
+    "text_secondary": "#839496",
+    "text_disabled": "#586E75",
+    "link": "#2AA198",
+    "line_number": "#586E75",
+    "line_number_current": "#93A1A1",
+    "caret_row": "#073642",
+    "text_selection": "#0F4A58",
+    "field": "#00212B"
+  },
+  "syntax": {
+    "text": "#839496",
+    "keyword": "#859900",
+    "string": "#2AA198",
+    "number": "#D33682",
+    "comment": "#586E75",
+    "doc": "#586E75",
+    "function": "#268BD2",
+    "constant": "#CB4B16",
+    "annotation": "#B58900",
+    "tag": "#268BD2",
+    "attribute": "#93A1A1",
+    "key": "#268BD2",
+    "escape": "#DC322F"
+  }
+}

@@ -266,9 +266,11 @@ impl BuiltinPlugin for SearchPlugin {
                     egui::Sense::click(),
                 );
                 if *flag {
-                    ui.painter().rect_filled(rect, 5.0, t.accent);
+                    ui.painter()
+                        .rect_filled(rect, t.components.icon_button.radius, t.accent);
                 } else if response.hovered() {
-                    ui.painter().rect_filled(rect, 5.0, t.hover);
+                    ui.painter()
+                        .rect_filled(rect, t.components.icon_button.radius, t.hover);
                 }
                 ui.painter()
                     .galley(rect.center() - galley.size() / 2.0, galley, t.text);

@@ -1,0 +1,43 @@
+{
+  "name": "Solarized Light",
+  "base": "Light",
+  "dark": false,
+  "colors": {
+    "frame": "#EEE8D5",
+    "island": "#FDF6E3",
+    "popup": "#F5EFDC",
+    "border": "#D3CBB7",
+    "separator": "#E4DDC8",
+    "hover": "#EEE8D5",
+    "pressed": "#E4DDC8",
+    "selection": "#DDD6C1",
+    "selection_inactive": "#E7E0CB",
+    "tool_open": "#DDD6C1",
+    "accent": "#268BD2",
+    "accent_hover": "#1F7DC0",
+    "text": "#586E75",
+    "text_secondary": "#657B83",
+    "text_disabled": "#93A1A1",
+    "link": "#268BD2",
+    "line_number": "#93A1A1",
+    "line_number_current": "#586E75",
+    "caret_row": "#EEE8D5",
+    "text_selection": "#D9D2BD",
+    "field": "#FDF6E3"
+  },
+  "syntax": {
+    "text": "#657B83",
+    "keyword": "#859900",
+    "string": "#2AA198",
+    "number": "#D33682",
+    "comment": "#93A1A1",
+    "doc": "#93A1A1",
+    "function": "#268BD2",
+    "constant": "#CB4B16",
+    "annotation": "#B58900",
+    "tag": "#268BD2",
+    "attribute": "#586E75",
+    "key": "#268BD2",
+    "escape": "#DC322F"
+  }
+}

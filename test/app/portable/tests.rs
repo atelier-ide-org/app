@@ -45,6 +45,38 @@ fn applying_a_bundle_changes_only_what_differs() {
 }
 
 #[test]
+fn the_themes_of_the_user_travel_with_the_settings() {
+    let base = std::env::temp_dir().join(format!("atelier-portable-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (here, there) = (base.join("here"), base.join("there"));
+    fs::create_dir_all(&here).unwrap();
+    fs::write(here.join("night.json"), r#"{"name": "Night"}"#).unwrap();
+    fs::write(here.join("notes.txt"), "not a theme").unwrap();
+    let settings = json!({"theme": 0, "theme_name": "Night", "theme_follow_system": true});
+    let mut bundle = bundle(&settings, "", "");
+    assert_eq!(bundle["settings"]["theme_name"], "Night");
+    assert_eq!(bundle["settings"]["theme_follow_system"], true);
+    bundle["themes"] = theme_files(&here);
+    assert_eq!(
+        bundle["themes"],
+        json!({"night.json": r#"{"name": "Night"}"#})
+    );
+    // Written where they are not, once; a name that leaves the folder is not.
+    bundle["themes"]["../evil.json"] = json!("{}");
+    bundle["themes"]["script.sh"] = json!("rm");
+    assert_eq!(write_theme_files(&bundle, &there).unwrap(), 1);
+    assert_eq!(
+        fs::read_to_string(there.join("night.json")).unwrap(),
+        r#"{"name": "Night"}"#
+    );
+    assert_eq!(fs::read_dir(&there).unwrap().count(), 1);
+    assert!(!base.join("evil.json").exists());
+    assert_eq!(write_theme_files(&bundle, &there).unwrap(), 0, "the same");
+    assert_eq!(write_theme_files(&json!({}), &there).unwrap(), 0);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
 fn another_file_is_refused() {
     assert!(apply(&json!({"theme": 1}), &mut json!({})).is_err());
 }

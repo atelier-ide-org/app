@@ -25,7 +25,7 @@ mod templates;
 use crate::{
     highlight::Incremental,
     languages::lsp::extras::{HintKind, InlayHint},
-    plugins::builtin::{Command, LineMark, MarkKind},
+    plugins::builtin::{Command, LineMark, MarkKind, RunMark, RunState},
     ui::Theme,
 };
 use assist::AssistState;
@@ -255,7 +255,7 @@ const SWATCH_LABEL: &str = "  ";
 fn paint_swatch(painter: &egui::Painter, rect: Rect, color: Color32, t: Theme) {
     if color.a() < 255 {
         let half = rect.width() / 2.0;
-        painter.rect_filled(rect, 2.0, Color32::WHITE);
+        painter.rect_filled(rect, t.components.editor.swatch_radius, Color32::WHITE);
         for (dx, dy) in [(0.0, 0.0), (half, half)] {
             painter.rect_filled(
                 Rect::from_min_size(rect.min + vec2(dx, dy), vec2(half, half)),
@@ -264,10 +264,10 @@ fn paint_swatch(painter: &egui::Painter, rect: Rect, color: Color32, t: Theme) {
             );
         }
     }
-    painter.rect_filled(rect, 2.0, color);
+    painter.rect_filled(rect, t.components.editor.swatch_radius, color);
     painter.rect_stroke(
         rect,
-        2.0,
+        t.components.editor.swatch_radius,
         Stroke::new(1.0_f32, t.border),
         egui::StrokeKind::Outside,
     );
@@ -288,7 +288,7 @@ fn paint_gradient_swatch(
     }));
     painter.rect_stroke(
         rect,
-        2.0,
+        t.components.editor.swatch_radius,
         Stroke::new(1.0_f32, t.border),
         egui::StrokeKind::Outside,
     );
@@ -323,10 +323,10 @@ fn paint_special_swatch(
         }
         // The curve, in a small frame.
         Special::Easing(easing) => {
-            painter.rect_filled(rect, 2.0, t.field);
+            painter.rect_filled(rect, t.components.editor.swatch_radius, t.field);
             painter.rect_stroke(
                 rect,
-                2.0,
+                t.components.editor.swatch_radius,
                 Stroke::new(1.0_f32, t.border),
                 egui::StrokeKind::Outside,
             );
@@ -372,13 +372,13 @@ fn paint_special_swatch(
                 }));
                 painter.rect_stroke(
                     rect,
-                    2.0,
+                    t.components.editor.swatch_radius,
                     Stroke::new(1.0_f32, t.border),
                     egui::StrokeKind::Outside,
                 );
             }
             crate::languages::css::effects::EffectKind::Transform => {
-                painter.rect_filled(rect, 2.0, t.field);
+                painter.rect_filled(rect, t.components.editor.swatch_radius, t.field);
                 let half = rect.width() * 0.3;
                 let points: Vec<Pos2> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
                     .iter()
@@ -489,6 +489,34 @@ impl Hints {
     }
 }
 
+/// The width of the run icon of a line, left of the change bar.
+const RUN_ZONE: f32 = 22.0;
+
+/// The icon of a line that can be run, with a dot for how it went the last time.
+fn paint_run(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    center: Pos2,
+    side: f32,
+    state: RunState,
+    t: &Theme,
+) {
+    crate::ui::paint_icon(
+        ui,
+        "run",
+        Rect::from_center_size(center, egui::Vec2::splat(side)),
+    );
+    let color = match state {
+        RunState::New => return,
+        RunState::Running => t.accent,
+        RunState::Passed => t.success,
+        RunState::Failed => t.error,
+    };
+    let dot = center + egui::Vec2::splat(side * 0.32);
+    painter.circle_filled(dot, 4.5, t.island);
+    painter.circle_filled(dot, 3.2, color);
+}
+
 /// What the editor needs from the IDE for one frame.
 pub struct Options<'a> {
     pub language: &'a str,
@@ -497,6 +525,8 @@ pub struct Options<'a> {
     pub font: FontId,
     pub theme: Theme,
     pub marks: &'a [LineMark],
+    /// The lines that can be run: an icon is in the place of their number.
+    pub run_marks: &'a [RunMark],
     /// One annotation per line (Git blame), shown left of the line numbers.
     pub annotations: Option<&'a str>,
     pub gutter_commands: &'a [(&'static str, Command)],
@@ -531,6 +561,8 @@ pub struct Output {
     pub column: usize,
     /// A gutter menu command chosen by the user: (plugin, command).
     pub command: Option<(&'static str, &'static str)>,
+    /// The line whose run icon was clicked (0-based).
+    pub run: Option<usize>,
     /// The vertical scroll position moved this frame.
     pub scrolled: bool,
     /// Problems found in the document.
@@ -2323,7 +2355,7 @@ impl EditorState {
                 egui::Frame::new()
                     .fill(t.popup)
                     .stroke(Stroke::new(1.0_f32, t.border))
-                    .corner_radius(8.0)
+                    .corner_radius(t.components.card.radius)
                     .inner_margin(12.0)
                     .shadow(egui::Shadow {
                         offset: [0, 4],
@@ -2457,9 +2489,9 @@ impl EditorState {
         if self
             .highlight
             .as_ref()
-            .is_none_or(|h| h.outdated(syntax, opt.theme.dark))
+            .is_none_or(|h| h.outdated(syntax, &opt.theme.syntax))
         {
-            self.highlight = Some(Incremental::new(syntax, opt.theme.dark));
+            self.highlight = Some(Incremental::new(syntax, &opt.theme.syntax));
         }
         self.refresh_folds(text, opt.language);
         self.refresh_swatches(text, opt.language);
@@ -2691,6 +2723,13 @@ impl EditorState {
                 if row_index >= 0.0 && (row_index as usize) < self.row_count() {
                     let line = self.line_at(row_index as usize);
                     let local_x = pos.x - origin.x - viewport.min.x;
+                    // The run icon, in the place of the number.
+                    if (marks_x - RUN_ZONE..marks_x - 1.0).contains(&local_x)
+                        && opt.run_marks.iter().any(|m| m.line == line)
+                    {
+                        output.run = Some(line);
+                        self.fold_press = true;
+                    }
                     // The bulb of the caret line: its fixes, and no selection of the line.
                     if opt.assist.is_some()
                         && self.bulb().is_some_and(|(l, _)| l == line)
@@ -3017,7 +3056,7 @@ impl EditorState {
                                 .x;
                         painter.line_segment(
                             [pos2(x, y + 1.0), pos2(x, y + row - 1.0)],
-                            Stroke::new(2.0_f32, t.text),
+                            Stroke::new(t.components.editor.caret_width, t.text),
                         );
                         let caret = Rect::from_min_size(pos2(x, y), vec2(2.0, row));
                         ui.ctx().output_mut(|o| {
@@ -3111,7 +3150,20 @@ impl EditorState {
                 } else {
                     t.line_number
                 };
-                if opt.line_numbers {
+                if let Some(mark) = opt.run_marks.iter().find(|m| m.line == index) {
+                    let center = pos2(left + marks_x - 12.0, y + row / 2.0);
+                    let side = (row - 2.0).min(16.0);
+                    paint_run(ui, &painter, center, side, mark.state, &t);
+                    let zone = Rect::from_min_max(
+                        pos2(left + marks_x - RUN_ZONE, y),
+                        pos2(left + marks_x - 1.0, y + row),
+                    );
+                    let tip = ui.interact(zone, id.with(("run", index)), egui::Sense::hover());
+                    if tip.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    tip.on_hover_text(&mark.label);
+                } else if opt.line_numbers {
                     painter.text(
                         pos2(left + marks_x - 6.0, y + row / 2.0),
                         egui::Align2::RIGHT_CENTER,
@@ -3322,7 +3374,7 @@ fn change_tooltip(ui: &egui::Ui, kind: MarkKind, before: &str, font: FontId) {
         egui::Frame::new()
             .fill(kind.color().gamma_multiply(0.12))
             .inner_margin(egui::Margin::symmetric(6, 4))
-            .corner_radius(4)
+            .corner_radius(t.components.popup.radius)
             .show(ui, |ui| {
                 let shown = if text.is_empty() { " " } else { text.as_str() };
                 ui.label(egui::RichText::new(shown).font(font).color(t.text));

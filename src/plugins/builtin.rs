@@ -110,6 +110,25 @@ pub struct OpenDocument {
     pub active: bool,
 }
 
+/// How what is run from a line of the editor went the last time.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RunState {
+    New,
+    Running,
+    Passed,
+    Failed,
+}
+
+/// A line of a document that can be run.
+#[derive(Clone, PartialEq, Debug)]
+pub struct RunMark {
+    /// 0-based.
+    pub line: usize,
+    /// The tooltip of its icon: what it runs.
+    pub label: String,
+    pub state: RunState,
+}
+
 /// The active editor: where the caret is and what is selected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditorSnapshot {
@@ -133,6 +152,8 @@ pub trait Host {
     fn run_configuration(&mut self, _name: String, command: String) {
         self.run_in_new_terminal(command);
     }
+    /// Runs the active file as the Run button does when there is no configuration.
+    fn run_active_file(&mut self) {}
     /// The tabs of the editor.
     fn open_documents(&self) -> Vec<OpenDocument> {
         Vec::new()
@@ -286,6 +307,13 @@ pub trait BuiltinPlugin {
     fn line_marks(&mut self, path: &Path, text: &str) -> Vec<LineMark> {
         Vec::new()
     }
+    /// The lines of the document that can be run (a test, a `main`): an icon takes the place of
+    /// their number. `language` as `project::language` names it.
+    fn run_marks(&mut self, path: &Path, language: &str, text: &str) -> Vec<RunMark> {
+        Vec::new()
+    }
+    /// The icon of a line of [`BuiltinPlugin::run_marks`] was clicked (0-based).
+    fn run_mark(&mut self, path: &Path, line: usize, host: &mut dyn Host) {}
     /// Text shown left of the line numbers, one line per editor line (e.g. blame annotations).
     fn annotations(&mut self, path: &Path) -> Option<String> {
         None
@@ -381,6 +409,7 @@ pub fn all() -> Vec<Box<dyn BuiltinPlugin>> {
         Box::new(crate::languages::python::PythonPlugin),
         Box::new(crate::features::search::SearchPlugin::default()),
         Box::new(crate::features::problems::ProblemsPlugin::default()),
+        Box::new(crate::features::testing::TestingPlugin::default()),
         Box::new(crate::plugins::builtins::image::ImagePlugin::default()),
         Box::new(crate::plugins::builtins::web::WebPlugin::default()),
         Box::new(crate::plugins::builtins::k8s::K8sPlugin::default()),

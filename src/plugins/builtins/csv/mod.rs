@@ -153,6 +153,23 @@ fn column_name(mut index: usize) -> String {
     }
 }
 
+/// Title of a column: its name in the header row, or its letter.
+fn column_title(header: Option<&[String]>, index: usize) -> String {
+    header
+        .and_then(|r| r.get(index))
+        .filter(|n| !n.is_empty())
+        .cloned()
+        .unwrap_or_else(|| column_name(index))
+}
+
+/// The columns whose title holds `query`, without case; all of them for an empty query.
+fn matching_columns(header: Option<&[String]>, columns: usize, query: &str) -> Vec<usize> {
+    let query = query.trim().to_lowercase();
+    (0..columns)
+        .filter(|&c| query.is_empty() || column_title(header, c).to_lowercase().contains(&query))
+        .collect()
+}
+
 struct Parsed {
     key: u64,
     delimiter: char,
@@ -170,6 +187,8 @@ struct State {
     header: bool,
     /// Column and ascending order.
     sort: Option<(usize, bool)>,
+    /// Text searched in the column titles: only the columns that hold it are shown.
+    column_query: String,
     parsed: Option<Parsed>,
     /// Body rows (indices into `parsed.rows`) in display order.
     order: Vec<usize>,
@@ -183,6 +202,7 @@ impl Default for State {
             delimiter: None,
             header: true,
             sort: None,
+            column_query: String::new(),
             parsed: None,
             order: Vec::new(),
             order_key: None,
@@ -337,17 +357,25 @@ impl BuiltinPlugin for CsvPlugin {
             if changed {
                 state.refresh(path, text);
             }
+            ui.add_space(8.0);
+            ui::search_field(ui, &mut state.column_query, tr!("csv.search_column"), 200.0);
+            ui.add_space(8.0);
             if let Some(parsed) = &state.parsed {
                 let body = parsed.rows.len().saturating_sub(usize::from(state.header));
-                ui.label(
-                    RichText::new(trf!(
-                        "csv.rows_columns",
+                let header =
+                    (state.header && !parsed.rows.is_empty()).then(|| parsed.rows[0].as_slice());
+                let shown = matching_columns(header, parsed.columns, &state.column_query).len();
+                let summary = if shown == parsed.columns {
+                    trf!("csv.rows_columns", body = body, columns = parsed.columns)
+                } else {
+                    trf!(
+                        "csv.rows_columns_shown",
                         body = body,
+                        shown = shown,
                         columns = parsed.columns
-                    ))
-                    .small()
-                    .color(t.text_secondary),
-                );
+                    )
+                };
+                ui.label(RichText::new(summary).small().color(t.text_secondary));
             }
         });
         ui.add_space(4.0);
@@ -360,12 +388,22 @@ impl BuiltinPlugin for CsvPlugin {
             });
             return;
         }
-        let header_row = state.header.then(|| &parsed.rows[0]);
+        let header_row = state.header.then(|| parsed.rows[0].as_slice());
+        let visible = matching_columns(header_row, parsed.columns, &state.column_query);
+        if visible.is_empty() {
+            ui.add_space(20.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new(tr!("csv.no_column")).color(t.text_secondary))
+            });
+            return;
+        }
         let mut sort_clicked = None;
         let sort = state.sort;
         let order = &state.order;
         let rows = &parsed.rows;
-        ui.push_id(("csv_table", path), |ui| {
+        // Each set of columns has its own table state: the widths of the whole table come back
+        // when the search is cleared.
+        ui.push_id(("csv_table", path, &visible), |ui| {
             egui::ScrollArea::horizontal()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
@@ -375,19 +413,16 @@ impl BuiltinPlugin for CsvPlugin {
                         .vscroll(true)
                         .auto_shrink([false, false])
                         .column(Column::exact(52.0));
-                    for width in &parsed.widths {
-                        table = table.column(Column::initial(*width).at_least(36.0).clip(true));
+                    for &c in &visible {
+                        table = table
+                            .column(Column::initial(parsed.widths[c]).at_least(36.0).clip(true));
                     }
                     table
                         .header(26.0, |mut header| {
                             header.col(|_| {});
-                            for c in 0..parsed.columns {
+                            for &c in &visible {
                                 header.col(|ui| {
-                                    let name = header_row
-                                        .and_then(|r| r.get(c))
-                                        .filter(|n| !n.is_empty())
-                                        .cloned()
-                                        .unwrap_or_else(|| column_name(c));
+                                    let name = column_title(header_row, c);
                                     let arrow = match sort {
                                         Some((col, asc)) if col == c => {
                                             Some(if asc { "chevronUp" } else { "chevronDown" })
@@ -429,7 +464,7 @@ impl BuiltinPlugin for CsvPlugin {
                                         .color(t.line_number),
                                     );
                                 });
-                                for c in 0..parsed.columns {
+                                for &c in &visible {
                                     row.col(|ui| {
                                         let cell = rows[source].get(c).map_or("", String::as_str);
                                         let first = cell.lines().next().unwrap_or("");

@@ -1,0 +1,150 @@
+use super::*;
+
+fn found(name: &str, text: &str) -> Vec<(usize, Kind, String, bool)> {
+    let path = Path::new(name);
+    find(path, crate::project::language(path), text)
+        .into_iter()
+        .map(|t| (t.line, t.kind, t.path.join(" > "), t.many))
+        .collect()
+}
+
+fn one(line: usize, kind: Kind, path: &str, many: bool) -> (usize, Kind, String, bool) {
+    (line, kind, path.to_string(), many)
+}
+
+#[test]
+fn rust_tests_are_in_their_modules() {
+    let text = "\
+fn main() {}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn adds() {}
+
+    /// A doc comment, then another attribute.
+    #[tokio::test]
+    #[ignore]
+    async fn waits() {}
+
+    #[rstest]
+    #[case(1)]
+    fn cases(#[case] n: u8) {}
+
+    fn helper() {}
+}
+";
+    assert_eq!(
+        found("src/main.rs", text),
+        vec![
+            one(0, Kind::Main, "main", false),
+            one(3, Kind::Suite, "tests", false),
+            one(5, Kind::Test, "tests > adds", false),
+            one(10, Kind::Test, "tests > waits", false),
+            one(14, Kind::Test, "tests > cases", true),
+        ]
+    );
+    // `fn main` of a module is a function as another.
+    assert_eq!(found("src/other.rs", "fn main() {}"), vec![]);
+}
+
+#[test]
+fn javascript_tests_are_in_their_groups() {
+    let text = "\
+import { describe, it, test } from 'vitest';
+describe('math (x)', () => {
+  it('adds', () => {});
+  it.each([1, 2])('each %s', (n) => {});
+  describe.skip(\"inner\", function () { it(`with ${n}`, () => {}); });
+});
+test.only('it\\'s alone', async () => {});
+test.beforeEach('not a test', () => {});
+";
+    assert_eq!(
+        found("a.test.ts", text),
+        vec![
+            one(1, Kind::Suite, "math (x)", false),
+            one(2, Kind::Test, "math (x) > adds", false),
+            one(3, Kind::Test, "math (x) > each %s", true),
+            one(4, Kind::Suite, "math (x) > inner", false),
+            one(4, Kind::Test, "math (x) > inner > with ${n}", true),
+            one(6, Kind::Test, "it's alone", false),
+        ]
+    );
+    // `test(…)` of an ordinary file is a call as another.
+    assert_eq!(found("a.ts", "test('x', () => {});"), vec![]);
+}
+
+#[test]
+fn python_tests_and_main() {
+    let text = "\
+import unittest
+class TestMath:
+    @pytest.mark.parametrize('n', [1, 5])
+    def test_small(self, n):
+        pass
+    def helper(self):
+        pass
+class Case(unittest.TestCase):
+    def test_it(self):
+        pass
+def test_alone():
+    pass
+if __name__ == '__main__':
+    unittest.main()
+";
+    assert_eq!(
+        found("test_a.py", text),
+        vec![
+            one(1, Kind::Suite, "TestMath", false),
+            one(3, Kind::Test, "TestMath > test_small", false),
+            one(7, Kind::Suite, "Case", false),
+            one(8, Kind::Test, "Case > test_it", false),
+            one(10, Kind::Test, "test_alone", false),
+            one(12, Kind::Main, "__main__", false),
+        ]
+    );
+    assert_eq!(found("app.py", "def test_x():\n    pass\n"), vec![]);
+}
+
+#[test]
+fn java_tests_and_main() {
+    let text = "\
+package com.acme;
+
+class AppTest {
+    @Test
+    void adds() {}
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void small(int n) {}
+
+    @Nested
+    class Inner {
+        @org.junit.jupiter.api.Test
+        void deep() {}
+    }
+
+    void helper() {}
+}
+";
+    assert_eq!(java_package(text), "com.acme");
+    let all = found("AppTest.java", text);
+    let names: Vec<(Kind, &str, bool)> = all.iter().map(|t| (t.1, t.2.as_str(), t.3)).collect();
+    assert_eq!(
+        names,
+        vec![
+            (Kind::Suite, "AppTest", false),
+            (Kind::Test, "AppTest > adds", false),
+            (Kind::Test, "AppTest > small", true),
+            (Kind::Suite, "AppTest > Inner", false),
+            (Kind::Test, "AppTest > Inner > deep", false),
+        ]
+    );
+    let main = "class App {\n    public static void main(String[] args) {}\n}\n";
+    assert_eq!(
+        found("App.java", main),
+        vec![one(1, Kind::Main, "App > main", false)]
+    );
+}

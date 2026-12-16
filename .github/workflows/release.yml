@@ -1,100 +1,175 @@
 name: Release
 
-# Merging the "chore: prepare release" pull request (opened by `prepare-release.yml`) builds the
-# IDE and its bootstrap, then publishes them twice:
-# - in `atelier-ide-org/releases`, the repository of the downloads, as `app/vX.Y.Z`, where the
-#   bootstrap looks for updates (src/bin/atelier.rs);
-# - here, with `knope release`, which tags `vX.Y.Z` and publishes the notes of CHANGELOG.md. The
-#   bootstraps installed before the move to `releases` still look here, through the redirection
-#   of `ThomasFarineau/atelier-ide`, until they update themselves.
-# The release of `releases` is a draft until both are done: a bootstrap never sees it without
-# its files.
+# A push to `main` checks it and, when it brings change files (`.changeset/`), releases the next
+# version with no one to wait for:
+# 1. `prepare` computes the version (`.github/scripts/next-version.sh`), and `knope
+#    prepare-release` writes it in Cargo.toml and Cargo.lock, adds its section to CHANGELOG.md
+#    and deletes the change files. That commit, "chore: release X.Y.Z", waits on the `release`
+#    branch: `main` only gets it with its release.
+# 2. `checks` (`ci.yml`) and `build` (`build.yml`) run on that commit, side by side.
+# 3. `publish` moves `main` to the commit, then publishes the files twice:
+#    - in `atelier-ide-org/releases`, the repository of the downloads, as `app/vX.Y.Z`, where the
+#      bootstrap looks for updates (src/bin/atelier.rs);
+#    - here, with `knope release`, which tags `vX.Y.Z` and publishes the notes of CHANGELOG.md.
+#      The bootstraps installed before the move to `releases` still look here, through the
+#      redirection of `ThomasFarineau/atelier-ide`, until they update themselves.
+#    The release of `releases` is a draft until both are done: a bootstrap never sees it without
+#    its files.
+#
+# Nothing is published when a check or a build fails, or when `main` moved meanwhile (the run of
+# the newer push releases everything): `main` stays as it was pushed.
+#
+# A push without change files is only checked, unless the version of Cargo.toml is not released
+# yet (no tag here, or no published release in `releases`): a release whose publication failed is
+# then finished, by the next push or by hand (Run workflow on `main`).
+#
+# Started by hand with a version, it releases the change files as that version: the way out of
+# 0.x (1.0.0), which the change files never decide.
 #
 # The native plugins have releases of their own (`plugins/<name>/vX.Y.Z`, published by their
 # repositories): they are built against the plugin interface alone (`api/`), and load in every
 # version of the IDE that keeps its version. The IDE never waits for its plugins.
 #
 # The secret ATELIER_RELEASES (a token of the organization) writes the contents of `releases`.
-#
-# Started by hand on `main`, it releases the version of Cargo.toml if it has no release yet
-# (to finish a release whose publication failed).
+# The pushes of this workflow are made with GITHUB_TOKEN, which starts no workflow: the release
+# commit does not start a release of its own.
 
 on:
-  pull_request:
-    types: [closed]
+  push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      version:
+        description: The version to release the change files as (1.0.0). Empty for the one they give.
+        type: string
+        required: false
+
+# One release at a time. A newer push waits for the release under way, which is never cut in the
+# middle of its publication.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 permissions:
   contents: write
-  # Reads the artifacts of the build of `prepare-release.yml`.
-  actions: read
 
 jobs:
-  # `prepare-release.yml` already built the release branch. When the files of the commit to
-  # release are exactly those it built (the same Git tree), its files are the release: nothing
-  # is built again. Otherwise (main moved before the merge, artifacts older than their 7 days,
-  # started by hand on other files), `build` builds them.
-  reuse:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.merged == true && github.head_ref == 'release')
+  prepare:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
-      run_id: ${{ steps.find.outputs.run_id }}
+      # The commit to check, and to build and publish when `release` is true.
+      sha: ${{ steps.commit.outputs.sha }}
+      release: ${{ steps.plan.outputs.release }}
+      # True when this run made the release commit, which `main` does not have yet.
+      prepared: ${{ steps.plan.outputs.prepared }}
+      version: ${{ steps.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
-      - name: A build of these files
-        id: find
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tree="$(git rev-parse 'HEAD^{tree}')"
-          runs="$(gh run list --workflow prepare-release.yml --branch main --status success \
-            --limit 10 --json databaseId --jq '.[].databaseId')"
-          for run in $runs; do
-            rm -rf built
-            # A run that built nothing, or whose artifacts expired, has no such artifact.
-            gh run download "$run" --name built-tree --dir built 2> /dev/null || continue
-            if [ "$(cat built/TREE)" = "$tree" ]; then
-              echo "The run $run built these files: its files are published."
-              echo "run_id=$run" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done
-          echo "No run built these files: they are built now."
-
-  build:
-    needs: reuse
-    if: needs.reuse.outputs.run_id == ''
-    uses: ./.github/workflows/build.yml
-    with:
-      ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
-
-  release:
-    needs: [reuse, build]
-    # `build` is skipped when the files of another run are published.
-    if: >-
-      !cancelled() && needs.reuse.result == 'success' &&
-      (needs.build.result == 'success' ||
-      (needs.build.result == 'skipped' && needs.reuse.outputs.run_id != ''))
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
           fetch-depth: 0
 
-      # The files of this run, or of the run that built the same files (not `built-tree`).
+      - name: What to release
+        id: plan
+        env:
+          WANTED: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Released: tagged here, and published (no longer a draft) in the repository of the
+          # downloads.
+          released() {
+            git ls-remote --exit-code --tags origin "refs/tags/v$1" > /dev/null &&
+              [ "$(gh release view "app/v$1" --repo atelier-ide-org/releases --json isDraft --jq .isDraft 2> /dev/null)" = false ]
+          }
+          if compgen -G ".changeset/*.md" > /dev/null; then
+            version="${WANTED:-$(bash .github/scripts/next-version.sh)}"
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::$version is not a version (X.Y.Z)."
+              exit 1
+            fi
+            if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+              echo "::error::The version $version already has a tag."
+              exit 1
+            fi
+            echo "The change files are released as $version."
+            echo "prepared=true" >> "$GITHUB_OUTPUT"
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            if [ -n "$WANTED" ]; then
+              echo "::error::No change file in .changeset/: there is nothing to release as $WANTED."
+              exit 1
+            fi
+            version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+            if released "$version"; then
+              echo "No change file in .changeset/, and $version is released: this push is only checked."
+              echo "release=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "The version $version of Cargo.toml is not released yet, or not entirely: it is published."
+              echo "release=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: knope-dev/action@v2.1.2
+        if: steps.plan.outputs.prepared == 'true'
+        with:
+          version: 0.23.0
+
+      # The commit waits on the `release` branch, where the checks and the builds find it.
+      - name: Release commit
+        if: steps.plan.outputs.prepared == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          knope prepare-release --override-version "${{ steps.plan.outputs.version }}" --verbose
+          git push --force origin HEAD:refs/heads/release
+
+      - id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
+    uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ needs.prepare.outputs.sha }}
+
+  publish:
+    needs: [prepare, checks, build]
+    if: needs.prepare.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    env:
+      SHA: ${{ needs.prepare.outputs.sha }}
+      TAG: v${{ needs.prepare.outputs.version }}
+      # In the repository of the downloads, the releases of the IDE are `app/vX.Y.Z`, those of the
+      # plugins `plugins/<name>/vX.Y.Z` (src/bin/atelier.rs looks for the first ones).
+      DOWNLOAD_TAG: app/v${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+
+      - name: The token of the repository of the downloads
+        env:
+          GH_TOKEN: ${{ secrets.ATELIER_RELEASES }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::The secret ATELIER_RELEASES is missing: nothing was published."
+            exit 1
+          fi
+
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
           pattern: atelier-*
           merge-multiple: true
-          run-id: ${{ needs.reuse.outputs.run_id || github.run_id }}
-          github-token: ${{ github.token }}
 
       - name: Checksums of the archives the bootstrap downloads
         run: |
@@ -102,31 +177,22 @@ jobs:
           sha256sum atelier-ide-* > SHA256SUMS
           cat SHA256SUMS
 
-      - name: Version
-        id: version
-        run: |
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
-          # In the repository of the downloads, the releases of the IDE are `app/vX.Y.Z`, those of
-          # the plugins `plugins/<name>/vX.Y.Z` (src/bin/atelier.rs looks for the first ones).
-          echo "download_tag=app/v$version" >> "$GITHUB_OUTPUT"
+      # Not forced: refused when `main` moved since this run started, and nothing is published.
+      # Nothing to push when the commit is already there (a release that is being finished).
+      - name: Move main to the release commit
+        if: needs.prepare.outputs.prepared == 'true'
+        run: git push origin "$SHA:refs/heads/main"
 
       # The notes of the version in CHANGELOG.md: from its title to the next one.
       - name: Draft in the repository of the downloads
         env:
           GH_TOKEN: ${{ secrets.ATELIER_RELEASES }}
-          TAG: ${{ steps.version.outputs.download_tag }}
-          VERSION: ${{ steps.version.outputs.tag }}
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::error::The secret ATELIER_RELEASES is missing: nothing was published."
-            exit 1
-          fi
-          awk -v v="${VERSION#v}" '$0 ~ "^## " v "( |$)" {on=1; next} /^## / && on {exit} on' CHANGELOG.md > notes.md
-          if gh release view "$TAG" --repo atelier-ide-org/releases > /dev/null 2>&1; then
-            gh release upload "$TAG" artifacts/* --clobber --repo atelier-ide-org/releases
+          awk -v v="${TAG#v}" '$0 ~ "^## " v "( |$)" {on=1; next} /^## / && on {exit} on' CHANGELOG.md > notes.md
+          if gh release view "$DOWNLOAD_TAG" --repo atelier-ide-org/releases > /dev/null 2>&1; then
+            gh release upload "$DOWNLOAD_TAG" artifacts/* --clobber --repo atelier-ide-org/releases
           else
-            gh release create "$TAG" artifacts/* --draft --title "Atelier ${VERSION#v}" --notes-file notes.md \
+            gh release create "$DOWNLOAD_TAG" artifacts/* --draft --title "Atelier ${TAG#v}" --notes-file notes.md \
               --repo atelier-ide-org/releases
           fi
 
@@ -134,12 +200,22 @@ jobs:
         with:
           version: 0.23.0
 
+      # Not again when a release that is being finished already has its tag.
       - name: Publish
-        run: knope release --verbose
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+            echo "$TAG is already published here."
+          else
+            knope release --verbose
+          fi
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish in the repository of the downloads
         env:
           GH_TOKEN: ${{ secrets.ATELIER_RELEASES }}
-        run: gh release edit "${{ steps.version.outputs.download_tag }}" --draft=false --latest --repo atelier-ide-org/releases
+        run: gh release edit "$DOWNLOAD_TAG" --draft=false --latest --repo atelier-ide-org/releases
+
+      - name: Delete the release branch
+        if: needs.prepare.outputs.prepared == 'true'
+        run: git push origin --delete release || true

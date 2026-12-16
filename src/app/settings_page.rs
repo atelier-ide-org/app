@@ -1,6 +1,6 @@
-//! The Settings dialog, laid out as IntelliJ's: a searchable tree of pages on the left, the page
-//! under its breadcrumb on the right, and OK, Cancel and Apply at the bottom. The pages edit a
-//! draft of the settings: nothing changes before Apply or OK, and Cancel forgets the draft.
+//! The Settings dialog: a sidebar over its whole height, with a searchable tree of pages, and on
+//! the right the page under its breadcrumb, above OK, Cancel and Apply. The pages edit a draft
+//! of the settings: nothing changes before Apply or OK, and Cancel forgets the draft.
 
 use super::{Ide, SHORTCUTS, Settings};
 use crate::ui::{self, Theme};
@@ -92,7 +92,7 @@ impl Page {
     /// The words of the options of the page, for the search of the tree.
     fn keywords(self) -> Vec<&'static str> {
         match self {
-            Page::Appearance => vec![tr!("theme"), "Islands", "Dark", "Light"],
+            Page::Appearance => vec![tr!("theme"), "Islands", "Material", "Dark", "Light"],
             Page::LanguageRegion => {
                 let mut words = vec![tr!("interface_language")];
                 words.extend(
@@ -122,6 +122,8 @@ impl Page {
                 "Inter",
                 "Source Code Pro",
                 "JetBrains Mono",
+                "Roboto Mono",
+                tr!("theme"),
                 "Google Fonts",
                 "Fontsource",
             ],
@@ -163,7 +165,7 @@ impl Page {
 /// What the pages edit before it is applied.
 #[derive(Clone, PartialEq, Debug)]
 pub(super) struct Draft {
-    pub theme: usize,
+    pub theme: crate::theme::Choice,
     pub font_size: f32,
     pub wheel_zoom_off: bool,
     pub inlay_hints_off: bool,
@@ -182,7 +184,7 @@ pub(super) struct Draft {
 impl Draft {
     pub(super) fn of(settings: &Settings) -> Self {
         Self {
-            theme: settings.theme,
+            theme: settings.theme_choice(),
             font_size: settings.font_size,
             wheel_zoom_off: settings.wheel_zoom_off,
             inlay_hints_off: settings.inlay_hints_off,
@@ -224,7 +226,7 @@ impl Draft {
     /// Puts back the options of a page as they are in `other`.
     fn reset_page(&mut self, other: &Draft, page: Page) {
         match page {
-            Page::Appearance => self.theme = other.theme,
+            Page::Appearance => self.theme = other.theme.clone(),
             Page::LanguageRegion => self.language = other.language.clone(),
             Page::EditorGeneral => {
                 self.wheel_zoom_off = other.wheel_zoom_off;
@@ -361,7 +363,7 @@ impl Ide {
             || draft.font_size != original.font_size
             || draft.fonts != original.fonts
         {
-            self.settings.theme = draft.theme;
+            self.settings.set_theme_choice(&draft.theme, &self.themes);
             self.settings.font_size = draft.font_size;
             self.settings.fonts = draft.fonts.clone();
             self.apply_theme(ctx);
@@ -401,6 +403,149 @@ impl Ide {
         }
         self.sync_out();
         ctx.request_repaint();
+    }
+
+    /// The theme of the Appearance page: the one that is used, or a light and a dark one that
+    /// follow the system, and the theme files of the user.
+    fn theme_options(&mut self, ui: &mut egui::Ui, t: &Theme) {
+        use crate::theme::{self, Entry};
+        // A list of the themes, all of them or only the light or the dark ones.
+        fn pick(
+            ui: &mut egui::Ui,
+            id: &str,
+            themes: &[Entry],
+            dark: Option<bool>,
+            name: &mut String,
+        ) {
+            egui::ComboBox::from_id_salt(id)
+                .width(220.0)
+                .selected_text(name.as_str())
+                .show_ui(ui, |ui| {
+                    for entry in themes {
+                        if dark.is_none_or(|dark| entry.theme.dark == dark) {
+                            ui.selectable_value(name, entry.name.clone(), &entry.name);
+                        }
+                    }
+                });
+        }
+        let all = &self.themes;
+        let themes = &all.list;
+        let choice = &mut self.settings_draft.theme;
+        if choice.follow_system {
+            form_row(ui, tr!("theme.light_label"), |ui| {
+                pick(
+                    ui,
+                    "settings_theme_light",
+                    themes,
+                    Some(false),
+                    &mut choice.light,
+                );
+            });
+            form_row(ui, tr!("theme.dark_label"), |ui| {
+                pick(
+                    ui,
+                    "settings_theme_dark",
+                    themes,
+                    Some(true),
+                    &mut choice.dark,
+                );
+            });
+        } else {
+            // The theme, then its color scheme: a theme of Atelier has several, one of the
+            // user is its own.
+            let group = all
+                .entry(&choice.name)
+                .map(|entry| entry.group.clone())
+                .unwrap_or_default();
+            form_row(ui, tr!("theme_label"), |ui| {
+                egui::ComboBox::from_id_salt("settings_theme")
+                    .width(220.0)
+                    .selected_text(group.as_str())
+                    .show_ui(ui, |ui| {
+                        for other in all.groups() {
+                            if ui.selectable_label(other == group, other).clicked()
+                                && other != group
+                                && let Some(name) = all.in_group(other, &choice.name)
+                            {
+                                choice.name = name.to_string();
+                            }
+                        }
+                    });
+            });
+            let schemes: Vec<&Entry> = themes.iter().filter(|e| e.group == group).collect();
+            if schemes.len() > 1 {
+                let scheme = all
+                    .entry(&choice.name)
+                    .map(|entry| entry.scheme.clone())
+                    .unwrap_or_default();
+                form_row(ui, tr!("theme.scheme_label"), |ui| {
+                    egui::ComboBox::from_id_salt("settings_scheme")
+                        .width(220.0)
+                        .selected_text(scheme)
+                        .show_ui(ui, |ui| {
+                            for entry in schemes {
+                                ui.selectable_value(
+                                    &mut choice.name,
+                                    entry.name.clone(),
+                                    &entry.scheme,
+                                );
+                            }
+                        });
+                });
+            }
+        }
+        form_row(ui, "", |ui| {
+            ui::checkbox(ui, &mut choice.follow_system, tr!("theme.follow_system"));
+        });
+        let mut result = Ok(());
+        form_row(ui, tr!("theme.files_label"), |ui| {
+            if ui::button(ui, tr!("theme.new")).clicked() {
+                result = self.new_theme();
+            }
+            if ui::button(ui, tr!("theme.open_folder")).clicked() {
+                let dir = theme::dir();
+                result = std::fs::create_dir_all(&dir).map_err(Into::into);
+                #[cfg(windows)]
+                let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                #[cfg(target_os = "macos")]
+                let _ = std::process::Command::new("open").arg(&dir).spawn();
+                #[cfg(not(any(windows, target_os = "macos")))]
+                let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+            }
+        });
+        self.report(result);
+        note(ui, t, tr!("theme.files_note"));
+        // What the theme files say that could not be used.
+        for (file, problem) in &self.themes.problems {
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!("{name}: {problem}"))
+                        .small()
+                        .color(t.error),
+                )
+                .wrap(),
+            );
+        }
+        ui.add_space(8.0);
+    }
+
+    /// Writes the file of a new theme with the colors of the theme of the draft, opens it in
+    /// the editor and picks it in the draft: it is used once the settings are applied, and
+    /// follows the file from then on.
+    fn new_theme(&mut self) -> anyhow::Result<()> {
+        use crate::theme;
+        let colors = self
+            .themes
+            .resolve(&self.settings_draft.theme, self.system_dark);
+        let name = self.themes.free_name(tr!("theme.new_name"));
+        let file = theme::create(&theme::dir(), &name, &colors)?;
+        self.reload_themes();
+        self.settings_draft.theme.name = name;
+        self.settings_draft.theme.follow_system = false;
+        self.status = trf!("theme.created", file = file.display());
+        self.open_file(file);
+        Ok(())
     }
 
     /// The live, postfix and surround templates of the user.
@@ -565,31 +710,51 @@ impl Ide {
         let (mut ok, mut cancel, mut apply) = (false, false, false);
         let modal = egui::Modal::new(egui::Id::unique("settings"))
             .frame(
-                egui::Frame::new()
-                    .fill(t.popup)
-                    .corner_radius(10)
-                    .stroke(egui::Stroke::new(1.0_f32, t.border)),
+                // Its panes reach its edges: no room around them.
+                ui::dialog_frame(ctx).inner_margin(0),
             )
             .show(ctx, |ui| {
                 ui.set_width(size.x);
                 ui.set_height(size.y);
                 let (outer, _) = ui.allocate_exact_size(size, Sense::hover());
+                // The sidebar takes the whole height of the dialog: its title, the search and
+                // the tree. The page and the buttons share the rest.
+                let tree =
+                    Rect::from_min_max(outer.min, pos2(outer.left() + TREE_WIDTH, outer.bottom()));
                 let title =
-                    Rect::from_min_max(outer.min, pos2(outer.right(), outer.top() + TITLE_HEIGHT));
-                let footer =
-                    Rect::from_min_max(pos2(outer.left(), outer.bottom() - 56.0), outer.max);
-                let tree = Rect::from_min_max(
-                    pos2(outer.left(), title.bottom()),
-                    pos2(outer.left() + TREE_WIDTH, footer.top()),
+                    Rect::from_min_max(tree.min, pos2(tree.right(), tree.top() + TITLE_HEIGHT));
+                // The buttons are as tall as the theme makes them: the footer leaves the same
+                // room above and below them.
+                let buttons = t
+                    .components
+                    .button
+                    .height
+                    .max(t.components.primary_button.height);
+                let footer = Rect::from_min_max(
+                    pos2(tree.right() + 1.0, outer.bottom() - buttons - 28.0),
+                    outer.max,
                 );
                 let page = Rect::from_min_max(
-                    pos2(tree.right() + 1.0, title.bottom()),
+                    pos2(tree.right() + 1.0, outer.top()),
                     pos2(outer.right(), footer.top()),
                 );
-                // The title bar of the dialog, as the New UI draws it, with its close button.
-                ui.painter().hline(
-                    outer.left()..=outer.right(),
-                    title.bottom(),
+                // The sidebar sits on the darker background, and follows the corners of the
+                // dialog on its side.
+                let window = t.components.window;
+                let radius = (window.radius - window.border_width).max(0.0) as u8;
+                ui.painter().rect_filled(
+                    tree,
+                    egui::CornerRadius {
+                        nw: radius,
+                        sw: radius,
+                        ne: 0,
+                        se: 0,
+                    },
+                    t.frame,
+                );
+                ui.painter().vline(
+                    tree.right(),
+                    tree.top()..=tree.bottom(),
                     egui::Stroke::new(1.0_f32, t.separator),
                 );
                 ui::paint_text(
@@ -600,31 +765,31 @@ impl Ide {
                     t.text,
                     ui::semibold(13.5),
                 );
+                // The close button, in the corner of the page, beside its breadcrumb.
                 let mut close_ui = child(
                     ui,
                     Rect::from_min_max(
-                        pos2(title.right() - 44.0, title.top() + 6.0),
-                        pos2(title.right() - 8.0, title.bottom() - 6.0),
+                        pos2(outer.right() - 44.0, outer.top() + 12.0),
+                        pos2(outer.right() - 8.0, outer.top() + 40.0),
                     ),
                 );
                 cancel |= ui::icon_button(&mut close_ui, "close", tr!("close")).clicked();
-                // The tree sits on the darker background, as in IntelliJ.
-                ui.painter().rect_filled(tree, 0.0, t.frame);
-                ui.painter().vline(
-                    tree.right(),
-                    tree.top()..=tree.bottom(),
-                    egui::Stroke::new(1.0_f32, t.separator),
-                );
                 ui.painter().hline(
-                    outer.left()..=outer.right(),
+                    footer.left()..=footer.right(),
                     footer.top(),
                     egui::Stroke::new(1.0_f32, t.separator),
                 );
-                let mut tree_ui = child(ui, tree.shrink2(vec2(8.0, 10.0)));
+                let mut tree_ui = child(
+                    ui,
+                    Rect::from_min_max(
+                        pos2(tree.left() + 8.0, title.bottom()),
+                        pos2(tree.right() - 8.0, tree.bottom() - 10.0),
+                    ),
+                );
                 self.settings_tree(&mut tree_ui, &t);
                 let mut page_ui = child(ui, page.shrink2(vec2(20.0, 12.0)));
                 self.settings_page_view(&mut page_ui, &t, &mut command, &mut builtin_command);
-                let mut footer_ui = child(ui, footer.shrink2(vec2(16.0, 14.0)));
+                let mut footer_ui = child(ui, footer.shrink2(vec2(16.0, 0.0)));
                 footer_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let modified = self.settings_draft != self.settings_original;
                     apply = ui
@@ -748,6 +913,8 @@ impl Ide {
         // Breadcrumb, and the reset of a modified page on the right.
         ui.horizontal(|ui| {
             ui.set_min_height(28.0);
+            // The close button of the dialog is at the end of this line.
+            ui.set_max_width(ui.available_width() - 30.0);
             if let Some(parent) = page.parent() {
                 if ui
                     .add(
@@ -803,22 +970,7 @@ impl Ide {
                         }
                     }
                     Page::Appearance => {
-                        form_row(ui, tr!("theme_label"), |ui| {
-                            egui::ComboBox::from_id_salt("settings_theme")
-                                .width(220.0)
-                                .selected_text(
-                                    ui::THEMES[self.settings_draft.theme.min(ui::THEMES.len() - 1)],
-                                )
-                                .show_ui(ui, |ui| {
-                                    for (index, name) in ui::THEMES.iter().enumerate() {
-                                        ui.selectable_value(
-                                            &mut self.settings_draft.theme,
-                                            index,
-                                            *name,
-                                        );
-                                    }
-                                });
-                        });
+                        self.theme_options(ui, t);
                         // Kept in the project (`.atelier/config.json`), not in the draft: it
                         // shows at once.
                         form_row(ui, tr!("project_color_label"), |ui| {
@@ -1046,7 +1198,7 @@ impl Ide {
             );
             ui.painter().rect(
                 key,
-                4.0,
+                t.components.control.radius,
                 t.hover,
                 egui::Stroke::new(1.0_f32, t.border),
                 egui::StrokeKind::Inside,

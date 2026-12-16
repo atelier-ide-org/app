@@ -183,7 +183,7 @@ fn targets(dir: &Path, doc: &toml_edit::DocumentMut, package: &str) -> Vec<Targe
     out
 }
 
-fn read_package(dir: &Path, root: &Path) -> Option<Package> {
+pub fn read_package(dir: &Path, root: &Path) -> Option<Package> {
     let text = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?;
     let doc = text.parse::<toml_edit::DocumentMut>().ok()?;
     let package = doc.get("package");

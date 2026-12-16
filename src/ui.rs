@@ -1,5 +1,6 @@
 //! IntelliJ "Islands" look and feel, shared by the IDE and its built-in plugins: theme colors,
-//! fonts (Source Sans 3 or Inter, Source Code Pro or JetBrains Mono), the IntelliJ icon set and the widgets egui draws differently.
+//! fonts (Source Sans 3 or Inter; Source Code Pro, JetBrains Mono or Roboto Mono; or the ones of the
+//! theme), the IntelliJ icon set (or the icons of the theme) and the widgets egui draws differently.
 //!
 //! Plugins read the current theme with [`theme`] and draw with the helpers below, so every part
 //! of the interface follows the same metrics: 13 px text, 16 px icons, 24 px rows, 4 to 8 px radii.
@@ -15,161 +16,18 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-pub const THEMES: [&str; 3] = ["Islands Dark", "Dark", "Islands Light"];
+pub use crate::theme::Theme;
 
 /// Height of tree, list and table rows.
 pub const ROW: f32 = 24.0;
 /// Size of toolbar icon buttons.
 pub const BUTTON: f32 = 26.0;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Theme {
-    pub dark: bool,
-    /// Title bar, tool window stripes, status bar and the gaps between islands.
-    pub frame: Color32,
-    /// Tool windows and editor.
-    pub island: Color32,
-    pub popup: Color32,
-    /// Borders of controls and of the active editor tab.
-    pub border: Color32,
-    pub separator: Color32,
-    pub hover: Color32,
-    pub pressed: Color32,
-    /// Selected row in a focused tree or list.
-    pub selection: Color32,
-    /// Selected row when the list is not focused.
-    pub selection_inactive: Color32,
-    /// Button of an open tool window that does not have the focus.
-    pub tool_open: Color32,
-    /// Primary buttons, focused tool window button, focus rings.
-    pub accent: Color32,
-    pub accent_hover: Color32,
-    pub text: Color32,
-    pub text_secondary: Color32,
-    pub text_disabled: Color32,
-    pub link: Color32,
-    pub line_number: Color32,
-    pub line_number_current: Color32,
-    pub caret_row: Color32,
-    pub text_selection: Color32,
-    pub field: Color32,
-    // File status colors.
-    pub modified: Color32,
-    pub added: Color32,
-    pub deleted: Color32,
-    pub unversioned: Color32,
-    pub conflict: Color32,
-    // Diff backgrounds.
-    pub diff_inserted: Color32,
-    pub diff_deleted: Color32,
-    pub diff_modified: Color32,
-    pub diff_empty: Color32,
-    pub success: Color32,
-    pub warning: Color32,
-    pub error: Color32,
-}
-
-const fn hex(rgb: u32) -> Color32 {
-    Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
-}
-
-const ISLANDS_DARK: Theme = Theme {
-    dark: true,
-    frame: hex(0x26282C),
-    island: hex(0x191A1C),
-    popup: hex(0x2B2D30),
-    border: hex(0x40434A),
-    separator: hex(0x2B2D30),
-    hover: hex(0x2F3135),
-    pressed: hex(0x393B40),
-    selection: hex(0x2E436E),
-    selection_inactive: hex(0x2F3135),
-    tool_open: hex(0x4A4D50),
-    accent: hex(0x3871E1),
-    accent_hover: hex(0x4682FA),
-    text: hex(0xDFE1E5),
-    text_secondary: hex(0x868A91),
-    text_disabled: hex(0x5A5D63),
-    link: hex(0x548AF7),
-    line_number: hex(0x4B5059),
-    line_number_current: hex(0xA1A3AB),
-    caret_row: hex(0x202124),
-    text_selection: hex(0x214283),
-    field: hex(0x191A1C),
-    modified: hex(0x70AEFF),
-    added: hex(0x73BD79),
-    deleted: hex(0x868A91),
-    unversioned: hex(0xE0716C),
-    conflict: hex(0xF0605B),
-    diff_inserted: hex(0x253A2B),
-    diff_deleted: hex(0x3B3D40),
-    diff_modified: hex(0x233452),
-    diff_empty: hex(0x212225),
-    success: hex(0x5FB865),
-    warning: hex(0xF2C55C),
-    error: hex(0xF0605B),
-};
-
-const DARK: Theme = Theme {
-    frame: hex(0x2B2D30),
-    island: hex(0x1E1F22),
-    popup: hex(0x2B2D30),
-    border: hex(0x43454A),
-    separator: hex(0x393B40),
-    hover: hex(0x393B40),
-    pressed: hex(0x43454A),
-    selection_inactive: hex(0x393B40),
-    tool_open: hex(0x43454A),
-    accent: hex(0x3574F0),
-    caret_row: hex(0x26282E),
-    field: hex(0x1E1F22),
-    diff_empty: hex(0x26272A),
-    ..ISLANDS_DARK
-};
-
-const ISLANDS_LIGHT: Theme = Theme {
-    dark: false,
-    frame: hex(0xE9EAEE),
-    island: hex(0xFFFFFF),
-    popup: hex(0xFFFFFF),
-    border: hex(0xC9CCD6),
-    separator: hex(0xEBECF0),
-    hover: hex(0xEDEEF2),
-    pressed: hex(0xDFE1E5),
-    selection: hex(0xD5E1FF),
-    selection_inactive: hex(0xEBECF0),
-    tool_open: hex(0xDFE1E5),
-    accent: hex(0x3574F0),
-    accent_hover: hex(0x3369D6),
-    text: hex(0x000000),
-    text_secondary: hex(0x818594),
-    text_disabled: hex(0xA8ADBD),
-    link: hex(0x2E55A3),
-    line_number: hex(0xAEB3C2),
-    line_number_current: hex(0x767A8A),
-    caret_row: hex(0xF5F8FE),
-    text_selection: hex(0xA6D2FF),
-    field: hex(0xFFFFFF),
-    modified: hex(0x0A7AFF),
-    added: hex(0x3E8F4C),
-    deleted: hex(0x818594),
-    unversioned: hex(0xC7222D),
-    conflict: hex(0xD5404A),
-    diff_inserted: hex(0xE4F3E6),
-    diff_deleted: hex(0xEBECF0),
-    diff_modified: hex(0xE3EBFD),
-    diff_empty: hex(0xF7F8FA),
-    success: hex(0x208A3C),
-    warning: hex(0xC27D04),
-    error: hex(0xE55765),
-};
-
+/// A theme of Atelier, by its place in [`crate::theme::builtin`]; the first one when there is
+/// none at that place.
 pub fn theme_by_index(index: usize) -> Theme {
-    match index {
-        1 => DARK,
-        2 => ISLANDS_LIGHT,
-        _ => ISLANDS_DARK,
-    }
+    let themes = crate::theme::builtin();
+    themes.get(index).unwrap_or(&themes[0]).1
 }
 
 fn theme_id() -> egui::Id {
@@ -178,7 +36,8 @@ fn theme_id() -> egui::Id {
 
 /// The theme the interface is drawn with.
 pub fn theme(ctx: &egui::Context) -> Theme {
-    ctx.data(|d| d.get_temp(theme_id())).unwrap_or(ISLANDS_DARK)
+    ctx.data(|d| d.get_temp(theme_id()))
+        .unwrap_or_else(|| theme_by_index(0))
 }
 
 /// Family of the semibold interface font, for titles.
@@ -189,7 +48,7 @@ pub fn semibold(size: f32) -> FontId {
 /// The interface fonts that come with Atelier; the first is the default one.
 pub const INTERFACE_FONTS: [&str; 2] = ["Source Sans 3", "Inter"];
 /// The monospaced fonts that come with Atelier; the first is the default one.
-pub const CODE_FONTS: [&str; 2] = ["Source Code Pro", "JetBrains Mono"];
+pub const CODE_FONTS: [&str; 3] = ["Source Code Pro", "JetBrains Mono", "Roboto Mono"];
 
 /// The fonts the user chose: one that comes with Atelier or one installed from the Fonts page.
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -197,6 +56,8 @@ pub const CODE_FONTS: [&str; 2] = ["Source Code Pro", "JetBrains Mono"];
 pub struct Fonts {
     pub interface: String,
     pub code: String,
+    /// The fonts of the theme, when it has its own, are used in place of the two above.
+    pub from_theme: bool,
 }
 
 impl Default for Fonts {
@@ -204,8 +65,33 @@ impl Default for Fonts {
         Self {
             interface: INTERFACE_FONTS[0].into(),
             code: CODE_FONTS[0].into(),
+            from_theme: true,
         }
     }
+}
+
+impl Fonts {
+    /// The fonts to draw `theme` with: its own where it has some and the user lets it give
+    /// them, these otherwise.
+    pub fn with_theme(&self, theme: &Theme) -> Self {
+        let pick = |own: &str, chosen: &String, builtin: &[&str]| {
+            if self.from_theme && !own.is_empty() && has_font(own, builtin) {
+                own.to_string()
+            } else {
+                chosen.clone()
+            }
+        };
+        Self {
+            interface: pick(theme.font, &self.interface, &INTERFACE_FONTS),
+            code: pick(theme.code_font, &self.code, &CODE_FONTS),
+            from_theme: self.from_theme,
+        }
+    }
+}
+
+/// Whether `family` is one of the fonts `builtin` of Atelier or a font the user installed.
+pub fn has_font(family: &str, builtin: &[&str]) -> bool {
+    builtin.contains(&family) || crate::fonts::installed().iter().any(|f| f.family == family)
 }
 
 fn fonts_id() -> egui::Id {
@@ -288,6 +174,10 @@ fn install_fonts(ctx: &egui::Context, choice: &Fonts) {
         (
             "JetBrains Mono",
             &include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf")[..],
+        ),
+        (
+            "Roboto Mono",
+            &include_bytes!("../assets/fonts/RobotoMono-Regular.ttf")[..],
         ),
     ] {
         fonts
@@ -409,36 +299,43 @@ fn system_fallbacks() -> Fallbacks {
     (nerd.map(shared), symbols.map(shared))
 }
 
+/// A size of a theme as the whole points egui keeps its radii, blurs and margins in.
+pub fn points(size: f32) -> u8 {
+    size.round().clamp(0.0, 255.0) as u8
+}
+
 /// Applies a theme to egui. Fonts are installed on first use.
 pub fn install(ctx: &egui::Context, t: Theme, editor_font_size: f32) {
     if ctx.data(|d| d.get_temp::<Fonts>(fonts_id())).is_none() {
         set_fonts(ctx, &Fonts::default());
     }
     ctx.data_mut(|d| d.insert_temp(theme_id(), t));
+    crate::icon_set::use_theme_icons(t.icons);
     let mut v = if t.dark {
         egui::Visuals::dark()
     } else {
         egui::Visuals::light()
     };
+    let c = t.components;
     v.panel_fill = t.island;
-    v.window_fill = t.popup;
-    v.window_stroke = Stroke::new(1.0_f32, t.border);
-    v.window_corner_radius = CornerRadius::same(10);
-    v.menu_corner_radius = CornerRadius::same(8);
+    v.window_fill = t.paint(c.window.background);
+    v.window_stroke = Stroke::new(c.window.border_width, t.paint(c.window.border));
+    v.window_corner_radius = CornerRadius::same(points(c.window.radius));
+    v.menu_corner_radius = CornerRadius::same(points(c.menu.radius));
     v.window_shadow = Shadow {
-        offset: [0, 6],
-        blur: 22,
+        offset: [0, points(c.window.shadow_offset).min(127) as i8],
+        blur: points(c.window.shadow_blur),
         spread: 0,
-        color: Color32::from_black_alpha(if t.dark { 110 } else { 40 }),
+        color: t.paint(c.window.shadow),
     };
     v.popup_shadow = Shadow {
-        offset: [0, 3],
-        blur: 12,
+        offset: [0, points(c.menu.shadow_offset).min(127) as i8],
+        blur: points(c.menu.shadow_blur),
         spread: 0,
-        color: Color32::from_black_alpha(if t.dark { 90 } else { 30 }),
+        color: t.paint(c.menu.shadow),
     };
-    v.extreme_bg_color = t.field;
-    v.text_edit_bg_color = Some(t.field);
+    v.extreme_bg_color = t.paint(c.field.background);
+    v.text_edit_bg_color = Some(t.paint(c.field.background));
     v.faint_bg_color = t.hover;
     v.code_bg_color = t.frame;
     v.hyperlink_color = t.link;
@@ -448,29 +345,34 @@ pub fn install(ctx: &egui::Context, t: Theme, editor_font_size: f32) {
     v.selection.bg_fill = t.text_selection;
     v.selection.stroke = Stroke::new(1.0_f32, t.accent);
     v.text_cursor.stroke = Stroke::new(2.0_f32, t.text);
-    let radius = CornerRadius::same(4);
+    let radius = CornerRadius::same(points(c.control.radius));
+    let control_border = Stroke::new(c.control.border_width, t.paint(c.control.border));
+    let (control_hover, control_pressed) = (
+        t.paint(c.control.background_hover),
+        t.paint(c.control.background_pressed),
+    );
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = t.island;
     w.noninteractive.weak_bg_fill = t.island;
     w.noninteractive.bg_stroke = Stroke::new(1.0_f32, t.separator);
     w.noninteractive.fg_stroke = Stroke::new(1.0_f32, t.text);
-    w.inactive.bg_fill = t.field;
+    w.inactive.bg_fill = t.paint(c.control.background);
     w.inactive.weak_bg_fill = Color32::TRANSPARENT;
-    w.inactive.bg_stroke = Stroke::new(1.0_f32, t.border);
+    w.inactive.bg_stroke = control_border;
     w.inactive.fg_stroke = Stroke::new(1.0_f32, t.text);
-    w.hovered.bg_fill = t.hover;
-    w.hovered.weak_bg_fill = t.hover;
-    w.hovered.bg_stroke = Stroke::new(1.0_f32, t.border);
+    w.hovered.bg_fill = control_hover;
+    w.hovered.weak_bg_fill = control_hover;
+    w.hovered.bg_stroke = control_border;
     w.hovered.fg_stroke = Stroke::new(1.0_f32, t.text);
     w.hovered.expansion = 0.0;
-    w.active.bg_fill = t.pressed;
-    w.active.weak_bg_fill = t.pressed;
-    w.active.bg_stroke = Stroke::new(1.0_f32, t.accent);
+    w.active.bg_fill = control_pressed;
+    w.active.weak_bg_fill = control_pressed;
+    w.active.bg_stroke = Stroke::new(c.control.border_width, t.paint(c.control.border_focus));
     w.active.fg_stroke = Stroke::new(1.0_f32, t.text);
     w.active.expansion = 0.0;
-    w.open.bg_fill = t.hover;
-    w.open.weak_bg_fill = t.hover;
-    w.open.bg_stroke = Stroke::new(1.0_f32, t.border);
+    w.open.bg_fill = control_hover;
+    w.open.weak_bg_fill = control_hover;
+    w.open.bg_stroke = control_border;
     w.open.fg_stroke = Stroke::new(1.0_f32, t.text);
     for widget in [
         &mut w.noninteractive,
@@ -496,8 +398,8 @@ pub fn install(ctx: &egui::Context, t: Theme, editor_font_size: f32) {
         s.item_spacing = vec2(8.0, 6.0);
         s.button_padding = vec2(10.0, 4.0);
         s.interact_size = vec2(36.0, 24.0);
-        s.menu_margin = egui::Margin::same(6);
-        s.window_margin = egui::Margin::same(14);
+        s.menu_margin = egui::Margin::same(points(c.menu.margin).min(127) as i8);
+        s.window_margin = egui::Margin::same(points(c.window.margin).min(127) as i8);
         s.indent = 18.0;
         s.icon_width = 15.0;
         s.icon_spacing = 6.0;
@@ -506,17 +408,17 @@ pub fn install(ctx: &egui::Context, t: Theme, editor_font_size: f32) {
         // the pointer is on it, without a track behind it. The thumb takes the color of the
         // text, so it was nearly white on a dark theme at the opacity egui gives it.
         s.scroll = egui::style::ScrollStyle {
-            bar_width: 8.0,
-            floating_width: 4.0,
+            bar_width: c.scrollbar.width,
+            floating_width: c.scrollbar.idle_width,
             floating_allocated_width: 0.0,
             // Off the edge of the panel and of its rounded corners.
             bar_outer_margin: 2.0,
             // A long file keeps a thumb that can be seen and grabbed.
-            handle_min_length: 32.0,
+            handle_min_length: c.scrollbar.min_length,
             active_background_opacity: 0.0,
             interact_background_opacity: 0.0,
-            active_handle_opacity: 0.22,
-            interact_handle_opacity: 0.42,
+            active_handle_opacity: c.scrollbar.opacity.min(1.0),
+            interact_handle_opacity: c.scrollbar.opacity_hover.min(1.0),
             ..egui::style::ScrollStyle::floating()
         };
         style.interaction.selectable_labels = false;
@@ -537,9 +439,10 @@ pub fn icon_source(name: &str, dark: bool) -> ImageSource<'static> {
 /// The icon redrawn in white, for icons placed on an accent background.
 pub fn icon_on_accent(name: &str) -> ImageSource<'static> {
     static CACHE: OnceLock<Mutex<HashMap<String, &'static [u8]>>> = OnceLock::new();
+    // By its address and not by its name: a theme may draw its own icon under that name.
     let ImageSource::Bytes {
         bytes: Bytes::Static(bytes),
-        ..
+        uri: source,
     } = icon_source(name, true)
     else {
         return icon_source(name, true);
@@ -548,14 +451,17 @@ pub fn icon_on_accent(name: &str) -> ImageSource<'static> {
         .get_or_init(Default::default)
         .lock()
         .expect("icon cache");
-    let white = *cache.entry(name.to_string()).or_insert_with(|| {
+    let white = *cache.entry(source.to_string()).or_insert_with(|| {
         let svg = String::from_utf8_lossy(bytes)
             .replace("#CED0D6", "#FFFFFF")
             .replace("#DFE1E5", "#FFFFFF");
         Box::leak(svg.into_bytes().into_boxed_slice())
     });
     ImageSource::Bytes {
-        uri: Cow::Owned(format!("bytes://ui-white/{name}.svg")),
+        uri: Cow::Owned(format!(
+            "bytes://ui-white/{}",
+            source.trim_start_matches("bytes://")
+        )),
         bytes: Bytes::Static(white),
     }
 }
@@ -585,10 +491,11 @@ pub fn over_backdrop(ui: &mut Ui) {
 pub fn flat_fills(ui: &Ui) -> FlatFills {
     let t = theme(ui.ctx());
     if ui.visuals().panel_fill != Color32::TRANSPARENT {
+        let button = t.components.icon_button;
         return FlatFills {
-            hover: t.hover,
-            pressed: t.pressed,
-            open: t.tool_open,
+            hover: t.paint(button.background_hover),
+            pressed: t.paint(button.background_pressed),
+            open: t.paint(button.background_selected),
         };
     }
     let (veil, strength) = if t.dark {
@@ -621,7 +528,8 @@ pub fn paint_hover(ui: &Ui, rect: Rect, response: &Response, selected: bool) {
     } else {
         return;
     };
-    ui.painter().rect_filled(rect, 5.0, fill);
+    let radius = theme(ui.ctx()).components.icon_button.radius;
+    ui.painter().rect_filled(rect, radius, fill);
 }
 
 /// Toolbar button: a 16 px icon, a rounded background on hover, a tooltip.
@@ -688,23 +596,39 @@ pub fn icon_text_button(ui: &mut Ui, name: Option<&str>, text: &str, chevron: bo
 
 fn text_button(ui: &mut Ui, text: &str, primary: bool) -> Response {
     let t = theme(ui.ctx());
-    let color = if primary { Color32::WHITE } else { t.text };
+    let (plain, main) = (t.components.button, t.components.primary_button);
+    let (color, padding, min_width, height) = if primary {
+        (
+            t.paint(main.text),
+            main.padding,
+            main.min_width,
+            main.height,
+        )
+    } else {
+        (
+            t.paint(plain.text),
+            plain.padding,
+            plain.min_width,
+            plain.height,
+        )
+    };
     let galley = ui
         .painter()
         .layout_no_wrap(text.into(), FontId::proportional(13.0), color);
-    let size = vec2((galley.size().x + 28.0).max(72.0), 28.0);
+    let size = vec2((galley.size().x + 2.0 * padding).max(min_width), height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
+    let hovered = response.hovered() && enabled;
     let painter = ui.painter();
     if primary {
-        let fill = if response.hovered() && enabled {
-            t.accent_hover
+        let fill = t.paint(if hovered {
+            main.background_hover
         } else {
-            t.accent
-        };
+            main.background
+        });
         painter.rect_filled(
             rect,
-            5.0,
+            main.radius,
             if enabled {
                 fill
             } else {
@@ -712,16 +636,16 @@ fn text_button(ui: &mut Ui, text: &str, primary: bool) -> Response {
             },
         );
     } else {
-        let fill = if response.hovered() && enabled {
-            t.hover
+        let fill = t.paint(if hovered {
+            plain.background_hover
         } else {
-            Color32::TRANSPARENT
-        };
+            plain.background
+        });
         painter.rect(
             rect,
-            5.0,
+            plain.radius,
             fill,
-            Stroke::new(1.0_f32, t.border),
+            Stroke::new(plain.border_width, t.paint(plain.border)),
             StrokeKind::Inside,
         );
     }
@@ -747,46 +671,60 @@ pub fn check_state(ui: &mut Ui, state: Option<bool>, text: &str) -> Response {
         ui.painter()
             .layout_no_wrap(text.into(), FontId::proportional(13.0), t.text)
     });
-    let width = 16.0 + galley.as_ref().map_or(0.0, |g| g.size().x + 8.0);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 22.0), Sense::click());
-    let boxed = Rect::from_min_size(pos2(rect.left(), rect.center().y - 8.0), Vec2::splat(16.0));
+    let style = t.components.checkbox;
+    let size = style.size;
+    // The tick is drawn for a box of 16 points, and grows with it.
+    let scale = size / 16.0;
+    let width = size + galley.as_ref().map_or(0.0, |g| g.size().x + 8.0);
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(width, (size + 6.0).max(22.0)), Sense::click());
+    let boxed = Rect::from_min_size(
+        pos2(rect.left(), rect.center().y - size / 2.0),
+        Vec2::splat(size),
+    );
     let painter = ui.painter();
     let on = state != Some(false);
     if on {
         painter.rect_filled(
             boxed,
-            4.0,
-            if response.hovered() {
-                t.accent_hover
+            style.radius,
+            t.paint(if response.hovered() {
+                style.checked_hover
             } else {
-                t.accent
-            },
+                style.checked
+            }),
         );
-        let stroke = Stroke::new(1.6_f32, Color32::WHITE);
+        let stroke = Stroke::new(1.6 * scale, t.paint(style.mark));
         if state.is_none() {
             painter.line_segment(
                 [
-                    boxed.center() - vec2(4.0, 0.0),
-                    boxed.center() + vec2(4.0, 0.0),
+                    boxed.center() - vec2(4.0, 0.0) * scale,
+                    boxed.center() + vec2(4.0, 0.0) * scale,
                 ],
                 stroke,
             );
         } else {
             let c = boxed.center();
-            painter.line_segment([c + vec2(-4.0, 0.0), c + vec2(-1.2, 3.0)], stroke);
-            painter.line_segment([c + vec2(-1.2, 3.0), c + vec2(4.2, -3.2)], stroke);
+            painter.line_segment(
+                [c + vec2(-4.0, 0.0) * scale, c + vec2(-1.2, 3.0) * scale],
+                stroke,
+            );
+            painter.line_segment(
+                [c + vec2(-1.2, 3.0) * scale, c + vec2(4.2, -3.2) * scale],
+                stroke,
+            );
         }
     } else {
-        let border = if response.hovered() {
-            t.accent
+        let border = t.paint(if response.hovered() {
+            style.border_hover
         } else {
-            t.border
-        };
+            style.border
+        });
         painter.rect(
             boxed,
-            4.0,
-            t.field,
-            Stroke::new(1.0_f32, border),
+            style.radius,
+            t.paint(style.background),
+            Stroke::new(style.border_width, border),
             StrokeKind::Inside,
         );
     }
@@ -815,23 +753,35 @@ pub fn radio(ui: &mut Ui, selected: bool, text: &str) -> Response {
     let galley = ui
         .painter()
         .layout_no_wrap(text.into(), FontId::proportional(13.0), t.text);
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(24.0 + galley.size().x, 22.0), Sense::click());
-    let center = pos2(rect.left() + 8.0, rect.center().y);
+    let style = t.components.radio;
+    let size = style.size;
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(size + 8.0 + galley.size().x, (size + 6.0).max(22.0)),
+        Sense::click(),
+    );
+    let center = pos2(rect.left() + size / 2.0, rect.center().y);
     let painter = ui.painter();
     if selected {
-        painter.circle_filled(center, 8.0, t.accent);
-        painter.circle_filled(center, 3.0, Color32::WHITE);
+        painter.circle_filled(center, size / 2.0, t.paint(style.checked));
+        painter.circle_filled(center, size * 3.0 / 16.0, t.paint(style.mark));
     } else {
-        let border = if response.hovered() {
-            t.accent
+        let border = t.paint(if response.hovered() {
+            style.border_hover
         } else {
-            t.border
-        };
-        painter.circle(center, 7.5, t.field, Stroke::new(1.0_f32, border));
+            style.border
+        });
+        painter.circle(
+            center,
+            size / 2.0 - style.border_width / 2.0,
+            t.paint(style.background),
+            Stroke::new(style.border_width, border),
+        );
     }
     painter.galley(
-        pos2(rect.left() + 24.0, rect.center().y - galley.size().y / 2.0),
+        pos2(
+            rect.left() + size + 8.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
         galley,
         t.text,
     );
@@ -850,7 +800,8 @@ pub fn radio_value<T: PartialEq>(ui: &mut Ui, current: &mut T, value: T, text: &
 /// Rounded search field with a magnifier, as in IntelliJ popups and tool windows.
 pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Response {
     let t = theme(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 28.0), Sense::hover());
+    let style = t.components.field;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, style.height), Sense::hover());
     let edit = egui::TextEdit::singleline(text)
         .hint_text(hint)
         // egui ignores `TextEdit::margin` once a frame is given: the padding that keeps
@@ -863,13 +814,17 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> R
         }))
         .align(egui::Align2::LEFT_CENTER);
     let response = ui.put(rect, edit);
-    let border = if response.has_focus() {
-        t.accent
+    let border = t.paint(if response.has_focus() {
+        style.border_focus
     } else {
-        t.border
-    };
-    ui.painter()
-        .rect_stroke(rect, 5.0, Stroke::new(1.0_f32, border), StrokeKind::Inside);
+        style.border
+    });
+    ui.painter().rect_stroke(
+        rect,
+        style.radius,
+        Stroke::new(style.border_width, border),
+        StrokeKind::Inside,
+    );
     paint_icon(
         ui,
         "search",
@@ -896,15 +851,38 @@ pub fn row(ui: &mut Ui, selected: bool) -> (Rect, Response) {
 
 pub fn paint_row(ui: &Ui, rect: Rect, selected: bool, hovered: bool) {
     let t = theme(ui.ctx());
+    let style = t.components.row;
     let fill = if selected {
-        t.selection
+        style.background_selected
     } else if hovered {
-        t.hover
+        style.background_hover
     } else {
         return;
     };
-    ui.painter()
-        .rect_filled(rect.shrink2(vec2(4.0, 0.0)), 4.0, fill);
+    ui.painter().rect_filled(
+        rect.shrink2(vec2(style.inset, 0.0)),
+        style.radius,
+        t.paint(fill),
+    );
+}
+
+/// The background of a tab of the editor or of the terminal: the active one, or the one under
+/// the pointer.
+pub fn paint_tab(ui: &Ui, rect: Rect, active: bool, hovered: bool) {
+    let t = theme(ui.ctx());
+    let style = t.components.tab;
+    if active {
+        ui.painter().rect(
+            rect,
+            style.radius,
+            t.paint(style.background_active),
+            Stroke::new(style.border_width, t.paint(style.border_active)),
+            StrokeKind::Inside,
+        );
+    } else if hovered {
+        ui.painter()
+            .rect_filled(rect, style.radius, t.paint(style.background_hover));
+    }
 }
 
 /// Text drawn left-aligned and vertically centered in a row; returns its right edge.
@@ -951,10 +929,9 @@ pub fn paint_badge(
         pos2(x, center_y - galley.size().y / 2.0 - 2.0),
         galley.size() + vec2(10.0, 4.0),
     );
-    let _ = ui;
     painter.rect(
         rect,
-        4.0,
+        theme(ui.ctx()).components.badge.radius,
         color.gamma_multiply(0.14),
         Stroke::new(1.0_f32, color.gamma_multiply(0.5)),
         StrokeKind::Inside,
@@ -974,6 +951,29 @@ pub fn section(ui: &mut Ui, text: &str) {
 }
 
 /// Title row of a dialog.
+/// The frame of a dialog, as the `window` component of the theme says: its background, its
+/// border, its rounding, its shadow and the room around what it holds.
+pub fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
+    let t = theme(ctx);
+    let window = t.components.window;
+    egui::Frame::new()
+        .fill(t.paint(window.background))
+        .stroke(Stroke::new(window.border_width, t.paint(window.border)))
+        .corner_radius(CornerRadius::same(points(window.radius)))
+        .inner_margin(egui::Margin::same(points(window.margin).min(127) as i8))
+        .shadow(Shadow {
+            offset: [0, points(window.shadow_offset).min(127) as i8],
+            blur: points(window.shadow_blur),
+            spread: 0,
+            color: t.paint(window.shadow),
+        })
+}
+
+/// A dialog over the window, in the frame of the theme.
+pub fn modal(ctx: &egui::Context, id: &str) -> egui::Modal {
+    egui::Modal::new(egui::Id::unique(id)).frame(dialog_frame(ctx))
+}
+
 pub fn dialog_title(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).font(semibold(15.0)));
     ui.add_space(6.0);
@@ -994,9 +994,8 @@ pub fn dialog_buttons(ui: &mut Ui, primary: &str) -> (bool, bool) {
 
 // ---- Menus --------------------------------------------------------------------------------
 
-/// Width menus open at, and height of their entries.
+/// Width menus open at.
 pub const MENU_WIDTH: f32 = 230.0;
-const MENU_ROW: f32 = 28.0;
 
 /// Call first in a context menu or popup: sets the width and tightens the spacing.
 pub fn menu_begin(ui: &mut Ui) {
@@ -1031,9 +1030,11 @@ pub fn menu_entry(
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(vec2(width, MENU_ROW), sense);
+    let style = t.components.menu;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, style.item_height), sense);
     if enabled && response.hovered() {
-        ui.painter().rect_filled(rect, 6.0, t.selection);
+        ui.painter()
+            .rect_filled(rect, style.item_radius, t.paint(style.item_hover));
     }
     let color = match (enabled, danger) {
         (false, _) => t.text_secondary.gamma_multiply(0.6),
@@ -1078,8 +1079,9 @@ pub fn menu_separator(ui: &mut Ui) {
     ui.painter().hline(
         rect.left() + 8.0..=rect.right() - 8.0,
         rect.center().y,
-        // Not `separator`: it is the background of a popup, or close to it.
-        Stroke::new(1.0_f32, t.border),
+        // Not `separator` in the themes of Atelier: it is the background of a popup, or
+        // close to it.
+        Stroke::new(1.0_f32, t.paint(t.components.menu.separator)),
     );
 }
 

@@ -70,12 +70,13 @@ fn settings_change_only_when_applied() {
     let dir = temp_project("settings-apply");
     let mut ide = ide_in(dir.clone());
     let theme = ide.settings.theme;
-    let other = (theme + 1) % ui::THEMES.len();
+    let other = (theme + 1) % theme::builtin().len();
     ide.open_settings(Page::Appearance);
-    ide.settings_draft.theme = other;
+    ide.settings_draft.theme.name = theme::builtin()[other].0.clone();
     assert_eq!(ide.settings.theme, theme, "still a draft");
     ide.apply_settings(&ctx);
     assert_eq!(ide.settings.theme, other);
+    assert_eq!(ui::theme(&ctx), ui::theme_by_index(other));
     ide.open_settings(Page::Plugins);
     ide.settings_draft.disabled_builtins.insert("git".into());
     // Cancel: the dialog closes without applying.
@@ -733,7 +734,7 @@ fn all_languages_and_themes_render_without_panicking() {
     assert_eq!(ide.documents.len(), 7);
     ide.show_terminal = false;
     ide.show_notifications = true;
-    for theme in 0..ui::THEMES.len() {
+    for theme in 0..theme::builtin().len() {
         ide.settings.theme = theme;
         ide.apply_theme(&ctx);
         for active in 0..7 {
@@ -762,8 +763,8 @@ fn git_plugin_windows_render_on_this_repository() {
     let tools = ide.tool_windows();
     assert_eq!(
         tools.len(),
-        7,
-        "Commit, Git, Kubernetes, Search, Problems, AI sessions and Runtimes: no npm, \
+        8,
+        "Commit, Git, Kubernetes, Search, Problems, Tests, AI sessions and Runtimes: no npm, \
          Maven or Gradle here"
     );
     for tool in tools {
@@ -795,6 +796,54 @@ fn git_plugin_windows_render_on_this_repository() {
         ide.run_builtin_command("git", command);
         frame(&ctx, &mut ide);
     }
+}
+
+/// A theme of the user is drawn with, kept by its name next to the theme of Atelier an older
+/// version falls back to, and followed when its file changes.
+#[test]
+fn a_theme_of_the_user_is_applied_and_kept_by_name() {
+    let ctx = egui::Context::default();
+    let dir = temp_project("user-theme");
+    fs::write(
+        dir.join("day.json"),
+        r##"{"name": "Day", "base": "Islands Light", "colors": {"accent": "#FF0080"}}"##,
+    )
+    .unwrap();
+    let mut ide = ide();
+    ide.themes = theme::Themes::load(&dir);
+    let day = ide.themes.get("Day").unwrap();
+    let mut choice = ide.settings.theme_choice();
+    assert_eq!(choice, theme::Choice::default(), "nothing chosen yet");
+    choice.name = "Day".into();
+    ide.settings.set_theme_choice(&choice, &ide.themes);
+    ide.apply_theme(&ctx);
+    assert_eq!(ui::theme(&ctx), day);
+    assert_eq!(ide.theme_now.accent, Color32::from_rgb(0xFF, 0x00, 0x80));
+    assert_eq!(ide.settings.theme_name.as_deref(), Some("Day"));
+    assert_eq!(ide.settings.theme, 2, "the light theme of Atelier");
+    // Through the file of the settings and back.
+    let json = serde_json::to_string(&ide.settings).unwrap();
+    let back: Settings = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.theme_choice(), choice);
+    // The settings of an older version: only the place of a theme of Atelier.
+    let old: Settings = serde_json::from_str(r#"{"theme": 1}"#).unwrap();
+    assert_eq!(old.theme_choice().name, "Islands Classic Dark");
+    // A theme of Atelier is kept by its place alone.
+    choice.name = "islands classic dark".into();
+    ide.settings.set_theme_choice(&choice, &ide.themes);
+    assert_eq!((ide.settings.theme, &ide.settings.theme_name), (1, &None));
+    // Following the system: the dark theme unless the system says light (here it says nothing).
+    choice.follow_system = true;
+    choice.light = "Day".into();
+    ide.settings.set_theme_choice(&choice, &ide.themes);
+    ide.apply_theme(&ctx);
+    assert_eq!(ui::theme(&ctx), ui::theme_by_index(0));
+    ide.system_dark = Some(false);
+    assert_eq!(
+        ide.themes
+            .resolve(&ide.settings.theme_choice(), ide.system_dark),
+        day
+    );
 }
 
 /// The settings go to a file of their own, and come back from it.
@@ -1246,4 +1295,32 @@ fn find_in_files_shows_the_matches_of_the_text_only() {
         let shown: String = hit.label.chars().skip(start).take(end - start).collect();
         assert_eq!(shown, "[package]");
     }
+}
+
+/// The dropdowns of the main menu take the `menu` component of the theme, as the context
+/// menus do: the margin, the height, the corners and the hover of the items, the separators.
+#[test]
+fn main_menu_dropdowns_follow_the_menu_component_of_the_theme() {
+    let custom = crate::theme::parse(
+        r##"{"components": { "menu": {
+            "margin": 10, "item_height": 40, "item_radius": 3,
+            "item_hover": "#112233", "separator": "accent"
+        }}}"##,
+        "custom",
+    )
+    .unwrap();
+    assert!(custom.warnings.is_empty(), "{:?}", custom.warnings);
+    let t = custom.theme;
+    let mut style = egui::Style::default();
+    menu_popup_style(t)(&mut style);
+    assert_eq!(style.spacing.menu_margin, Margin::same(10));
+    assert_eq!(style.spacing.interact_size.y, 40.0);
+    let widgets = &style.visuals.widgets;
+    assert_eq!(widgets.hovered.corner_radius, egui::CornerRadius::same(3));
+    assert_eq!(
+        widgets.hovered.weak_bg_fill,
+        Color32::from_rgb(0x11, 0x22, 0x33)
+    );
+    assert_eq!(widgets.open.bg_fill, Color32::from_rgb(0x11, 0x22, 0x33));
+    assert_eq!(widgets.noninteractive.bg_stroke.color, t.accent);
 }

@@ -1,6 +1,6 @@
 //! Export and import of the settings, and the sync folder. A bundle is one JSON file with the
 //! options that follow the user from a machine to another (theme, fonts, language, the options of
-//! the editor), their live templates and their dictionary. What belongs to a machine (recent
+//! the editor), their themes, their live templates and their dictionary. What belongs to a machine (recent
 //! projects, answers about the MCP server…) or to a project (its plugins) stays out of it.
 //!
 //! The sync folder is any folder that something else carries around (OneDrive, Dropbox, a Git
@@ -15,8 +15,12 @@ use std::{fs, path::Path, time::SystemTime};
 
 /// The options that go in a bundle. Which plugins are on is not one of them: each project keeps
 /// it, in `.atelier/config.json`.
-pub const KEYS: [&str; 11] = [
+pub const KEYS: [&str; 15] = [
     "theme",
+    "theme_name",
+    "theme_follow_system",
+    "theme_light",
+    "theme_dark",
     "font_size",
     "wheel_zoom_off",
     "inlay_hints_off",
@@ -98,6 +102,48 @@ pub fn apply(bundle: &Value, settings: &mut Value) -> Result<Imported> {
     })
 }
 
+/// The theme files of `dir`, by file name, for a bundle.
+pub fn theme_files(dir: &Path) -> Value {
+    let mut files = serde_json::Map::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_theme_file(&name)
+            && let Ok(text) = fs::read_to_string(&path)
+        {
+            files.insert(name, Value::String(text));
+        }
+    }
+    Value::Object(files)
+}
+
+/// A file name of a theme, and nothing that leads out of the folder of the themes.
+fn is_theme_file(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".json")
+        && !name.contains(['/', '\\', ':'])
+        && !name.starts_with('.')
+}
+
+/// Writes in `dir` the theme files of a bundle that are not there or differ. Returns how many.
+pub fn write_theme_files(bundle: &Value, dir: &Path) -> Result<usize> {
+    let Some(files) = bundle.get("themes").and_then(Value::as_object) else {
+        return Ok(0);
+    };
+    let mut written = 0;
+    for (name, text) in files {
+        let Some(text) = text.as_str().filter(|_| is_theme_file(name)) else {
+            continue;
+        };
+        let path = dir.join(name);
+        if fs::read_to_string(&path).ok().as_deref() != Some(text) {
+            fs::create_dir_all(dir)?;
+            fs::write(&path, text).with_context(|| path.display().to_string())?;
+            written += 1;
+        }
+    }
+    Ok(written)
+}
+
 fn modified(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).and_then(|m| m.modified()).ok()
 }
@@ -108,11 +154,14 @@ impl Ide {
         let data = crate::cli::data_dir();
         let templates = fs::read_to_string(data.join("templates.json")).unwrap_or_default();
         let dictionary = fs::read_to_string(data.join("dictionary.txt")).unwrap_or_default();
-        bundle(
+        let mut bundle = bundle(
             &serde_json::to_value(&self.settings).unwrap_or_default(),
             &templates,
             &dictionary,
-        )
+        );
+        // The themes of the user go with the settings that name them.
+        bundle["themes"] = theme_files(&crate::theme::dir());
+        bundle
     }
 
     /// Writes the bundle to `path`.
@@ -157,6 +206,9 @@ impl Ide {
                     .map(|w| format!("{w}\n"))
                     .collect::<String>(),
             )?;
+        }
+        if write_theme_files(&bundle, &crate::theme::dir())? > 0 {
+            self.reload_themes();
         }
         // What the dialog shows, and what the window does with it.
         self.settings_draft = Draft::of(&self.settings);

@@ -3,13 +3,17 @@
 //! An icon may come in up to three files: `name.svg` for every theme, `name.dark.svg` and
 //! `name.light.svg` for one theme only. Asking for an icon in a theme takes the file of that
 //! theme, else the plain one, else the file of the other theme.
+//!
+//! A theme may draw its own icons in place of these ([`use_theme_icons`]): the files of a
+//! folder, named as the icons they stand for.
 
 use eframe::egui::{ImageSource, load::Bytes};
 use std::{
     borrow::Cow,
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
-    sync::{LazyLock, RwLock},
+    path::Path,
+    sync::{LazyLock, Mutex, RwLock},
 };
 
 pub struct Variant {
@@ -34,15 +38,16 @@ impl Icon {
     }
 }
 
-/// An icon by its key, or by its short name (`branch` for `git/icons/branch`), or one a native
-/// plugin brought ([`register`]).
-pub fn find(name: &str) -> Option<&'static Icon> {
-    let by_key = |key: &str| {
-        ICONS
-            .binary_search_by(|icon| icon.key.cmp(key))
-            .ok()
-            .map(|i| &ICONS[i])
-    };
+fn by_key(key: &str) -> Option<&'static Icon> {
+    ICONS
+        .binary_search_by(|icon| icon.key.cmp(key))
+        .ok()
+        .map(|i| &ICONS[i])
+}
+
+/// The icon of Atelier named `name`: by its key, or by its short name (`branch` for
+/// `git/icons/branch`), or one a native plugin brought ([`register`]).
+fn own(name: &str) -> Option<&'static Icon> {
     by_key(name)
         .or_else(|| {
             let index = SHORT_NAMES
@@ -51,6 +56,164 @@ pub fn find(name: &str) -> Option<&'static Icon> {
             by_key(SHORT_NAMES[index].1)
         })
         .or_else(|| REGISTERED.read().ok()?.get(name).copied())
+}
+
+/// An icon by its key or by its short name (see [`own`]): the one of the theme when it draws
+/// its own ([`use_theme_icons`]), the one of Atelier otherwise.
+pub fn find(name: &str) -> Option<&'static Icon> {
+    let icon = own(name)?;
+    let theme = THEME.read().unwrap_or_else(|e| e.into_inner());
+    Some(theme.1.get(icon.key).copied().unwrap_or(icon))
+}
+
+/// The icons of a theme, by the key of the icon of Atelier each stands for.
+type ThemeIcons = HashMap<&'static str, &'static Icon>;
+
+/// The icons of the theme in use, and what names them (see [`use_theme_icons`]).
+static THEME: LazyLock<RwLock<(String, ThemeIcons)>> = LazyLock::new(Default::default);
+
+/// Where the icons of the themes of Atelier are among [`ICONS`].
+const THEME_KEYS: &str = "theme/";
+
+/// The icons of a theme of Atelier (`theme/material/icons`), by the name of each.
+fn builtin_theme_icons(set: &str) -> impl Iterator<Item = (&'static str, &'static Icon)> {
+    let prefix = format!("{set}/");
+    let from = ICONS.partition_point(|icon| icon.key < prefix.as_str());
+    ICONS[from..].iter().map_while(move |icon| {
+        let name = icon.key.strip_prefix(prefix.as_str())?;
+        Some((name, icon))
+    })
+}
+
+/// Whether a theme of Atelier has the icons `set` (`theme/material/icons`).
+pub fn has_theme_icons(set: &str) -> bool {
+    set.starts_with(THEME_KEYS) && builtin_theme_icons(set).next().is_some()
+}
+
+/// The pictures of a folder of icons of a theme of the user, whatever their depth: the name of
+/// each (`search`, `git/icons/branch`), its variant (plain, light, dark), its extension and its
+/// bytes. Sorted, and without the files that are too big to be an icon.
+fn read_theme_folder(folder: &Path) -> Vec<(String, usize, String, Vec<u8>)> {
+    const MAX_ICON: u64 = 1 << 20;
+    let mut pictures = Vec::new();
+    let mut pending = vec![folder.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let extension = path.extension().and_then(|e| e.to_str());
+            let Some(extension) = extension.map(str::to_ascii_lowercase) else {
+                continue;
+            };
+            let small = entry.metadata().is_ok_and(|m| m.len() <= MAX_ICON);
+            if !matches!(extension.as_str(), "svg" | "png") || !small {
+                continue;
+            }
+            let Ok(relative) = path
+                .with_extension("")
+                .strip_prefix(folder)
+                .map(Path::to_owned)
+            else {
+                continue;
+            };
+            let name = relative.to_string_lossy().replace('\\', "/");
+            let (name, variant) = match name.rsplit_once('.') {
+                Some((name, "light")) => (name.to_string(), 1),
+                Some((name, "dark")) => (name.to_string(), 2),
+                _ => (name, 0),
+            };
+            if let Ok(bytes) = std::fs::read(&path) {
+                pictures.push((name, variant, extension, bytes));
+            }
+        }
+    }
+    pictures.sort();
+    pictures
+}
+
+/// The icons of a folder, by the name of each.
+type FolderIcons = Vec<(String, &'static Icon)>;
+
+/// The icons of a folder of a theme of the user. They stay for the life of the IDE, as those of
+/// the native plugins do; a folder read again as it was gives the icons it gave.
+fn folder_theme_icons(folder: &Path) -> FolderIcons {
+    static READ: LazyLock<Mutex<HashMap<u64, FolderIcons>>> = LazyLock::new(Default::default);
+    let pictures = read_theme_folder(folder);
+    let mut hasher = DefaultHasher::new();
+    pictures.hash(&mut hasher);
+    let hash = hasher.finish();
+    let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(icons) = read.get(&hash) {
+        return icons.clone();
+    }
+    let mut icons: Vec<(String, [Option<Variant>; 3])> = Vec::new();
+    for (name, variant, extension, bytes) in pictures {
+        let suffix = ["", ".light", ".dark"][variant];
+        let uri = format!("bytes://theme/{hash:016x}/{name}{suffix}.{extension}");
+        if icons.last().is_none_or(|(last, _)| *last != name) {
+            icons.push((name, [None, None, None]));
+        }
+        let (_, variants) = icons.last_mut().expect("an icon");
+        variants[variant] = Some(Variant {
+            uri: Box::leak(uri.into_boxed_str()),
+            bytes: Box::leak(bytes.into_boxed_slice()),
+        });
+    }
+    let icons: FolderIcons = icons
+        .into_iter()
+        .map(|(name, variants)| {
+            let key: &'static str = Box::leak(name.clone().into_boxed_str());
+            let icon: &'static Icon = Box::leak(Box::new(Icon { key, variants }));
+            (name, icon)
+        })
+        .collect();
+    read.insert(hash, icons.clone());
+    icons
+}
+
+/// Draws from now on the icons of a theme in place of the ones of Atelier that have the same
+/// name; the others stay. `set` is what [`crate::theme::Theme::icons`] gives: the icons of a
+/// theme of Atelier (`theme/material/icons`), a folder of a theme of the user, or nothing for
+/// the icons of Atelier. Nothing to do when these icons already are the ones drawn: see
+/// [`forget_theme_icons`] for a folder that changed.
+pub fn use_theme_icons(set: &str) {
+    if THEME.read().unwrap_or_else(|e| e.into_inner()).0 == set {
+        return;
+    }
+    *THEME.write().unwrap_or_else(|e| e.into_inner()) = (set.to_string(), theme_icons(set));
+}
+
+/// The icons `set` names (see [`use_theme_icons`]), by the key of the icon of Atelier each
+/// stands for.
+fn theme_icons(set: &str) -> ThemeIcons {
+    let mut icons = ThemeIcons::new();
+    // A file stands for the icon of Atelier of its name, key or short name; any other is left.
+    let mut add = |name: &str, icon: &'static Icon| {
+        if let Some(stands_for) = own(name) {
+            icons.insert(stands_for.key, icon);
+        }
+    };
+    if set.starts_with(THEME_KEYS) {
+        builtin_theme_icons(set).for_each(|(name, icon)| add(name, icon));
+    } else if !set.is_empty() {
+        for (name, icon) in folder_theme_icons(Path::new(set)) {
+            add(&name, icon);
+        }
+    }
+    icons
+}
+
+/// The folder of the icons of the theme may have changed: the next [`use_theme_icons`] reads
+/// it again. The icons drawn until then stay.
+pub fn forget_theme_icons() {
+    let mut theme = THEME.write().unwrap_or_else(|e| e.into_inner());
+    if !theme.0.starts_with(THEME_KEYS) {
+        // No theme names its icons so.
+        theme.0 = "\0".into();
+    }
 }
 
 /// The icons of the native plugins, by key. They stay for the life of the IDE (a few
@@ -128,3 +291,7 @@ pub fn extension_icon(owner: &str, path: &std::path::Path) -> Option<&'static st
             Some(EXTENSIONS[index].2)
         })
 }
+
+#[cfg(test)]
+#[path = "../test/icon_set/tests.rs"]
+mod tests;

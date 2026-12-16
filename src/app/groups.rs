@@ -308,7 +308,7 @@ impl Ide {
             // with the color of the window between them. The editor of the main window keeps
             // a strip under its groups for the rounding of its bottom corners: the groups
             // that reach the bottom take it.
-            let radius = f32::from(super::ISLAND_RADIUS);
+            let radius = f32::from(ui::points(t.components.island.radius));
             let below = if window.is_none() { radius } else { 0.0 };
             let painter = ui.painter();
             painter.rect_filled(
@@ -410,17 +410,7 @@ impl Ide {
                 egui::Id::unique(("group_tab", id, i)),
                 Sense::click_and_drag(),
             );
-            if i == active {
-                ui.painter().rect(
-                    tab,
-                    6.0,
-                    t.frame,
-                    Stroke::new(1.0_f32, t.border),
-                    StrokeKind::Inside,
-                );
-            } else if response.hovered() {
-                ui.painter().rect_filled(tab, 6.0, t.hover);
-            }
+            ui::paint_tab(&ui, tab, i == active, response.hovered());
             let icon = Rect::from_min_size(
                 pos2(tab.left() + 10.0, tab.center().y - 8.0),
                 vec2(16.0, 16.0),
@@ -625,7 +615,7 @@ impl Ide {
                 p.clamp(screen.min + vec2(8.0, 8.0), screen.max - vec2(230.0, 40.0)),
                 vec2(220.0, 30.0),
             );
-            painter.rect_filled(rect, 6.0, t.accent);
+            painter.rect_filled(rect, t.components.card.radius, t.accent);
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
@@ -841,7 +831,7 @@ pub(super) fn paint_drop(painter: &egui::Painter, t: &ui::Theme, side: Side, rec
     let area = side.area(rect).shrink(4.0);
     painter.rect(
         area,
-        6.0,
+        t.components.card.radius,
         t.accent.gamma_multiply(0.18),
         Stroke::new(2.0_f32, t.accent),
         StrokeKind::Inside,
@@ -855,7 +845,7 @@ pub(super) fn paint_drop(painter: &egui::Painter, t: &ui::Theme, side: Side, rec
     };
     let galley = painter.layout_no_wrap(label.into(), ui::semibold(13.0), Color32::WHITE);
     let chip = Rect::from_center_size(area.center(), galley.size() + vec2(20.0, 10.0));
-    painter.rect_filled(chip, 6.0, t.accent);
+    painter.rect_filled(chip, t.components.card.radius, t.accent);
     painter.galley(chip.center() - galley.size() / 2.0, galley, Color32::WHITE);
 }
 

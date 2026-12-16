@@ -1,0 +1,43 @@
+{
+  "name": "GitHub Light",
+  "base": "Light",
+  "dark": false,
+  "colors": {
+    "frame": "#F6F8FA",
+    "island": "#FFFFFF",
+    "popup": "#FFFFFF",
+    "border": "#D0D7DE",
+    "separator": "#D8DEE4",
+    "hover": "#F3F4F6",
+    "pressed": "#EAEEF2",
+    "selection": "#DDF4FF",
+    "selection_inactive": "#EAEEF2",
+    "tool_open": "#EAEEF2",
+    "accent": "#0969DA",
+    "accent_hover": "#0860CA",
+    "text": "#24292F",
+    "text_secondary": "#57606A",
+    "text_disabled": "#8C959F",
+    "link": "#0969DA",
+    "line_number": "#8C959F",
+    "line_number_current": "#24292F",
+    "caret_row": "#F6F8FA",
+    "text_selection": "#B6E3FF",
+    "field": "#FFFFFF"
+  },
+  "syntax": {
+    "text": "#24292F",
+    "keyword": "#CF222E",
+    "string": "#0A3069",
+    "number": "#0550AE",
+    "comment": "#6E7781",
+    "doc": "#6E7781",
+    "function": "#8250DF",
+    "constant": "#0550AE",
+    "annotation": "#953800",
+    "tag": "#116329",
+    "attribute": "#0550AE",
+    "key": "#116329",
+    "escape": "#0550AE"
+  }
+}

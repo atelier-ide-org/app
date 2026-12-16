@@ -14,22 +14,10 @@ use std::path::Path;
 
 pub(crate) const FONT_SIZE: f32 = 13.0;
 
-const DARK: [u32; 16] = [
-    0x000000, 0xcd3131, 0x0dbc79, 0xe5e510, 0x2472c8, 0xbc3fbc, 0x11a8cd, 0xe5e5e5, 0x666666,
-    0xf14c4c, 0x23d18b, 0xf5f543, 0x3b8eea, 0xd670d6, 0x29b8db, 0xffffff,
-];
-const LIGHT: [u32; 16] = [
-    0x000000, 0xcd3131, 0x00a000, 0x949800, 0x0451a5, 0xbc05bc, 0x0598bc, 0x555555, 0x666666,
-    0xcd3131, 0x14a014, 0xb5ba00, 0x0451a5, 0xbc05bc, 0x0598bc, 0xa5a5a5,
-];
-
-fn rgb(c: u32) -> Color32 {
-    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
-}
-
-fn indexed(i: u8, dark: bool) -> Color32 {
+/// A color of the 256 of a terminal: the 16 of the theme, then the cube and the grays.
+fn indexed(i: u8, palette: &crate::theme::Terminal) -> Color32 {
     match i {
-        0..=15 => rgb(if dark { DARK } else { LIGHT }[i as usize]),
+        0..=15 => palette[i as usize],
         16..=231 => {
             let n = i - 16;
             let level = |v: u8| if v == 0 { 0 } else { 55 + 40 * v };
@@ -42,10 +30,15 @@ fn indexed(i: u8, dark: bool) -> Color32 {
     }
 }
 
-fn color(c: vt100::Color, default: Color32, dark: bool, bold: bool) -> Color32 {
+fn color(
+    c: vt100::Color,
+    default: Color32,
+    palette: &crate::theme::Terminal,
+    bold: bool,
+) -> Color32 {
     match c {
         vt100::Color::Default => default,
-        vt100::Color::Idx(i) => indexed(if bold && i < 8 { i + 8 } else { i }, dark),
+        vt100::Color::Idx(i) => indexed(if bold && i < 8 { i + 8 } else { i }, palette),
         vt100::Color::Rgb(r, g, b) => Color32::from_rgb(r, g, b),
     }
 }
@@ -59,10 +52,10 @@ struct Style {
 }
 
 fn style(cell: &vt100::Cell, t: &Theme) -> Style {
-    let fg = color(cell.fgcolor(), t.text, t.dark, cell.bold());
+    let fg = color(cell.fgcolor(), t.text, &t.terminal, cell.bold());
     let bg = match cell.bgcolor() {
         vt100::Color::Default => None,
-        c => Some(color(c, t.island, t.dark, false)),
+        c => Some(color(c, t.island, &t.terminal, false)),
     };
     let (fg, bg) = if cell.inverse() {
         (bg.unwrap_or(t.island), Some(fg))

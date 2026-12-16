@@ -124,6 +124,7 @@ fn frame(state: &mut EditorState, service: &Service, doc: &DocRef, text: &str) {
         font: FontId::monospace(14.0),
         theme: crate::ui::theme_by_index(0),
         marks: &[],
+        run_marks: &[],
         annotations: None,
         gutter_commands: &[],
         assist: Some(Assist {
@@ -655,6 +656,7 @@ fn click_frame(
         font: FontId::monospace(14.0),
         theme: crate::ui::theme_by_index(0),
         marks: &[],
+        run_marks: &[],
         annotations: None,
         gutter_commands: &[],
         assist: Some(Assist {
