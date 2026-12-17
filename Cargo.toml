@@ -48,7 +48,7 @@ vt100 = "0.18"
 # The text a program of the terminal copies arrives in base64 (OSC 52).
 base64 = "0.23"
 anyhow = "1"
-similar = "2"
+similar = "3"
 syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
 zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
 # The encodings of text files other than UTF-8 (Windows-1252, Shift_JIS…).
