@@ -1,0 +1,4 @@
+{
+  "debugging.debug": "Debug",
+  "debugging.description": "Debugs the programs of the project: breakpoints, stepping, frames and variables."
+}
