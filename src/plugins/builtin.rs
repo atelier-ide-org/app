@@ -129,6 +129,25 @@ pub struct RunMark {
     pub state: RunState,
 }
 
+/// How the breakpoint of a line is drawn.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BreakState {
+    /// Set; no program is being debugged, or its adapter has not answered yet.
+    Set,
+    /// The adapter placed it: the program stops there.
+    Verified,
+    /// The adapter could not place it (no code on this line).
+    Unverified,
+}
+
+/// A breakpoint of a document.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct BreakMark {
+    /// 0-based.
+    pub line: usize,
+    pub state: BreakState,
+}
+
 /// The active editor: where the caret is and what is selected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditorSnapshot {
@@ -202,6 +221,11 @@ pub trait Host {
         };
         let colon = tr!("text");
         self.notify(format!("{prefix}{title}{colon}{text}"));
+    }
+    /// The run configuration chosen in the run widget: its name, its command and its folder
+    /// (relative to the project, empty for the project). None: the current file is what runs.
+    fn selected_run(&self) -> Option<(String, String, String)> {
+        None
     }
     /// Shows a diff in a tab of the editor (the Git plugin, for a change or a commit).
     fn open_diff(&mut self, _request: crate::diff_tab::DiffRequest) {}
@@ -314,6 +338,18 @@ pub trait BuiltinPlugin {
     }
     /// The icon of a line of [`BuiltinPlugin::run_marks`] was clicked (0-based).
     fn run_mark(&mut self, path: &Path, line: usize, host: &mut dyn Host) {}
+    /// The breakpoints of the document: a red dot takes the place of the number of their line.
+    fn breakpoints(&mut self, path: &Path, text: &str) -> Vec<BreakMark> {
+        Vec::new()
+    }
+    /// The number of a line was clicked (0-based), or Ctrl+F8 pressed on it: its breakpoint is
+    /// set, or removed.
+    fn toggle_breakpoint(&mut self, path: &Path, line: usize, host: &mut dyn Host) {}
+    /// The line (0-based) of the document the debugged program is stopped at: the editor
+    /// highlights it.
+    fn execution_line(&self, path: &Path) -> Option<usize> {
+        None
+    }
     /// Text shown left of the line numbers, one line per editor line (e.g. blame annotations).
     fn annotations(&mut self, path: &Path) -> Option<String> {
         None
@@ -410,6 +446,7 @@ pub fn all() -> Vec<Box<dyn BuiltinPlugin>> {
         Box::new(crate::features::search::SearchPlugin::default()),
         Box::new(crate::features::problems::ProblemsPlugin::default()),
         Box::new(crate::features::testing::TestingPlugin::default()),
+        Box::new(crate::features::debugging::DebuggingPlugin::default()),
         Box::new(crate::plugins::builtins::image::ImagePlugin::default()),
         Box::new(crate::plugins::builtins::web::WebPlugin::default()),
         Box::new(crate::plugins::builtins::k8s::K8sPlugin::default()),

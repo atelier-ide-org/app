@@ -1,0 +1,4 @@
+{
+  "debugging.debug": "Débogage",
+  "debugging.description": "Débogue les programmes du projet : points d'arrêt, pas à pas, pile d'appels et variables."
+}
