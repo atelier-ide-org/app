@@ -90,7 +90,7 @@ optional = true
 default-features = false
 
 [dependencies.egui_extras]
-version = "0.37.0"
+version = "0.38.0"
 default-features = false
 
 [dependencies.pulldown-cmark]
@@ -98,7 +98,7 @@ version = "0.13"
 default-features = false
 
 [dev-dependencies.eframe]
-version = "0.37.0"
+version = "0.38.0"
 features = [
     "default_fonts",
     "glow",
