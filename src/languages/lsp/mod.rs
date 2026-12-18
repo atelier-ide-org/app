@@ -311,6 +311,51 @@ impl Client {
         let _ = self.send_request(method, params, Box::new(callback));
     }
 
+    /// Sends a request and waits for its answer, `timeout` at most. Not for the thread of the
+    /// interface. The error is the message of the server.
+    pub fn request_blocking(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.request(method, params, move |result| {
+            let _ = sender.send(result);
+        });
+        match receiver.recv_timeout(timeout) {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(error)) => Err(error["message"]
+                .as_str()
+                .map_or_else(|| error.to_string(), str::to_string)),
+            Err(_) => Err(tr!("lsp.no_answer").into()),
+        }
+    }
+
+    /// Runs a command of the server (`workspace/executeCommand`) and waits for what it answers.
+    pub fn execute_blocking(
+        &self,
+        command: &str,
+        arguments: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let params = json!({"command": command, "arguments": arguments});
+        self.request_blocking("workspace/executeCommand", params, timeout)
+    }
+
+    /// Ends the server, while others may still hold the client: they get no more answers.
+    pub fn stop(&self) {
+        // Ask politely, then make sure the process is gone.
+        let _ =
+            self.write(&json!({"jsonrpc": "2.0", "id": 0, "method": "shutdown", "params": null}));
+        let _ = self.write(&json!({"jsonrpc": "2.0", "method": "exit", "params": null}));
+        if let Ok(mut child) = self.child.lock() {
+            thread::sleep(Duration::from_millis(50));
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
     /// Sends a notification, or keeps it until the server is ready.
     pub fn notify(&self, method: &str, params: Value) {
         let message = json!({"jsonrpc": "2.0", "method": method, "params": params});
@@ -360,15 +405,7 @@ impl Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        // Ask politely, then make sure the process is gone.
-        let _ =
-            self.write(&json!({"jsonrpc": "2.0", "id": 0, "method": "shutdown", "params": null}));
-        let _ = self.write(&json!({"jsonrpc": "2.0", "method": "exit", "params": null}));
-        if let Ok(mut child) = self.child.lock() {
-            thread::sleep(Duration::from_millis(50));
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        self.stop();
     }
 }
 

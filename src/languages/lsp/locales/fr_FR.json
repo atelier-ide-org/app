@@ -5,6 +5,7 @@
   "lsp.input_locked": "entrée verrouillée",
   "lsp.local_analysis": "{language} : analyse locale",
   "lsp.message_too_large": "message trop gros",
+  "lsp.no_answer": "le serveur n'a pas répondu à temps",
   "lsp.no_standard_input": "pas d'entrée standard",
   "lsp.no_standard_output": "pas de sortie standard",
   "lsp.nothing_to_rename": "Rien à renommer ici",

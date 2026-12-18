@@ -5,6 +5,7 @@
   "lsp.input_locked": "input locked",
   "lsp.local_analysis": "{language}: local analysis",
   "lsp.message_too_large": "message too large",
+  "lsp.no_answer": "the server did not answer in time",
   "lsp.no_standard_input": "no standard input",
   "lsp.no_standard_output": "no standard output",
   "lsp.nothing_to_rename": "Nothing to rename here",
