@@ -2,7 +2,10 @@
 //! or over the socket it listens on.
 
 use super::process::{self, Process};
-use crate::features::debugging::adapters::{Adapter, Connection};
+use crate::features::debugging::{
+    adapters::{self, Adapter, Connection},
+    model::Stream,
+};
 use std::{
     io::{Read, Write},
     net::{Shutdown, TcpStream, ToSocketAddrs},
@@ -59,10 +62,12 @@ pub struct Started {
 }
 
 /// Starts the process of the adapter and opens the link. `log` is told what the adapter writes
-/// beside the protocol; `cancel` gives up. The error is a message for the user.
+/// beside the protocol, `output` what the program writes when it shares the streams of the
+/// adapter (`adapters::output_on_stdio`); `cancel` gives up. The error is a message for the user.
 pub fn start(
     adapter: Adapter,
     log: impl Fn(String) + Clone + Send + 'static,
+    output: impl Fn(Stream, String) + Clone + Send + 'static,
     cancel: &AtomicBool,
 ) -> Result<Started, String> {
     let stdio = adapter.connection == Connection::Stdio;
@@ -88,13 +93,23 @@ pub fn start(
                 error = error
             )
         })?;
+        let program_output = !stdio && adapters::output_on_stdio(&adapter);
         if let Some(stderr) = child.stderr.take() {
-            process::lines(stderr, log.clone());
+            if program_output {
+                let output = output.clone();
+                process::pump(stderr, move |text| output(Stream::Stderr, text));
+            } else {
+                process::lines(stderr, log.clone());
+            }
         }
         if stdio {
             pipes = child.stdin.take().zip(child.stdout.take());
         } else if let Some(stdout) = child.stdout.take() {
-            process::lines(stdout, log);
+            if program_output {
+                process::pump(stdout, move |text| output(Stream::Stdout, text));
+            } else {
+                process::lines(stdout, log);
+            }
         }
         process = Some(Process::new(child));
     }

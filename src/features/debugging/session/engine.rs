@@ -130,7 +130,13 @@ fn reach(prepare: Prepare, inbox: &Sender<Msg>, cancel: &AtomicBool) {
                 let _ = inbox.send(Msg::Log(line));
             }
         };
-        link::start(adapter, log, cancel)
+        let output = {
+            let inbox = inbox.clone();
+            move |stream, text| {
+                let _ = inbox.send(Msg::Output(stream, text));
+            }
+        };
+        link::start(adapter, log, output, cancel)
     });
     // When nobody takes it any more, the message is dropped, and the process of the adapter
     // ends with it.
