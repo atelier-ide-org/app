@@ -1,0 +1,13 @@
+{
+  "debugging.session.adapter_stopped": "Le débogueur s'est arrêté de façon inattendue",
+  "debugging.session.cannot_connect": "Le débogueur ne répond pas sur {address}",
+  "debugging.session.cannot_start": "{program} n'a pas pu être lancé : {error}",
+  "debugging.session.connecting": "Connexion au débogueur…",
+  "debugging.session.launching": "Lancement du programme…",
+  "debugging.session.no_child_session": "Ce débogueur ne peut pas ouvrir d'autre session",
+  "debugging.session.no_program": "Ce débogueur n'a pas de programme à lancer",
+  "debugging.session.preparing": "Préparation du débogueur…",
+  "debugging.session.request_failed": "Le débogueur a refusé la demande",
+  "debugging.session.thread": "Thread {id}",
+  "debugging.session.unsupported_request": "Demande non prise en charge : {command}"
+}
