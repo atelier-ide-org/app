@@ -307,6 +307,33 @@ fn what_a_file_gets_wrong_about_a_component_is_said() {
     assert!(parse(r#"{"components": []}"#, "x").unwrap().warnings.len() == 1);
 }
 
+/// The line the debugged program is stopped at: IntelliJ's blue, told apart from the editor,
+/// the caret line and the selection in every color scheme.
+#[test]
+fn every_color_scheme_has_the_color_of_the_execution_line() {
+    assert_eq!(islands_dark().execution_row, hex(0x2D6099));
+    assert_eq!(dark().execution_row, hex(0x2D6099), "from its base");
+    assert_eq!(islands_light().execution_row, hex(0xC5DFFC));
+    let luma = |c: Color32| 0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32;
+    for (name, theme) in builtin() {
+        let row = theme.execution_row;
+        for other in [theme.island, theme.caret_row, theme.text_selection] {
+            assert_ne!(row, other, "{name}");
+        }
+        assert!(row.b() > row.r(), "{name}: blue");
+        // The text of the code is read on it.
+        let contrast = (luma(theme.syntax.text) - luma(row)).abs();
+        assert!(contrast > 80.0, "{name}: {contrast}");
+    }
+    // A theme of the user says its own, or takes the one of its base.
+    let own = parse(r##"{"colors": {"execution_row": "#123456"}}"##, "x").unwrap();
+    assert!(own.warnings.is_empty(), "{:?}", own.warnings);
+    assert_eq!(own.theme.execution_row, hex(0x123456));
+    let based = parse(r#"{"base": "Islands Light"}"#, "x").unwrap();
+    assert_eq!(based.theme.execution_row, hex(0xC5DFFC));
+    assert!(to_json("x", &islands_dark()).contains(r##""execution_row": "#2D6099""##));
+}
+
 #[test]
 fn every_theme_of_atelier_comes_back_from_its_file() {
     for (name, theme) in builtin() {

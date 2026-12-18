@@ -294,6 +294,9 @@ impl DiffTab {
             theme: *t,
             marks: &[],
             run_marks: &[],
+            breakpoints: &[],
+            breakable: false,
+            execution_line: None,
             annotations,
             gutter_commands: &[],
             assist: None,
@@ -479,10 +482,11 @@ impl DiffTab {
             self.current = 0;
         }
         // F7 and Shift+F7 go from change to change, as in IntelliJ.
-        let (next, previous) = ui.input_mut(|i| {
+        // Shift first: a key with Shift held is also the key alone for egui.
+        let (previous, next) = ui.input_mut(|i| {
             (
-                i.consume_key(egui::Modifiers::NONE, egui::Key::F7),
                 i.consume_key(egui::Modifiers::SHIFT, egui::Key::F7),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::F7),
             )
         });
         if next {

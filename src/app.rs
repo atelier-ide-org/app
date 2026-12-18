@@ -107,6 +107,30 @@ const ACTIONS: [(Text, &str, &str); 21] = [
     (Text("inspect_code"), "", "problems"),
 ];
 
+/// The actions of the debugger, in the Run menu, Find Action and the keymap: (label, shortcut,
+/// command of the `debugging` plugin, which handles the keys itself).
+const DEBUG_ACTIONS: [(Text, &str, &str); 6] = [
+    (Text("debug"), "Shift+F9", "debug"),
+    (
+        Text("toggle_line_breakpoint"),
+        "Ctrl+F8",
+        "toggle_breakpoint",
+    ),
+    (Text("step_over"), "F8", "step_over"),
+    (Text("step_into"), "F7", "step_into"),
+    (Text("step_out"), "Shift+F8", "step_out"),
+    (Text("resume_program"), "F9", "resume"),
+];
+
+/// The plugin of [`DEBUG_ACTIONS`].
+const DEBUGGER: &str = "debugging";
+
+/// Whether a command of a plugin is one of [`DEBUG_ACTIONS`], listed with the actions of the
+/// IDE already.
+fn debug_action(plugin: &str, command: &str) -> bool {
+    plugin == DEBUGGER && DEBUG_ACTIONS.iter().any(|(_, _, id)| *id == command)
+}
+
 const SHORTCUTS: [(Text, Text); 64] = [
     (Text("ctrl_o"), Text("open_file")),
     (Text("ctrl_n"), Text("go_symbol")),
@@ -2568,16 +2592,21 @@ impl Ide {
                                 }
                             }
                         });
-                        ui.add_enabled_ui(false, |ui| {
-                            ui::icon_button(ui, "debug", tr!("debugger_not_available"));
-                        });
+                        let label = self.run_label();
+                        let tip = |text: String, keys: &str| {
+                            format!("{text} ({})", crate::i18n::shortcut(keys))
+                        };
+                        let debug = tip(trf!("debug_label", label = label), "Shift+F9");
+                        if ui::icon_button(ui, "debug", &debug).clicked() {
+                            self.run_builtin_command(DEBUGGER, "debug");
+                        }
                         if self.run_pane().is_some()
                             && ui::icon_button(ui, "stop", tr!("stop_run")).clicked()
                         {
                             self.stop_run();
                         }
-                        let label = self.run_label();
-                        if ui::icon_button(ui, "run", &trf!("run_label", label = label)).clicked() {
+                        let run = tip(trf!("run_label", label = label), "Shift+F10");
+                        if ui::icon_button(ui, "run", &run).clicked() {
                             self.run_selected();
                         }
                         self.run_widget(ui);
@@ -2885,6 +2914,18 @@ impl Ide {
                 self.run_file();
                 ui.close();
             }
+            for (index, (label, shortcut, command)) in DEBUG_ACTIONS.iter().enumerate() {
+                // Debug goes with Run, then the breakpoint and the steps.
+                if index == 1 {
+                    ui.separator();
+                }
+                let icon = if index == 0 { "debug" } else { "" };
+                if item(ui, icon, label.get(), &crate::i18n::shortcut(shortcut)) {
+                    self.run_builtin_command(DEBUGGER, command);
+                    ui.close();
+                }
+            }
+            ui.separator();
             self.external_commands_menu(ui);
         });
         open_on_hover(ui, &menu.response);
@@ -3169,6 +3210,16 @@ impl Ide {
                     .clicked()
                 {
                     self.run_selected();
+                    ui.close();
+                }
+                if ui
+                    .add(
+                        egui::Button::new(trf!("debug_label", label = label))
+                            .shortcut_text(crate::i18n::shortcut("Shift+F9")),
+                    )
+                    .clicked()
+                {
+                    self.run_builtin_command(DEBUGGER, "debug");
                     ui.close();
                 }
                 if self.run_pane().is_some()
@@ -5259,6 +5310,7 @@ impl Ide {
         let gutter = self.gutter();
         let mut gutter_command = None;
         let mut run_line = None;
+        let mut break_line = None;
         let mut reformat = false;
         let mut navigate: Option<(crate::languages::Location, Option<PathBuf>, usize)> = None;
         let mut file_edits: Vec<(PathBuf, Vec<crate::languages::TextEdit>)> = Vec::new();
@@ -5510,6 +5562,9 @@ impl Ide {
                     theme: t,
                     marks: &gutter.marks,
                     run_marks: &gutter.runs,
+                    breakpoints: &gutter.breakpoints,
+                    breakable: doc.path.is_some(),
+                    execution_line: gutter.execution_line,
                     annotations,
                     gutter_commands: &gutter.commands,
                     assist,
@@ -5542,6 +5597,7 @@ impl Ide {
                     gutter_command = output.command;
                 }
                 run_line = output.run;
+                break_line = output.breakpoint;
                 reformat |= output.reformat;
                 {
                     use crate::find::Action;
@@ -5615,6 +5671,11 @@ impl Ide {
             && let Some(path) = self.documents.get(self.active).and_then(|d| d.path.clone())
         {
             self.each_builtin(|plugin, ide| plugin.run_mark(&path, line, ide));
+        }
+        if let Some(line) = break_line
+            && let Some(path) = self.documents.get(self.active).and_then(|d| d.path.clone())
+        {
+            self.each_builtin(|plugin, ide| plugin.toggle_breakpoint(&path, line, ide));
         }
         if let Some((plugin, command)) = gutter_command {
             self.run_builtin_command(plugin, command);
@@ -6788,11 +6849,28 @@ impl Ide {
                 });
             }
         }
+        if self.builtin_enabled(DEBUGGER) {
+            for (label, shortcut, command) in DEBUG_ACTIONS {
+                if label.get().to_lowercase().contains(&query) {
+                    hits.push(Hit {
+                        mark: None,
+                        label: label.get().to_string(),
+                        hint: crate::i18n::shortcut(shortcut),
+                        icon: Some("debug"),
+                        file: None,
+                        target: Target::Builtin(DEBUGGER, command),
+                    });
+                }
+            }
+        }
         for plugin in &self.builtins {
             if !self.builtin_enabled(plugin.id()) || !plugin.applies() {
                 continue;
             }
             for command in plugin.commands() {
+                if debug_action(plugin.id(), command.id) {
+                    continue;
+                }
                 if command.label.to_lowercase().contains(&query) {
                     let (label, hint) = command
                         .label
@@ -7569,7 +7647,34 @@ impl Ide {
                 .commands
                 .extend(plugin.gutter_commands(&path).into_iter().map(|c| (id, c)));
         }
+        (gutter.breakpoints, gutter.execution_line) = self.debug_marks(self.active);
         gutter
+    }
+
+    /// The breakpoints of a document, and the line the debugged program is stopped at in it.
+    fn debug_marks(&mut self, document: usize) -> (Vec<builtin::BreakMark>, Option<usize>) {
+        let mut breakpoints = Vec::new();
+        let mut execution_line = None;
+        let Some(path) = self
+            .documents
+            .get(document)
+            .filter(|d| d.loading.is_none() && !d.binary)
+            .and_then(|d| d.path.clone())
+        else {
+            return (breakpoints, execution_line);
+        };
+        let enabled: Vec<bool> = self
+            .builtins
+            .iter()
+            .map(|p| self.builtin_enabled(p.id()))
+            .collect();
+        for (plugin, enabled) in self.builtins.iter_mut().zip(enabled) {
+            if enabled {
+                breakpoints.extend(plugin.breakpoints(&path, &self.documents[document].text));
+                execution_line = execution_line.or_else(|| plugin.execution_line(&path));
+            }
+        }
+        (breakpoints, execution_line)
     }
 
     fn run_tree_command(&mut self, plugin: &str, command: &str, paths: &[PathBuf]) {
@@ -7770,6 +7875,8 @@ fn drop_zone(rect: Rect, pointer: egui::Pos2) -> (bool, bool, Rect) {
 struct Gutter {
     marks: Vec<builtin::LineMark>,
     runs: Vec<builtin::RunMark>,
+    breakpoints: Vec<builtin::BreakMark>,
+    execution_line: Option<usize>,
     annotations: Option<String>,
     commands: Vec<(&'static str, builtin::Command)>,
 }
@@ -7783,6 +7890,22 @@ impl Host for Ide {
     }
     fn run_active_file(&mut self) {
         self.run_file();
+    }
+    fn selected_run(&self) -> Option<(String, String, String)> {
+        // The configurations are read when the run widget is first drawn.
+        let read;
+        let configs = if self.run_configs.0 == self.root {
+            &self.run_configs.1
+        } else {
+            read = run_configs::RunConfigs::load(&self.root);
+            &read
+        };
+        let config = configs.selected()?;
+        Some((
+            config.name.clone(),
+            config.command.clone(),
+            config.dir.clone(),
+        ))
     }
     fn root(&self) -> &Path {
         &self.root
