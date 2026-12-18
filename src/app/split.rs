@@ -4,6 +4,7 @@
 use crate::{
     editor::{Assist, EditorState, Options},
     languages::{DocRef, Service},
+    plugins::builtin::BreakMark,
     project::Document,
     ui,
 };
@@ -34,7 +35,8 @@ impl SplitPane {
 
 /// Draws the pane in `ui`: a bar with the name of the file, then the editor. `service` is given
 /// when the file is not the one of the first editor (the language service follows one view of a
-/// file). Whether the pane asked to be closed.
+/// file). `breakpoints` and `execution_line` are the debugger's, for this file. Whether the pane
+/// asked to be closed, and the line (0-based) whose breakpoint is to set or remove.
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut egui::Ui,
@@ -46,8 +48,11 @@ pub fn show(
     settings: &super::Settings,
     theme: ui::Theme,
     font: FontId,
-) -> bool {
+    breakpoints: &[BreakMark],
+    execution_line: Option<usize>,
+) -> (bool, Option<usize>) {
     let mut close = false;
+    let mut breakpoint = None;
     // The bar, unless the caller draws tabs of its own.
     if bar {
         // The bar.
@@ -73,7 +78,7 @@ pub fn show(
         }
     }
     if doc.loading.is_some() || doc.binary {
-        return close;
+        return (close, breakpoint);
     }
     // The text moved under this view: its index is read again.
     if pane.seen != doc.view.revision() {
@@ -97,6 +102,9 @@ pub fn show(
         theme,
         marks: &[],
         run_marks: &[],
+        breakpoints,
+        breakable: true,
+        execution_line,
         annotations: None,
         gutter_commands: &[],
         assist,
@@ -119,7 +127,8 @@ pub fn show(
                 // The other editor reads the text again too.
                 doc.view.invalidate();
             }
+            breakpoint = output.breakpoint;
         });
     pane.seen = doc.view.revision();
-    close
+    (close, breakpoint)
 }

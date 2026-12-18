@@ -81,6 +81,16 @@ pub trait Language: Send + Sync + 'static {
     /// How to start the server for a project; None when it is not installed. Called on a
     /// thread of its own: it may run programs.
     fn find_server(&self, root: &Path) -> Option<Launch>;
+    /// Starts the server for a project; None when it is not installed. Called on a thread of
+    /// its own. A language whose server another part of the IDE may have started gives that one.
+    fn start_server(
+        &self,
+        root: &Path,
+        repaint: Arc<dyn Fn() + Send + Sync>,
+    ) -> Option<Result<Arc<Client>, String>> {
+        self.find_server(root)
+            .map(|launch| Client::start(&launch, root, repaint).map_err(|e| format!("{e:#}")))
+    }
     fn control(&self) -> &'static Mutex<Control>;
     /// Why an action needs the server, and how to install it.
     fn needs_server(&self) -> String;
@@ -244,9 +254,7 @@ impl<L: Language> LspProvider<L> {
                 let (lang, root, repaint) =
                     (self.lang.clone(), self.root.clone(), self.repaint.clone());
                 std::thread::spawn(move || {
-                    let started = lang.find_server(&root).map(|launch: Launch| {
-                        Client::start(&launch, &root, repaint.clone()).map_err(|e| format!("{e:#}"))
-                    });
+                    let started = lang.start_server(&root, repaint.clone());
                     answer.fulfill(started);
                     repaint();
                 });

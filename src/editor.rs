@@ -25,7 +25,7 @@ mod templates;
 use crate::{
     highlight::Incremental,
     languages::lsp::extras::{HintKind, InlayHint},
-    plugins::builtin::{Command, LineMark, MarkKind, RunMark, RunState},
+    plugins::builtin::{BreakMark, BreakState, Command, LineMark, MarkKind, RunMark, RunState},
     ui::Theme,
 };
 use assist::AssistState;
@@ -137,6 +137,9 @@ pub struct EditorState {
     visible: Vec<usize>,
     /// The mouse press that is on a fold marker: it does not select.
     fold_press: bool,
+    /// The line whose number the mouse went down on: its breakpoint is set or removed when the
+    /// button comes back up there, and a drag to another line selects lines instead.
+    break_press: Option<usize>,
     /// The mouse press began in this editor. A press begun elsewhere, such as the Ctrl + click
     /// that opened this file, does not select while the button is still down.
     own_press: bool,
@@ -204,6 +207,7 @@ impl Default for EditorState {
             fold_language: String::new(),
             visible: Vec::new(),
             fold_press: false,
+            break_press: None,
             own_press: false,
             expanded: Vec::new(),
             extras: Vec::new(),
@@ -517,6 +521,78 @@ fn paint_run(
     painter.circle_filled(dot, 3.2, color);
 }
 
+/// What a press on the numbers of the gutter is for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum NumberZone {
+    /// The run icon of a line that can be run.
+    Run,
+    /// The breakpoint of the line.
+    Breakpoint,
+}
+
+/// What is at `x` (from the left of the gutter) on a line: the run icon keeps its place, the
+/// rest of the numbers is the breakpoint's. `numbers_x` is where the numbers start, `marks_x`
+/// where they end.
+fn number_zone(
+    x: f32,
+    numbers_x: f32,
+    marks_x: f32,
+    runnable: bool,
+    breakable: bool,
+) -> Option<NumberZone> {
+    let run = marks_x - RUN_ZONE..marks_x - 1.0;
+    if runnable && run.contains(&x) {
+        return Some(NumberZone::Run);
+    }
+    let end = if runnable { run.start } else { run.end };
+    (breakable && (numbers_x - 10.0..end).contains(&x)).then_some(NumberZone::Breakpoint)
+}
+
+/// The center of the breakpoint of a line, from the left of the gutter: in the place of the
+/// number, or left of the run icon.
+fn breakpoint_x(marks_x: f32, runnable: bool) -> f32 {
+    if runnable {
+        marks_x - RUN_ZONE - 6.0
+    } else {
+        marks_x - 12.0
+    }
+}
+
+/// The dot of a breakpoint: full once set, with a check when the debugger placed it, hollow and
+/// grey when it could not.
+fn paint_breakpoint(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius: f32,
+    state: BreakState,
+    t: &Theme,
+) {
+    match state {
+        BreakState::Unverified => {
+            painter.circle_stroke(
+                center,
+                radius - 0.75,
+                Stroke::new(1.5_f32, t.text_secondary),
+            );
+        }
+        BreakState::Set => {
+            painter.circle_filled(center, radius, t.error);
+        }
+        BreakState::Verified => {
+            painter.circle_filled(center, radius, t.error);
+            let r = radius * 0.5;
+            painter.add(egui::Shape::line(
+                vec![
+                    center + vec2(-r, 0.0),
+                    center + vec2(-r * 0.25, r * 0.7),
+                    center + vec2(r, -r * 0.7),
+                ],
+                Stroke::new(1.5_f32, Color32::WHITE),
+            ));
+        }
+    }
+}
+
 /// What the editor needs from the IDE for one frame.
 pub struct Options<'a> {
     pub language: &'a str,
@@ -527,6 +603,13 @@ pub struct Options<'a> {
     pub marks: &'a [LineMark],
     /// The lines that can be run: an icon is in the place of their number.
     pub run_marks: &'a [RunMark],
+    /// The breakpoints of the document: a dot is in the place of the number of their line.
+    pub breakpoints: &'a [BreakMark],
+    /// A click on the number of a line sets or removes its breakpoint: off for a document
+    /// without a path.
+    pub breakable: bool,
+    /// The line (0-based) the debugged program is stopped at.
+    pub execution_line: Option<usize>,
     /// One annotation per line (Git blame), shown left of the line numbers.
     pub annotations: Option<&'a str>,
     pub gutter_commands: &'a [(&'static str, Command)],
@@ -563,6 +646,8 @@ pub struct Output {
     pub command: Option<(&'static str, &'static str)>,
     /// The line whose run icon was clicked (0-based).
     pub run: Option<usize>,
+    /// The line whose number was clicked (0-based): its breakpoint is to set or remove.
+    pub breakpoint: Option<usize>,
     /// The vertical scroll position moved this frame.
     pub scrolled: bool,
     /// Problems found in the document.
@@ -2723,12 +2808,21 @@ impl EditorState {
                 if row_index >= 0.0 && (row_index as usize) < self.row_count() {
                     let line = self.line_at(row_index as usize);
                     let local_x = pos.x - origin.x - viewport.min.x;
-                    // The run icon, in the place of the number.
-                    if (marks_x - RUN_ZONE..marks_x - 1.0).contains(&local_x)
-                        && opt.run_marks.iter().any(|m| m.line == line)
-                    {
-                        output.run = Some(line);
-                        self.fold_press = true;
+                    // The run icon and the breakpoint, in the place of the number. Shift
+                    // extends the selection of lines, as anywhere in the gutter.
+                    let runnable = opt.run_marks.iter().any(|m| m.line == line);
+                    let breakable =
+                        opt.breakable && opt.line_numbers && !ui.input(|i| i.modifiers.shift);
+                    match number_zone(local_x, numbers_x, marks_x, runnable, breakable) {
+                        Some(NumberZone::Run) => {
+                            output.run = Some(line);
+                            self.fold_press = true;
+                        }
+                        Some(NumberZone::Breakpoint) => {
+                            self.break_press = Some(line);
+                            self.fold_press = true;
+                        }
+                        None => {}
                     }
                     // The bulb of the caret line: its fixes, and no selection of the line.
                     if opt.assist.is_some()
@@ -2759,6 +2853,27 @@ impl EditorState {
                             self.toggle_fold(open);
                             self.fold_press = true;
                         }
+                    }
+                }
+            }
+            // A press on a number: the breakpoint when the button comes back up on its line,
+            // a selection of lines once the pointer is on another one.
+            if let Some(line) = self.break_press {
+                let over = pointer.map(|pos| {
+                    let shown = ((pos.y - origin.y) / row).floor().max(0.0) as usize;
+                    self.line_at(shown.min(self.row_count().saturating_sub(1)))
+                });
+                if ui.input(|i| i.pointer.primary_down()) {
+                    if over.is_some_and(|l| l != line) && line < self.lines.len() {
+                        self.break_press = None;
+                        self.fold_press = false;
+                        self.clear_extras();
+                        self.anchor = self.lines[line];
+                    }
+                } else {
+                    self.break_press = None;
+                    if over == Some(line) && ui.input(|i| i.pointer.primary_released()) {
+                        output.breakpoint = Some(line);
                     }
                 }
             }
@@ -2938,8 +3053,17 @@ impl EditorState {
                 if let Ok(i) = opt.line_colors.binary_search_by_key(&index, |(l, _)| *l) {
                     painter.rect_filled(row_rect, 0.0, opt.line_colors[i].1);
                 }
-                if index == caret_line && selection.is_empty() {
+                if opt.execution_line == Some(index) {
+                    painter.rect_filled(row_rect, 0.0, t.execution_row);
+                } else if index == caret_line && selection.is_empty() {
                     painter.rect_filled(row_rect, 0.0, t.caret_row);
+                }
+                // A breakpoint tints its line, as in IntelliJ, unless the program is stopped there.
+                if opt.execution_line != Some(index)
+                    && (opt.breakpoints.iter())
+                        .any(|m| m.line == index && m.state != BreakState::Unverified)
+                {
+                    painter.rect_filled(row_rect, 0.0, t.error.gamma_multiply(0.12));
                 }
                 let galley = self.galley(ui, text, index, opt);
                 let range = self.line_range(text, index);
@@ -3106,14 +3230,36 @@ impl EditorState {
             let mut change_tip: Option<(MarkKind, std::sync::Arc<str>)> = None;
             let gutter_hot = hover_pos.is_some_and(|p| visible.contains(p));
             let bulb = opt.assist.as_ref().and_then(|_| self.bulb());
+            // The line whose number is under the mouse: a click there is for its breakpoint.
+            let break_hover = hover_pos
+                .filter(|_| opt.breakable && opt.line_numbers)
+                .filter(|_| gutter_hot && !over_popup && response.contains_pointer())
+                .and_then(|p| {
+                    let shown = ((p.y - origin.y) / row).floor();
+                    if shown < 0.0 || shown as usize >= self.row_count() {
+                        return None;
+                    }
+                    let line = self.line_at(shown as usize);
+                    let runnable = opt.run_marks.iter().any(|m| m.line == line);
+                    let zone = number_zone(p.x - left, numbers_x, marks_x, runnable, true);
+                    (zone == Some(NumberZone::Breakpoint)).then_some(line)
+                });
+            if break_hover.is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
             for shown in first..last {
                 let index = self.line_at(shown);
                 let y = origin.y + shown as f32 * row;
-                if index == caret_line && selection.is_empty() {
+                let executing = opt.execution_line == Some(index);
+                if executing || (index == caret_line && selection.is_empty()) {
                     painter.rect_filled(
                         Rect::from_min_max(pos2(left, y), pos2(left + gutter, y + row)),
                         0.0,
-                        t.caret_row,
+                        if executing {
+                            t.execution_row
+                        } else {
+                            t.caret_row
+                        },
                     );
                 }
                 if let Some((_, severity)) = bulb.filter(|(l, _)| *l == index) {
@@ -3145,12 +3291,28 @@ impl EditorState {
                         t.text_secondary,
                     );
                 }
-                let color = if index == caret_line {
+                let color = if executing {
+                    t.text
+                } else if index == caret_line {
                     t.line_number_current
                 } else {
                     t.line_number
                 };
-                if let Some(mark) = opt.run_marks.iter().find(|m| m.line == index) {
+                let run_mark = opt.run_marks.iter().find(|m| m.line == index);
+                let breakpoint = opt.breakpoints.iter().find(|m| m.line == index);
+                let cue = breakpoint.is_none() && break_hover == Some(index);
+                if breakpoint.is_some() || cue {
+                    let x = breakpoint_x(marks_x, run_mark.is_some());
+                    let center = pos2(left + x, y + row / 2.0);
+                    let radius = (row * 0.32).min(6.0);
+                    match breakpoint {
+                        Some(mark) => paint_breakpoint(&painter, center, radius, mark.state, &t),
+                        None => {
+                            painter.circle_filled(center, radius, t.error.gamma_multiply(0.4));
+                        }
+                    }
+                }
+                if let Some(mark) = run_mark {
                     let center = pos2(left + marks_x - 12.0, y + row / 2.0);
                     let side = (row - 2.0).min(16.0);
                     paint_run(ui, &painter, center, side, mark.state, &t);
@@ -3163,7 +3325,7 @@ impl EditorState {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
                     tip.on_hover_text(&mark.label);
-                } else if opt.line_numbers {
+                } else if opt.line_numbers && breakpoint.is_none() && !cue {
                     painter.text(
                         pos2(left + marks_x - 6.0, y + row / 2.0),
                         egui::Align2::RIGHT_CENTER,
@@ -3329,6 +3491,10 @@ mod multi_tests;
 #[cfg(test)]
 #[path = "../test/editor/hints_tests.rs"]
 mod hints_tests;
+
+#[cfg(test)]
+#[path = "../test/editor/breakpoint_tests.rs"]
+mod breakpoint_tests;
 
 /// A bulb, as IntelliJ shows on a line with fixes: its glass, and its base under it.
 fn paint_bulb(painter: &egui::Painter, center: Pos2, color: Color32) {

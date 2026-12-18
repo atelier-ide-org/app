@@ -1,0 +1,21 @@
+{
+  "debugging.java.building": "Building the project…",
+  "debugging.java.bundle_not_loaded": "jdtls did not load the Java debugger: restart it from Search Everywhere ('Java: Restart the Language Server')",
+  "debugging.java.cannot_install": "Cannot install the Java debugger: {e}",
+  "debugging.java.class_not_found": "jdtls finds no class {class} with a main method in the project",
+  "debugging.java.compile_errors": "The project does not compile: fix the errors, then debug again",
+  "debugging.java.installing": "Installing the Java debugger…",
+  "debugging.java.looking_for_main": "Looking for the main class…",
+  "debugging.java.needs_server": "Debugging Java needs jdtls: install it from Search Everywhere ('Java: Install the Language Server')",
+  "debugging.java.no_class_path": "jdtls gives no class path for {class}",
+  "debugging.java.no_main_class": "jdtls finds no class with a main method in the project",
+  "debugging.java.no_main_in_file": "jdtls finds no main method in {file}",
+  "debugging.java.no_port": "The Java debugger did not give its port",
+  "debugging.java.restarting_server": "Restarting jdtls with the Java debugger…",
+  "debugging.java.server_error": "jdtls: {e}",
+  "debugging.java.server_failed": "jdtls did not start: {e}",
+  "debugging.java.several_main_classes": "Several classes have a main method ({classes}): debug the file of one, or name it in the command (-Dexec.mainClass=…)",
+  "debugging.java.starting_adapter": "Starting the Java debugger…",
+  "debugging.java.starting_server": "Starting jdtls…",
+  "debugging.java.unsupported_target": "Only a Java file with a main method can be debugged, or a configuration that runs one: java Main, java Main.java, mvn exec:java -Dexec.mainClass=…, mvn spring-boot:run, gradle run or bootRun"
+}

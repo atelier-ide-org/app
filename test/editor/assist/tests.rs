@@ -125,6 +125,9 @@ fn frame(state: &mut EditorState, service: &Service, doc: &DocRef, text: &str) {
         theme: crate::ui::theme_by_index(0),
         marks: &[],
         run_marks: &[],
+        breakpoints: &[],
+        breakable: false,
+        execution_line: None,
         annotations: None,
         gutter_commands: &[],
         assist: Some(Assist {
@@ -657,6 +660,9 @@ fn click_frame(
         theme: crate::ui::theme_by_index(0),
         marks: &[],
         run_marks: &[],
+        breakpoints: &[],
+        breakable: false,
+        execution_line: None,
         annotations: None,
         gutter_commands: &[],
         assist: Some(Assist {

@@ -515,10 +515,11 @@ impl Ide {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
             let highlight = !uncolored.contains(&self.documents[index].language.as_str());
             // The language service follows one view of a file: not the one of the main group.
+            let (breakpoints, execution_line) = self.debug_marks(index);
             let service = (main_path.as_ref() != Some(&path)).then_some(&*self.languages);
             let pane = &mut self.groups[gi].tabs[active];
             let doc = &mut self.documents[index];
-            super::split::show(
+            let (_, breakpoint) = super::split::show(
                 &mut child,
                 pane,
                 doc,
@@ -528,7 +529,12 @@ impl Ide {
                 &self.settings,
                 t,
                 font,
+                &breakpoints,
+                execution_line,
             );
+            if let Some(line) = breakpoint {
+                self.each_builtin(|plugin, ide| plugin.toggle_breakpoint(&path, line, ide));
+            }
         }
         if let Some(i) = close {
             self.take_tab(id, i);
