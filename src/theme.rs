@@ -99,6 +99,8 @@ pub struct Theme {
     pub line_number: Color32,
     pub line_number_current: Color32,
     pub caret_row: Color32,
+    /// The line the debugged program is stopped at.
+    pub execution_row: Color32,
     pub text_selection: Color32,
     pub field: Color32,
     // File status colors.
@@ -496,6 +498,7 @@ color_keys!(
         line_number,
         line_number_current,
         caret_row,
+        execution_row,
         text_selection,
         field,
         modified,
@@ -626,6 +629,7 @@ const BLANK: Theme = {
         line_number: none,
         line_number_current: none,
         caret_row: none,
+        execution_row: none,
         text_selection: none,
         field: none,
         modified: none,

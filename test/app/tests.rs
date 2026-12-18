@@ -763,9 +763,9 @@ fn git_plugin_windows_render_on_this_repository() {
     let tools = ide.tool_windows();
     assert_eq!(
         tools.len(),
-        8,
-        "Commit, Git, Kubernetes, Search, Problems, Tests, AI sessions and Runtimes: no npm, \
-         Maven or Gradle here"
+        9,
+        "Commit, Git, Kubernetes, Search, Problems, Tests, Debug, AI sessions and Runtimes: no \
+         npm, Maven or Gradle here"
     );
     for tool in tools {
         ide.open_tool(tool);
@@ -1323,4 +1323,162 @@ fn main_menu_dropdowns_follow_the_menu_component_of_the_theme() {
     );
     assert_eq!(widgets.open.bg_fill, Color32::from_rgb(0x11, 0x22, 0x33));
     assert_eq!(widgets.noninteractive.bg_stroke.color, t.accent);
+}
+
+/// A debugger that keeps the breakpoints it is asked for, stopped at the third line of `b.txt`.
+#[derive(Default)]
+struct Breaks {
+    lines: Vec<(PathBuf, usize)>,
+}
+
+impl BuiltinPlugin for Breaks {
+    fn id(&self) -> &'static str {
+        "debugging"
+    }
+    fn core(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &'static str {
+        "Breaks"
+    }
+    fn description(&self) -> &'static str {
+        ""
+    }
+    fn breakpoints(&mut self, path: &Path, _text: &str) -> Vec<builtin::BreakMark> {
+        (self.lines.iter())
+            .filter(|(p, _)| p == path)
+            .map(|&(_, line)| builtin::BreakMark {
+                line,
+                state: builtin::BreakState::Set,
+            })
+            .collect()
+    }
+    fn toggle_breakpoint(&mut self, path: &Path, line: usize, _host: &mut dyn Host) {
+        let entry = (path.to_path_buf(), line);
+        match self.lines.iter().position(|e| *e == entry) {
+            Some(at) => {
+                self.lines.remove(at);
+            }
+            None => self.lines.push(entry),
+        }
+    }
+    fn execution_line(&self, path: &Path) -> Option<usize> {
+        path.ends_with("b.txt").then_some(2)
+    }
+    fn commands(&self) -> Vec<builtin::Command> {
+        vec![builtin::Command {
+            id: "step_over",
+            label: "Step Over  F8".into(),
+        }]
+    }
+}
+
+/// A click on the number of a line reaches the debugger, which says where the breakpoints and
+/// the execution line of each document are; the split views of a document show them too.
+#[test]
+fn the_numbers_of_the_editor_set_the_breakpoints_of_the_debugger() {
+    use egui::{Event, Modifiers, PointerButton, pos2};
+    let dir = temp_project("breaks");
+    let lines: String = (1..=60).map(|n| format!("line {n}\n")).collect();
+    fs::write(dir.join("a.txt"), &lines).unwrap();
+    fs::write(dir.join("b.txt"), &lines).unwrap();
+    let mut ide = ide_in(dir.clone());
+    ide.builtins.retain(|p| p.id() != "debugging");
+    ide.builtins.push(Box::new(Breaks::default()));
+    ide.open_file(dir.join("a.txt"));
+    ide.open_file(dir.join("b.txt"));
+    ide.wait_loaded();
+    ide.active = 0;
+    let ctx = egui::Context::default();
+    ide.apply_theme(&ctx);
+    let frame = |ide: &mut Ide, events: Vec<Event>| {
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 800.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| ide.editor(ui),
+        )
+        .drop_without_applying_deltas();
+    };
+    let click = |ide: &mut Ide, pos| {
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(ide, vec![Event::PointerMoved(pos)]);
+        frame(ide, vec![button(true)]);
+        frame(ide, vec![button(false)]);
+    };
+    frame(&mut ide, vec![]);
+    frame(&mut ide, vec![]);
+    assert!(ide.gutter().breakpoints.is_empty());
+    assert_eq!(ide.gutter().execution_line, None);
+    // Down the numbers, under the tabs, until a line is reached.
+    let at = (40..400)
+        .step_by(6)
+        .map(|y| pos2(20.0, y as f32))
+        .find(|&pos| {
+            click(&mut ide, pos);
+            !ide.gutter().breakpoints.is_empty()
+        })
+        .expect("a click on a number sets a breakpoint");
+    let marks = ide.gutter().breakpoints;
+    assert_eq!(marks.len(), 1);
+    assert!(marks[0].line < 20, "{}", marks[0].line);
+    assert!(ide.documents[0].view.selection().is_empty());
+    // The other document has its own, and the line the program is stopped at.
+    assert_eq!(ide.debug_marks(1), (Vec::new(), Some(2)));
+    // A view of the document in another group: the same breakpoints, set and removed there too.
+    ide.split_to(false);
+    frame(&mut ide, vec![]);
+    frame(&mut ide, vec![]);
+    let pane = pos2(at.x + 600.0, at.y);
+    click(&mut ide, pane);
+    assert!(
+        ide.gutter().breakpoints.is_empty(),
+        "removed from the split"
+    );
+    click(&mut ide, pos2(pane.x, pane.y + 60.0));
+    assert_eq!(ide.gutter().breakpoints.len(), 1);
+    assert_ne!(ide.gutter().breakpoints[0].line, marks[0].line);
+    // Again in the first editor: removed.
+    click(&mut ide, pos2(at.x, at.y + 60.0));
+    assert!(ide.gutter().breakpoints.is_empty());
+    let _ = fs::remove_dir_all(dir);
+}
+
+/// The debugger debugs what the run widget runs, and its actions are found once in Find Action.
+#[test]
+fn the_debugger_is_given_the_selected_run_and_its_actions_are_listed_once() {
+    let dir = temp_project("debug-run");
+    let mut ide = ide_in(dir.clone());
+    assert_eq!(Host::selected_run(&ide), None, "the current file");
+    let configs = ide.run_configs();
+    configs.configurations.push(run_configs::RunConfig {
+        dir: "web".into(),
+        ..run_configs::RunConfig::new("serve", "npm run dev")
+    });
+    configs.selected = Some("serve".into());
+    assert_eq!(
+        Host::selected_run(&ide),
+        Some(("serve".into(), "npm run dev".into(), "web".into()))
+    );
+    ide.builtins.retain(|p| p.id() != "debugging");
+    ide.builtins.push(Box::new(Breaks::default()));
+    ide.open_palette();
+    ide.palette_query = tr!("step_over").to_lowercase();
+    let hits: Vec<Hit> = (ide.palette_hits().into_iter())
+        .filter(|h| matches!(h.target, Target::Builtin("debugging", "step_over")))
+        .collect();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].label, tr!("step_over"));
+    for (_, _, command) in DEBUG_ACTIONS {
+        assert!(debug_action("debugging", command));
+    }
+    assert!(!debug_action("debugging", "stop") && !debug_action("git", "debug"));
+    let _ = fs::remove_dir_all(dir);
 }
