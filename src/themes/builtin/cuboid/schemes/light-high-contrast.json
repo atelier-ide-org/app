@@ -22,6 +22,7 @@
     "line_number": "#4D4D4D",
     "line_number_current": "#000000",
     "caret_row": "#F2F5F8",
+    "execution_row": "#B5D2F7",
     "text_selection": "#9CC8FF",
     "field": "#FFFFFF"
   },

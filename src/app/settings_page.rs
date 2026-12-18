@@ -2,7 +2,7 @@
 //! the right the page under its breadcrumb, above OK, Cancel and Apply. The pages edit a draft
 //! of the settings: nothing changes before Apply or OK, and Cancel forgets the draft.
 
-use super::{Ide, SHORTCUTS, Settings};
+use super::{DEBUG_ACTIONS, Ide, SHORTCUTS, Settings, debug_action};
 use crate::ui::{self, Theme};
 use eframe::egui::{self, Align, FontId, Layout, Rect, RichText, Sense, UiBuilder, pos2, vec2};
 use std::collections::BTreeSet;
@@ -102,7 +102,9 @@ impl Page {
                 );
                 words
             }
-            Page::Keymap => SHORTCUTS.iter().map(|(_, action)| action.get()).collect(),
+            Page::Keymap => (SHORTCUTS.iter().map(|(_, action)| action.get()))
+                .chain(DEBUG_ACTIONS.iter().map(|(action, _, _)| action.get()))
+                .collect(),
             Page::EditorGeneral => vec![
                 tr!("mouse_control"),
                 tr!("wheel"),
@@ -1158,9 +1160,14 @@ impl Ide {
             .iter()
             .map(|(key, action)| (action.get().to_string(), key.get().to_string()))
             .collect();
+        rows.extend(DEBUG_ACTIONS.iter().map(|(action, keys, _)| {
+            let keys = crate::i18n::shortcut(keys);
+            (action.get().to_string(), keys)
+        }));
         for plugin in &self.builtins {
             for command in plugin.commands() {
                 if let Some((label, keys)) = command.label.split_once("  ")
+                    && !debug_action(plugin.id(), command.id)
                     && !rows.iter().any(|(_, k)| k == keys.trim())
                 {
                     rows.push((label.to_string(), keys.trim().to_string()));
