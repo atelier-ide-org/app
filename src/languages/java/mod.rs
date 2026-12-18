@@ -7,12 +7,15 @@
 //! declared, and IntelliJ's live templates (`psvm`, `sout`, `fori`…).
 
 pub(crate) mod analysis;
+mod bundle;
 mod server;
+
+pub use server::{Step, Unavailable, debug_server};
 
 use crate::languages::{
     Completion, Diagnostic, Location, Symbol,
     lsp::{
-        Launch,
+        Client, Launch,
         provider::{Control, Language, LspProvider, with_control},
     },
 };
@@ -40,6 +43,13 @@ impl Language for JavaLanguage {
     }
     fn find_server(&self, root: &Path) -> Option<Launch> {
         server::find(root)
+    }
+    fn start_server(
+        &self,
+        root: &Path,
+        repaint: Arc<dyn Fn() + Send + Sync>,
+    ) -> Option<Result<Arc<Client>, String>> {
+        server::start(root, repaint)
     }
     fn control(&self) -> &'static Mutex<Control> {
         &server::CONTROL
@@ -76,6 +86,7 @@ impl Language for JavaLanguage {
 pub type Java = LspProvider<JavaLanguage>;
 
 pub fn provider(root: &Path, repaint: Arc<dyn Fn() + Send + Sync>) -> Java {
+    server::register(root, repaint.clone());
     LspProvider::new(JavaLanguage, root, repaint)
 }
 
