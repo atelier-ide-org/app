@@ -2,9 +2,6 @@
 //! the gutter of the editor, and the Debug tool window (Alt+5) with the frames, the variables
 //! and the output of the program.
 
-// Until every part is written.
-#![allow(dead_code)]
-
 pub mod adapters;
 pub mod breakpoints;
 pub mod model;

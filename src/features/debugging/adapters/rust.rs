@@ -265,7 +265,14 @@ pub(super) fn prepare(start: &Start, plan: Plan) -> Result<Adapter, String> {
     Ok(Adapter {
         id: "codelldb",
         program: Some(adapter),
-        args: vec!["--port".into(), port.to_string()],
+        args: vec![
+            "--port".into(),
+            port.to_string(),
+            // The console of the Debug window evaluates expressions, as the other adapters do,
+            // rather than taking LLDB commands.
+            "--settings".into(),
+            json!({"consoleMode": "evaluate"}).to_string(),
+        ],
         cwd: start.dir.clone(),
         env: super::environment(start.root),
         connection: Connection::Tcp {
