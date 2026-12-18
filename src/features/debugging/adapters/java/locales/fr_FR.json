@@ -1,0 +1,21 @@
+{
+  "debugging.java.building": "Compilation du projet…",
+  "debugging.java.bundle_not_loaded": "jdtls n'a pas chargé le débogueur Java : redémarrez-le depuis Rechercher partout (« Java : redémarrer le serveur de langage »)",
+  "debugging.java.cannot_install": "Impossible d'installer le débogueur Java : {e}",
+  "debugging.java.class_not_found": "jdtls ne trouve aucune classe {class} avec une méthode main dans le projet",
+  "debugging.java.compile_errors": "Le projet ne compile pas : corrigez les erreurs, puis relancez le débogage",
+  "debugging.java.installing": "Installation du débogueur Java…",
+  "debugging.java.looking_for_main": "Recherche de la classe principale…",
+  "debugging.java.needs_server": "Le débogage Java a besoin de jdtls : installez-le depuis Rechercher partout (« Java : installer le serveur de langage (jdtls) »)",
+  "debugging.java.no_class_path": "jdtls ne donne aucun chemin de classes pour {class}",
+  "debugging.java.no_main_class": "jdtls ne trouve aucune classe avec une méthode main dans le projet",
+  "debugging.java.no_main_in_file": "jdtls ne trouve aucune méthode main dans {file}",
+  "debugging.java.no_port": "Le débogueur Java n'a pas donné son port",
+  "debugging.java.restarting_server": "Redémarrage de jdtls avec le débogueur Java…",
+  "debugging.java.server_error": "jdtls : {e}",
+  "debugging.java.server_failed": "jdtls n'a pas démarré : {e}",
+  "debugging.java.several_main_classes": "Plusieurs classes ont une méthode main ({classes}) : déboguez le fichier de l'une d'elles, ou nommez-la dans la commande (-Dexec.mainClass=…)",
+  "debugging.java.starting_adapter": "Démarrage du débogueur Java…",
+  "debugging.java.starting_server": "Démarrage de jdtls…",
+  "debugging.java.unsupported_target": "Seuls un fichier Java avec une méthode main ou une configuration qui en lance un peuvent être débogués : java Main, java Main.java, mvn exec:java -Dexec.mainClass=…, mvn spring-boot:run, gradle run ou bootRun"
+}
