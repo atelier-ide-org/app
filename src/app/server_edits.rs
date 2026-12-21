@@ -1,0 +1,168 @@
+//! The changes a language server asks the IDE to make (`workspace/applyEdit`), after a refactoring
+//! that runs one of its commands: an open document changes as one step of its undo history (and
+//! stays to be saved), a file that is not open is written. Files are created, renamed and deleted
+//! as the edit says. Nothing is changed when a part of the edit cannot be made; the server is told.
+
+use super::Ide;
+use crate::languages::lsp::workspace::{Operation, apply_text_edits, plan};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+impl Ide {
+    /// Makes the changes the language servers asked for since the last frame, and answers them.
+    pub(super) fn apply_server_edits(&mut self) {
+        for request in self.languages.server_edits() {
+            let result = self.apply_workspace_edit(&request.edit);
+            match &result {
+                Ok(0) => {}
+                Ok(changed) => {
+                    self.status = match &request.label {
+                        Some(label) => trf!(
+                            "server_edit_applied_label",
+                            label = label,
+                            changed = changed
+                        ),
+                        None => trf!("server_edit_applied", changed = changed),
+                    }
+                }
+                Err(reason) => self.status = format!("{}{reason}", tr!("error_prefix")),
+            }
+            request.answer(&result.map(|_| ()));
+        }
+    }
+
+    /// The index of the open document of a file.
+    fn document_of(&self, path: &Path) -> Option<usize> {
+        let wanted = canonical(path);
+        self.documents.iter().position(|d| {
+            d.path
+                .as_ref()
+                .is_some_and(|p| *p == wanted || canonical(p) == wanted)
+        })
+    }
+
+    /// Makes the changes of a `WorkspaceEdit`. How many files changed.
+    fn apply_workspace_edit(&mut self, edit: &serde_json::Value) -> Result<usize, String> {
+        let operations = {
+            let mut read = |path: &Path| match self.document_of(path) {
+                Some(index) => Some(self.documents[index].text.clone()),
+                None => fs::read_to_string(path).ok(),
+            };
+            plan(edit, &mut read)?
+        };
+        // Every text first: a part that cannot be made leaves everything as it was.
+        let mut texts: Vec<Option<String>> = Vec::with_capacity(operations.len());
+        let mut current: Vec<(PathBuf, String)> = Vec::new();
+        for operation in &operations {
+            texts.push(match operation {
+                Operation::Edit { path, edits } => {
+                    let key = canonical(path);
+                    let before = match current.iter().rev().find(|(p, _)| *p == key) {
+                        Some((_, text)) => text.clone(),
+                        None => match self.document_of(path) {
+                            Some(index) => self.documents[index].text.clone(),
+                            None => fs::read_to_string(path).unwrap_or_default(),
+                        },
+                    };
+                    let after = apply_text_edits(&before, edits)?;
+                    current.push((key, after.clone()));
+                    Some(after)
+                }
+                Operation::Create { path, .. } => {
+                    current.push((canonical(path), String::new()));
+                    None
+                }
+                _ => None,
+            });
+        }
+        let mut changed = 0;
+        for (operation, text) in operations.into_iter().zip(texts) {
+            match operation {
+                Operation::Edit { path, .. } => {
+                    let new = text.unwrap_or_default();
+                    match self.document_of(&path) {
+                        Some(index) => {
+                            let doc = &mut self.documents[index];
+                            doc.view.replace_text(&mut doc.text, &new);
+                        }
+                        None => fs::write(&path, new).map_err(|e| e.to_string())?,
+                    }
+                    changed += 1;
+                }
+                Operation::Create {
+                    path,
+                    overwrite,
+                    ignore_if_exists,
+                } => {
+                    if path.exists() && !overwrite {
+                        if ignore_if_exists {
+                            continue;
+                        }
+                        return Err(trf!("server_edit_file_exists", path = path.display()));
+                    }
+                    if let Some(dir) = path.parent() {
+                        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+                    }
+                    fs::write(&path, "").map_err(|e| e.to_string())?;
+                    changed += 1;
+                }
+                Operation::Rename {
+                    from,
+                    to,
+                    overwrite,
+                    ignore_if_exists,
+                } => {
+                    if to.exists() && !overwrite {
+                        if ignore_if_exists {
+                            continue;
+                        }
+                        return Err(trf!("server_edit_file_exists", path = to.display()));
+                    }
+                    if let Some(dir) = to.parent() {
+                        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+                    }
+                    // The open document is saved first: the file moves with its changes.
+                    let open = self.document_of(&from);
+                    if let Some(index) = open {
+                        fs::write(&from, &self.documents[index].text).map_err(|e| e.to_string())?;
+                    }
+                    fs::rename(&from, &to).map_err(|e| e.to_string())?;
+                    if let Some(index) = open {
+                        self.documents[index].path = Some(canonical(&to));
+                    }
+                    changed += 1;
+                }
+                Operation::Delete {
+                    path,
+                    recursive,
+                    ignore_if_not_exists,
+                } => {
+                    if !path.exists() {
+                        if ignore_if_not_exists {
+                            continue;
+                        }
+                        return Err(trf!("server_edit_file_missing", path = path.display()));
+                    }
+                    let removed = if path.is_dir() {
+                        if recursive {
+                            fs::remove_dir_all(&path)
+                        } else {
+                            fs::remove_dir(&path)
+                        }
+                    } else {
+                        fs::remove_file(&path)
+                    };
+                    removed.map_err(|e| e.to_string())?;
+                    changed += 1;
+                }
+            }
+        }
+        Ok(changed)
+    }
+}

@@ -282,6 +282,10 @@ impl Provider for JavaScript {
             .collect()
     }
 
+    fn server_edits(&mut self) -> Vec<lsp::workspace::ServerEdit> {
+        self.client().map(|c| c.take_edits()).unwrap_or_default()
+    }
+
     fn lsp_target(&mut self, doc: &DocRef) -> Option<(Arc<lsp::Client>, String)> {
         let client = self.client().filter(|c| c.ready())?.clone();
         let data = self.docs.get(&doc.key)?;

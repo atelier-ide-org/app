@@ -1,6 +1,7 @@
 //! More of what a language server knows, in the editor: Parameter Info (Ctrl+P), Quick
 //! Documentation (Ctrl+Q), Quick Definition (Ctrl+Shift+I), Refactor This (Ctrl+Alt+Shift+T) and
-//! the hierarchies of types (Ctrl+H) and of calls (Ctrl+Alt+H).
+//! the hierarchies of types (Ctrl+H) and of calls (Ctrl+Alt+H), and the commands of the
+//! refactorings of a language server.
 
 use super::{
     EditorState, Options,
@@ -33,6 +34,8 @@ pub(super) enum Want {
     Definition,
     Refactor,
     Hierarchy(Hierarchy),
+    /// Ctrl+F6.
+    ChangeSignature,
 }
 
 /// The call being typed: its signature, kept up to date while the caret moves in it.
@@ -95,6 +98,12 @@ pub(super) struct IntelState {
     signature: Option<SignatureState>,
     quick: Option<QuickState>,
     hierarchy: Option<HierarchyState>,
+    /// What Change Signature waits for before its dialog opens, and the dialog.
+    pub(super) signature_start: Option<super::change_signature::Start>,
+    pub(super) signature_dialog: Option<Box<super::change_signature::Dialog>>,
+    /// The command of a refactoring of the server to run, and the answer of the server.
+    pub(super) command: Option<serde_json::Value>,
+    running: Option<Oneshot<Result<(), String>>>,
 }
 
 fn location_of(item: &HierarchyItem) -> Location {
@@ -212,6 +221,7 @@ impl EditorState {
             Key::Q if m.command && !m.shift && !m.alt => Want::Documentation,
             Key::I if m.command && m.shift && !m.alt => Want::Definition,
             Key::T if m.command && m.shift && m.alt => Want::Refactor,
+            Key::F6 if m.command && !m.shift && !m.alt => Want::ChangeSignature,
             Key::H if m.command && m.alt && !m.shift => Want::Hierarchy(Hierarchy::Calls),
             Key::H if m.command && !m.alt && !m.shift => Want::Hierarchy(Hierarchy::Types),
             Key::Escape if self.intel.signature.is_some() || self.intel.quick.is_some() => {
@@ -365,8 +375,36 @@ impl EditorState {
                     service.prepare_hierarchy(doc, text, self.cursor, kind),
                 ));
             }
+            Some(Want::ChangeSignature) => self.change_signature_start(text, opt),
             None => {}
         }
+
+        // ---- The command of a refactoring of the server: run, its changes come back to the
+        // window; Change Signature opens its dialog first.
+        if let Some(command) = self.intel.command.take() {
+            let route =
+                crate::languages::lsp::commands::parts(&command).map(|(name, arguments)| {
+                    crate::languages::lsp::commands::route(name, &arguments, |_| true)
+                });
+            if route == Some(crate::languages::lsp::commands::Route::ChangeSignature) {
+                self.change_signature_java(&command, opt);
+            } else {
+                self.intel.running = Some(service.run_command(doc, &command));
+            }
+        }
+        if let Some(answer) = &self.intel.running {
+            match answer.take() {
+                Some(result) => {
+                    self.intel.running = None;
+                    if let Err(message) = result {
+                        self.assist.message = Some(format!("{}{message}", tr!("error_prefix")));
+                    }
+                }
+                None => wait(),
+            }
+        }
+        self.change_signature_frame(ui, text, opt);
+        self.change_signature_paint(ui, text, opt);
 
         // ---- Refactor This.
         if let Some(answer) = &self.intel.refactors {
