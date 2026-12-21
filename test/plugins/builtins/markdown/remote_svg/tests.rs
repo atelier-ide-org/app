@@ -27,9 +27,9 @@ fn an_svg_is_known_by_what_the_server_says_or_by_its_text() {
 #[test]
 fn a_badge_is_drawn_at_the_size_asked() {
     let image = rasterize(BADGE.as_bytes(), SizeHint::Scale(2.0.into())).unwrap();
-    assert_eq!(image.size, [160, 40]);
-    assert_eq!(image.pixels[0], egui::Color32::from_rgb(0x8b, 0x39, 0xf6));
+    assert_eq!(image.resolution(), [160, 40]);
+    assert_eq!(image.pixels()[0], egui::Color32::from_rgb(0x8b, 0x39, 0xf6));
     let image = rasterize(BADGE.as_bytes(), SizeHint::Width(40)).unwrap();
-    assert_eq!(image.size, [40, 10]);
+    assert_eq!(image.resolution(), [40, 10]);
     assert!(rasterize(b"not a picture", SizeHint::default()).is_err());
 }

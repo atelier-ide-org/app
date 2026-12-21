@@ -77,7 +77,7 @@ version = "0.2"
 optional = true
 
 [dependencies.egui]
-version = "0.37.0"
+version = "0.38.0"
 default-features = false
 
 [dependencies.egui_commonmark_backend]

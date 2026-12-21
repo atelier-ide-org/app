@@ -125,7 +125,7 @@ impl ImageLoader for RemoteSvg {
         cache
             .values()
             .map(|drawn| match drawn {
-                Ok(image) => image.pixels.len() * size_of::<egui::Color32>(),
+                Ok(image) => size_of_val(image.pixels()),
                 Err(e) => e.len(),
             })
             .sum()
