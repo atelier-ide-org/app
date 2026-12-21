@@ -38,6 +38,7 @@ mod inspect;
 mod navigation;
 mod plugins_page;
 mod portable;
+mod project_structure;
 mod projects_page;
 mod reformat;
 mod run_configs;
@@ -133,7 +134,7 @@ fn debug_action(plugin: &str, command: &str) -> bool {
     plugin == DEBUGGER && DEBUG_ACTIONS.iter().any(|(_, _, id)| *id == command)
 }
 
-const SHORTCUTS: [(Text, Text); 68] = [
+const SHORTCUTS: [(Text, Text); 69] = [
     (Text("ctrl_o"), Text("open_file")),
     (Text("ctrl_n"), Text("go_symbol")),
     (Text("alt_insert"), Text("new_file")),
@@ -152,6 +153,7 @@ const SHORTCUTS: [(Text, Text); 68] = [
     (Text("double_shift_ctrl_p"), Text("search_everywhere")),
     (Text("ctrl_shift_n"), Text("go_file")),
     (Text("ctrl_alt_s"), Text("settings")),
+    (Text("ctrl_alt_shift_s"), Text("project_structure")),
     (Text("alt_1"), Text("project_window")),
     (Text("alt_f12_ctrl"), Text("terminal")),
     (Text("shift_f10_f5"), Text("run_current_file")),
@@ -711,6 +713,8 @@ pub struct Ide {
     /// The Reformat File dialog, open with its choices, and the choices of the last time.
     reformat_dialog: Option<reformat::Choice>,
     reformat_choice: reformat::Choice,
+    /// The Project Structure dialog (Ctrl+Alt+Shift+S).
+    project_structure: Option<project_structure::Dialog>,
     plugin_filter: String,
     /// When the font size last changed with the wheel, to show it briefly.
     zoom_hint: Option<Instant>,
@@ -1136,6 +1140,7 @@ impl Ide {
             settings_fresh: false,
             reformat_dialog: None,
             reformat_choice: Default::default(),
+            project_structure: None,
             plugin_filter: String::new(),
             zoom_hint: None,
             plugin_selected: None,
@@ -2461,6 +2466,9 @@ impl Ide {
         if pressed(command | Modifiers::ALT | Modifiers::SHIFT, Key::L) {
             self.open_reformat_dialog();
         }
+        if pressed(command | Modifiers::ALT | Modifiers::SHIFT, Key::S) {
+            self.open_project_structure();
+        }
         if pressed(command | Modifiers::ALT, Key::L) {
             self.reformat_code();
         }
@@ -2877,6 +2885,15 @@ impl Ide {
             ui.separator();
             if item(ui, "settings", tr!("settings_dialog"), "Ctrl+Alt+S") {
                 self.open_settings(self.settings_page);
+                ui.close();
+            }
+            if item(
+                ui,
+                "structure",
+                tr!("project_structure_dialog"),
+                &crate::i18n::shortcut("Ctrl+Alt+Shift+S"),
+            ) {
+                self.open_project_structure();
                 ui.close();
             }
             ui.separator();
@@ -6541,6 +6558,7 @@ impl Ide {
         self.projects_dialog(ctx);
         self.new_project_dialog(ctx);
         self.reformat_dialog(ctx);
+        self.project_structure_dialog(ctx);
         self.run_dialog(ctx);
         self.tree_dialogs(ctx);
         if self.show_new_file {
