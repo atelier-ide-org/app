@@ -423,13 +423,12 @@ impl Ide {
             .filter(|_| self.show_terminal)
             .is_some_and(|tab| tab.root.leaves().iter().any(|p| p.term.focused));
         if focused && let Some(name) = self.active_run() {
-            use egui::{Key, Modifiers};
-            let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
-            if pressed(Modifiers::COMMAND, Key::F5) {
+            let pressed = |id| crate::keymap::pressed(ctx, id);
+            if pressed("run.rerun") {
                 self.rerun(&name);
-            } else if pressed(Modifiers::COMMAND, Key::F2) {
+            } else if pressed("run.stop") {
                 self.stop_config(&name);
-            } else if pressed(Modifiers::SHIFT, Key::F10) {
+            } else if pressed("run.run") {
                 self.run_selected();
             }
         }

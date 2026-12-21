@@ -700,12 +700,6 @@ impl BuiltinPlugin for McpPlugin {
         &TOOL_WINDOWS
     }
 
-    fn shortcuts(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Num7)) {
-            host.show_tool_window(&TOOL_WINDOWS[0]);
-        }
-    }
-
     fn tool_window(&mut self, id: &str, ui: &mut egui::Ui, host: &mut dyn Host) {
         if id != TOOL_WINDOWS[0].id {
             return;

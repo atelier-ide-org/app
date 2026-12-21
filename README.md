@@ -21,7 +21,7 @@
 
 ## Features
 
-- **A clean, modern interface**: tool window rails, Search Everywhere, run widget and familiar shortcuts. Interface in English and French.
+- **A clean, modern interface**: tool window rails, Search Everywhere, run widget and the IntelliJ (Windows) shortcuts, each of which you can change in Settings > Keymap. Interface in English and French.
 - **Themes**: Islands, Material and Cuboid, each in a dozen color schemes, light or dark with the system. A theme of your own is a JSON file: colors, components (buttons, tabs, menus, windows…), fonts and icons.
 - **Code intelligence** for JavaScript, TypeScript, Rust and Java: tree-sitter right away, then tsserver, rust-analyzer or jdtls (completion, navigation, rename, quick actions, reformat).
 - **Git**: commit window, log with branch graph, branch widget, diff, conflict resolution, blame.

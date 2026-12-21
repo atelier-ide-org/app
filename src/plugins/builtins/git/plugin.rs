@@ -1526,25 +1526,17 @@ impl BuiltinPlugin for GitPlugin {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
-        use egui::{Key, Modifiers};
-        let command = Modifiers::COMMAND;
-        let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
-        if pressed(command | Modifiers::SHIFT, Key::K) {
+        let pressed = |id| crate::keymap::pressed(ctx, id);
+        if pressed("git.push") {
             self.open_push(host);
         }
-        if pressed(command, Key::K) {
+        if pressed("git.commit") {
             self.commit_tab = CommitTab::Changes;
             self.focus_message = true;
             host.show_tool_window(COMMIT_WINDOW);
         }
-        if pressed(command, Key::T) {
+        if pressed("git.update") {
             self.open_update();
-        }
-        if pressed(Modifiers::ALT, Key::Num0) {
-            host.show_tool_window(COMMIT_WINDOW);
-        }
-        if pressed(Modifiers::ALT, Key::Num9) {
-            host.show_tool_window(LOG_WINDOW);
         }
     }
 

@@ -308,13 +308,14 @@ fn same_file(a: &Path, b: &Path) -> bool {
     cfg!(windows) && plain(a).eq_ignore_ascii_case(&plain(b))
 }
 
-fn command(id: &'static str, key: &'static str, keys: &str) -> Command {
+/// A command, named by the key of its name, with the shortcut of its action of the keymap.
+fn command(id: &'static str, key: &'static str, action: &str) -> Command {
     let name = crate::i18n::t(key);
     Command {
         id,
-        label: match keys {
-            "" => name.to_string(),
-            keys => format!("{name}  {}", crate::i18n::shortcut(keys)),
+        label: match crate::keymap::shortcut(action) {
+            keys if keys.is_empty() => name.to_string(),
+            keys => format!("{name}  {keys}"),
         },
     }
 }
@@ -361,77 +362,71 @@ impl BuiltinPlugin for DebuggingPlugin {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
-        use egui::{Key, Modifiers};
-        // The modifiers exactly: F8 alone is not Shift+F8.
-        let pressed = |modifiers: Modifiers, key| {
-            ctx.input_mut(|i| i.modifiers.matches_exact(modifiers) && i.consume_key(modifiers, key))
-        };
-        if pressed(Modifiers::ALT, Key::Num5) {
-            host.show_tool_window(&TOOL_WINDOWS[0]);
-        }
-        if pressed(Modifiers::SHIFT, Key::F9) {
+        // The keymap matches the modifiers exactly: F8 alone is not Shift+F8.
+        let pressed = |id| crate::keymap::pressed(ctx, id);
+        if pressed("debug.debug") {
             self.debug(host);
         }
-        if pressed(Modifiers::COMMAND, Key::F8) {
+        if pressed("debug.toggle_breakpoint") {
             self.toggle_at_caret(host);
         }
-        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::F8) {
+        if pressed("debug.view_breakpoints") {
             self.edit_at_caret(host);
         }
-        if pressed(Modifiers::COMMAND | Modifiers::ALT, Key::F5) {
+        if pressed("debug.attach") {
             self.attach_dialog = Some(AttachDialog::open(ctx));
         }
         // The keys below mean something else while nothing is debugged.
-        if self.is_live() && pressed(Modifiers::COMMAND, Key::F2) {
+        if self.is_live() && pressed("run.stop") {
             self.stop();
         }
         if !self.is_stopped() {
             return;
         }
-        if pressed(Modifiers::NONE, Key::F8) {
+        if pressed("debug.step_over") {
             self.go(Session::step_over);
         }
-        if pressed(Modifiers::NONE, Key::F7) {
+        if pressed("debug.step_into") {
             self.go(Session::step_into);
         }
-        if pressed(Modifiers::SHIFT, Key::F8) {
+        if pressed("debug.step_out") {
             self.go(Session::step_out);
         }
-        if pressed(Modifiers::NONE, Key::F9) {
+        if pressed("debug.resume") {
             self.go(Session::resume);
         }
     }
 
     fn commands(&self) -> Vec<Command> {
         let mut all = vec![
-            command("debug", "debugging.start", "Shift+F9"),
+            command("debug", "debugging.start", "debug.debug"),
             command(
                 "toggle_breakpoint",
                 "debugging.toggle_breakpoint",
-                "Ctrl+F8",
+                "debug.toggle_breakpoint",
             ),
             command(
                 "view_breakpoints",
                 "debugging.view_breakpoints",
-                "Ctrl+Shift+F8",
+                "debug.view_breakpoints",
             ),
-            command("attach", "debugging.attach_to_process", "Ctrl+Alt+F5"),
+            command("attach", "debugging.attach_to_process", "debug.attach"),
         ];
         if self.last.is_some() {
             all.push(command("rerun", "debugging.rerun", ""));
         }
         match self.state() {
             Some(State::Stopped) => all.extend([
-                command("resume", "debugging.resume", "F9"),
-                command("step_over", "debugging.step_over", "F8"),
-                command("step_into", "debugging.step_into", "F7"),
-                command("step_out", "debugging.step_out", "Shift+F8"),
+                command("resume", "debugging.resume", "debug.resume"),
+                command("step_over", "debugging.step_over", "debug.step_over"),
+                command("step_into", "debugging.step_into", "debug.step_into"),
+                command("step_out", "debugging.step_out", "debug.step_out"),
             ]),
             Some(State::Running) => all.push(command("pause", "debugging.pause", "")),
             _ => {}
         }
         if self.is_live() {
-            all.push(command("stop", "debugging.stop", "Ctrl+F2"));
+            all.push(command("stop", "debugging.stop", "run.stop"));
         }
         all
     }
@@ -457,14 +452,14 @@ impl BuiltinPlugin for DebuggingPlugin {
         let mut all = vec![command(
             "toggle_breakpoint",
             "debugging.toggle_breakpoint",
-            "Ctrl+F8",
+            "debug.toggle_breakpoint",
         )];
         // A right click on a breakpoint puts the caret on its line: this edits it.
         if !self.breakpoints.get(&simplify(path)).is_empty() {
             all.push(command(
                 "edit_breakpoint",
                 "debugging.edit_breakpoint",
-                "Ctrl+Shift+F8",
+                "debug.view_breakpoints",
             ));
         }
         let file = Target {
@@ -474,7 +469,7 @@ impl BuiltinPlugin for DebuggingPlugin {
             line: None,
         };
         if adapters::supports(&file) {
-            all.push(command("debug", "debugging.start", "Shift+F9"));
+            all.push(command("debug", "debugging.start", "debug.debug"));
         }
         all
     }

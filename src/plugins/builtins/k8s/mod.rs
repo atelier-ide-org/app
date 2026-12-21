@@ -1147,12 +1147,6 @@ impl BuiltinPlugin for K8sPlugin {
         self.poll(ctx, host);
     }
 
-    fn shortcuts(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Num8)) {
-            host.show_tool_window(&TOOL_WINDOWS[0]);
-        }
-    }
-
     fn tool_window(&mut self, id: &str, ui: &mut egui::Ui, _host: &mut dyn Host) {
         if id != TOOL_WINDOWS[0].id {
             return;
