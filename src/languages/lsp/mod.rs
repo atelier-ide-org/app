@@ -8,6 +8,7 @@
 pub mod commands;
 pub mod convert;
 pub mod extras;
+pub mod members;
 pub mod provider;
 pub mod workspace;
 

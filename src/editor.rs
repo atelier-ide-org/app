@@ -16,6 +16,7 @@ mod fold;
 mod gradient_editor;
 mod intel;
 mod intentions;
+mod members;
 mod multi;
 mod radius_editor;
 mod refactor;
