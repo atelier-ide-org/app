@@ -2,7 +2,10 @@
 //! tool window shows them. The projects come from `settings.gradle(.kts)`; the tasks are first
 //! those the plugins of the build file bring, then, after a reload, the real list Gradle gives
 //! (`tasks --all`). A task runs in a terminal of its own, with the wrapper (`gradlew`) when the
-//! build has one.
+//! build has one. Each project has a Dependencies node: its configurations and the tree of their
+//! resolved dependencies, from `gradle dependencies`.
+
+pub mod dependencies;
 
 use crate::i18n::Text;
 use crate::plugins::builtin::{BuiltinPlugin, Command, Dock, Host, ToolWindow};
@@ -10,7 +13,7 @@ use crate::ui;
 use eframe::egui::{self, FontId, RichText, vec2};
 use regex::Regex;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     process::Stdio,
     sync::LazyLock,
@@ -71,7 +74,8 @@ const CORE_PLUGINS: [&str; 9] = [
     "base",
 ];
 
-fn build_file(dir: &Path) -> Option<PathBuf> {
+/// The build file of a project folder, the Kotlin one first.
+pub fn build_file(dir: &Path) -> Option<PathBuf> {
     ["build.gradle.kts", "build.gradle"]
         .iter()
         .map(|n| dir.join(n))
@@ -403,9 +407,11 @@ fn load_tasks(root: &Path) -> Result<BTreeMap<String, Groups>, String> {
 }
 
 /// Whether a node of the tree is open until the user says otherwise: the projects and their
-/// tasks are, the groups of tasks are not.
+/// tasks are, the groups of tasks are not, nor the dependencies, which Gradle is asked for when
+/// they are opened.
 fn open_by_default(key: &str) -> bool {
-    key.split('#').count() <= 2
+    let parts: Vec<&str> = key.split('#').collect();
+    parts.len() <= 2 && parts.get(1) != Some(&"deps")
 }
 
 #[derive(Default)]
@@ -424,6 +430,11 @@ pub struct GradlePlugin {
     selected: Option<String>,
     task: String,
     task_open: bool,
+    /// The report of `gradle dependencies`, by project path.
+    dependencies: HashMap<String, dependencies::State>,
+    /// The filter of the dependencies.
+    filter: String,
+    filter_open: bool,
 }
 
 impl GradlePlugin {
@@ -437,6 +448,9 @@ impl GradlePlugin {
     fn rescan(&mut self) {
         self.projects = scan(&self.root);
         self.loaded = false;
+        // The reports on their way are kept: their threads end on their own.
+        self.dependencies
+            .retain(|_, state| matches!(state, dependencies::State::Loading(_)));
     }
 
     /// Reload, as IntelliJ's button: the projects again, then the tasks from Gradle.
@@ -569,6 +583,9 @@ impl BuiltinPlugin for GradlePlugin {
         } else if self.loading.is_some() {
             ctx.request_repaint_after(Duration::from_millis(200));
         }
+        if self.poll_dependencies() {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
     }
 
     fn file_saved(&mut self, path: &Path) {
@@ -612,6 +629,19 @@ impl BuiltinPlugin for GradlePlugin {
             if ui::icon_toggle(ui, "locked", self.offline, tr!("gradle.offline")).clicked() {
                 self.offline = !self.offline;
             }
+            if ui::icon_toggle(
+                ui,
+                "filter",
+                self.filter_open,
+                tr!("gradle.filter_dependencies"),
+            )
+            .clicked()
+            {
+                self.filter_open = !self.filter_open;
+                if !self.filter_open {
+                    self.filter.clear();
+                }
+            }
             if ui::icon_button(ui, "collapseAll", tr!("collapse_all")).clicked() {
                 self.toggled.clear();
                 for project in &self.projects {
@@ -641,6 +671,14 @@ impl BuiltinPlugin for GradlePlugin {
                     self.task_open = false;
                 }
             }
+        }
+        if self.filter_open {
+            ui::search_field(
+                ui,
+                &mut self.filter,
+                tr!("gradle.filter_hint"),
+                ui.available_width(),
+            );
         }
         ui.add_space(4.0);
         if self.projects.is_empty() {
@@ -721,10 +759,12 @@ impl BuiltinPlugin for GradlePlugin {
                     let tasks_key = format!("{key}#tasks");
                     let (_, open) =
                         self.node(ui, &tasks_key, 1, None, tr!("gradle.tasks"), "", true);
-                    if !open {
-                        continue;
-                    }
-                    for (group, tasks) in &project.tasks {
+                    let groups = if open {
+                        project.tasks.iter().collect()
+                    } else {
+                        Vec::new()
+                    };
+                    for (group, tasks) in groups {
                         let group_key = format!("{tasks_key}#{group}");
                         let (_, open) = self.node(ui, &group_key, 2, None, group, "", true);
                         if !open {
@@ -760,6 +800,7 @@ impl BuiltinPlugin for GradlePlugin {
                             });
                         }
                     }
+                    self.dependencies_node(ui, &project.path);
                 }
             });
         if let Some(tasks) = run {
