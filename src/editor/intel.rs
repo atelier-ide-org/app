@@ -1,7 +1,7 @@
 //! More of what a language server knows, in the editor: Parameter Info (Ctrl+P), Quick
 //! Documentation (Ctrl+Q), Quick Definition (Ctrl+Shift+I), Refactor This (Ctrl+Alt+Shift+T) and
-//! the hierarchies of types (Ctrl+H) and of calls (Ctrl+Alt+H), and the commands of the
-//! refactorings of a language server.
+//! the hierarchies of types (Ctrl+H) and of calls (Ctrl+Alt+H), the commands of the
+//! refactorings of a language server, and Override and Implement Methods (Ctrl+O, Ctrl+I).
 
 use super::{
     EditorState, Options,
@@ -11,7 +11,10 @@ use super::{
 use crate::{
     languages::{
         Hover, Location, Oneshot,
-        lsp::extras::{Hierarchy, HierarchyItem, InlayHint, Refactoring, Signature},
+        lsp::{
+            extras::{Hierarchy, HierarchyItem, InlayHint, Refactoring, Signature},
+            members::Members,
+        },
     },
     ui::Theme,
 };
@@ -36,6 +39,8 @@ pub(super) enum Want {
     Hierarchy(Hierarchy),
     /// Ctrl+F6.
     ChangeSignature,
+    /// Ctrl+O and Ctrl+I.
+    Members(crate::languages::lsp::members::Members),
 }
 
 /// The call being typed: its signature, kept up to date while the caret moves in it.
@@ -101,6 +106,9 @@ pub(super) struct IntelState {
     /// What Change Signature waits for before its dialog opens, and the dialog.
     pub(super) signature_start: Option<super::change_signature::Start>,
     pub(super) signature_dialog: Option<Box<super::change_signature::Dialog>>,
+    /// What Override and Implement Methods wait for, and their dialog.
+    pub(super) members_start: Option<super::members::Start>,
+    pub(super) members_dialog: Option<Box<super::members::Dialog>>,
     /// The command of a refactoring of the server to run, and the answer of the server.
     pub(super) command: Option<serde_json::Value>,
     running: Option<Oneshot<Result<(), String>>>,
@@ -222,6 +230,8 @@ impl EditorState {
             Key::I if m.command && m.shift && !m.alt => Want::Definition,
             Key::T if m.command && m.shift && m.alt => Want::Refactor,
             Key::F6 if m.command && !m.shift && !m.alt => Want::ChangeSignature,
+            Key::O if m.command && !m.shift && !m.alt => Want::Members(Members::Override),
+            Key::I if m.command && !m.shift && !m.alt => Want::Members(Members::Implement),
             Key::H if m.command && m.alt && !m.shift => Want::Hierarchy(Hierarchy::Calls),
             Key::H if m.command && !m.alt && !m.shift => Want::Hierarchy(Hierarchy::Types),
             Key::Escape if self.intel.signature.is_some() || self.intel.quick.is_some() => {
@@ -376,6 +386,7 @@ impl EditorState {
                 ));
             }
             Some(Want::ChangeSignature) => self.change_signature_start(text, opt),
+            Some(Want::Members(kind)) => self.members_start(text, opt, kind),
             None => {}
         }
 
@@ -405,6 +416,8 @@ impl EditorState {
         }
         self.change_signature_frame(ui, text, opt);
         self.change_signature_paint(ui, text, opt);
+        self.members_frame(ui);
+        self.members_paint(ui, opt);
 
         // ---- Refactor This.
         if let Some(answer) = &self.intel.refactors {

@@ -50,6 +50,7 @@ mod stripe;
 mod symbols;
 mod terminal_windows;
 use crate::editor::FormatRequest;
+use crate::languages::lsp::members::Members;
 use settings_page::{Draft, Page, RunTool};
 
 const TITLE_HEIGHT: f32 = 40.0;
@@ -86,9 +87,9 @@ static NOTIFICATIONS_TOOL: ToolWindow = ToolWindow {
 };
 
 /// Actions of Search Everywhere and of the main menu: (label, shortcut, icon).
-const ACTIONS: [(Text, &str, &str); 21] = [
+const ACTIONS: [(Text, &str, &str); 23] = [
     (Text("open_project_dialog"), "", "project"),
-    (Text("open_file_dialog"), "Ctrl+O", "openNewTab"),
+    (Text("open_file_dialog"), "", "openNewTab"),
     (Text("save_all"), "Ctrl+S", "save"),
     (Text("terminal"), "Alt+F12", "terminal"),
     (Text("settings_dialog"), "Ctrl+Alt+S", "settings"),
@@ -108,6 +109,8 @@ const ACTIONS: [(Text, &str, &str); 21] = [
     (Text("split_down"), "", "unified"),
     (Text("close_split"), "", "editorOnly"),
     (Text("inspect_code"), "", "problems"),
+    (Text("override_methods"), "Ctrl+O", "edit"),
+    (Text("implement_methods"), "Ctrl+I", "edit"),
 ];
 
 /// The actions of the debugger, in the Run menu, Find Action and the keymap: (label, shortcut,
@@ -134,8 +137,9 @@ fn debug_action(plugin: &str, command: &str) -> bool {
     plugin == DEBUGGER && DEBUG_ACTIONS.iter().any(|(_, _, id)| *id == command)
 }
 
-const SHORTCUTS: [(Text, Text); 69] = [
-    (Text("ctrl_o"), Text("open_file")),
+const SHORTCUTS: [(Text, Text); 70] = [
+    (Text("ctrl_o"), Text("override_methods")),
+    (Text("ctrl_i"), Text("implement_methods")),
     (Text("ctrl_n"), Text("go_symbol")),
     (Text("alt_insert"), Text("new_file")),
     (Text("ctrl_s"), Text("save")),
@@ -2446,7 +2450,16 @@ impl Ide {
             17 => self.split_to(false),
             18 => self.split_to(true),
             19 => self.close_splits(),
-            _ => self.start_inspection(),
+            20 => self.start_inspection(),
+            21 => self.request_members(Members::Override),
+            _ => self.request_members(Members::Implement),
+        }
+    }
+
+    /// Override Methods (Ctrl+O) or Implement Methods (Ctrl+I) in the editor of the active tab.
+    fn request_members(&mut self, kind: Members) {
+        if let Some(doc) = self.documents.get_mut(self.active) {
+            doc.view.request_members(kind);
         }
     }
 
@@ -2483,9 +2496,6 @@ impl Ide {
         }
         if pressed(command, Key::S) {
             self.save_document(self.active, false);
-        }
-        if pressed(command, Key::O) {
-            self.choose_file();
         }
         if pressed(command | Modifiers::ALT, Key::ArrowLeft) {
             self.navigate_history(true);
@@ -2842,7 +2852,7 @@ impl Ide {
                 ui.close();
             }
             ui.separator();
-            if item(ui, "folder", tr!("open_file_dialog"), "Ctrl+O") {
+            if item(ui, "folder", tr!("open_file_dialog"), "") {
                 self.choose_file();
                 ui.close();
             }
@@ -2968,6 +2978,15 @@ impl Ide {
                     imports_only: true,
                     ..Default::default()
                 });
+                ui.close();
+            }
+            ui.separator();
+            if item(ui, "", tr!("override_methods"), "Ctrl+O") {
+                self.request_members(Members::Override);
+                ui.close();
+            }
+            if item(ui, "", tr!("implement_methods"), "Ctrl+I") {
+                self.request_members(Members::Implement);
                 ui.close();
             }
         });
@@ -6223,7 +6242,7 @@ impl Ide {
         let lines = [
             (tr!("search_everywhere"), tr!("double_shift")),
             (tr!("go_file"), tr!("ctrl_shift_n")),
-            (tr!("open_file"), "Ctrl+O"),
+            (tr!("recent_files"), "Ctrl+E"),
             (tr!("go_symbol"), "Ctrl+N"),
             (tr!("new_file"), "Alt+Insert"),
             ("Terminal", "Alt+F12"),
