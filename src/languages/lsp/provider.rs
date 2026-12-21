@@ -865,6 +865,10 @@ impl<L: Language> Provider for LspProvider<L> {
             .collect()
     }
 
+    fn server_edits(&mut self) -> Vec<lsp::workspace::ServerEdit> {
+        self.client().map(|c| c.take_edits()).unwrap_or_default()
+    }
+
     fn status(&self) -> String {
         if with_control(self.lang.control(), |c| c.installing) {
             return self.lang.installing().into();

@@ -42,6 +42,7 @@ mod projects_page;
 mod reformat;
 mod run_configs;
 mod run_console;
+mod server_edits;
 mod settings_page;
 mod split;
 mod stripe;
@@ -132,7 +133,7 @@ fn debug_action(plugin: &str, command: &str) -> bool {
     plugin == DEBUGGER && DEBUG_ACTIONS.iter().any(|(_, _, id)| *id == command)
 }
 
-const SHORTCUTS: [(Text, Text); 67] = [
+const SHORTCUTS: [(Text, Text); 68] = [
     (Text("ctrl_o"), Text("open_file")),
     (Text("ctrl_n"), Text("go_symbol")),
     (Text("alt_insert"), Text("new_file")),
@@ -209,6 +210,7 @@ const SHORTCUTS: [(Text, Text); 67] = [
     (Text("ctrl_shift_i"), Text("quick_definition")),
     (Text("ctrl_h_ctrl_alt"), Text("hierarchies")),
     (Text("ctrl_alt_shift_t"), Text("refactor_this")),
+    (Text("ctrl_f6"), Text("change_signature")),
 ];
 
 /// What to select once a document is open.
@@ -5840,6 +5842,7 @@ impl Ide {
         if !file_edits.is_empty() {
             self.apply_file_edits(file_edits);
         }
+        self.apply_server_edits();
     }
 
     fn tabs(&mut self, ui: &mut egui::Ui) {

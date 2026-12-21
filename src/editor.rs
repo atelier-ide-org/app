@@ -7,6 +7,7 @@
 
 mod actions;
 mod assist;
+mod change_signature;
 mod color_picker;
 mod context;
 mod easing_editor;

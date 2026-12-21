@@ -831,13 +831,16 @@ impl EditorState {
                         let _ = std::fs::write(path, "");
                     }
                 }
+                let changed = !refactoring.files.is_empty();
                 for file in refactoring.files {
                     match file.path {
                         None => self.apply_edits(text, file.edits),
                         Some(path) => self.assist.file_edits.push((path, file.edits)),
                     }
                 }
-                true
+                // The server makes the rest when it runs the command.
+                self.intel.command = refactoring.command;
+                changed
             }
             Choice::Native(which) => {
                 let language = self.language.clone();

@@ -89,3 +89,25 @@ fn a_refactoring_can_change_other_files_and_create_one() {
     assert!(found[0].files.iter().any(|f| f.path.is_some()));
     assert!(found[1].files[0].path.is_none());
 }
+
+#[test]
+fn refactorings_that_run_a_command_are_kept() {
+    let result = json!([
+        {"title": "Extract method", "command": "java.action.applyRefactoringCommand", "arguments": ["extractMethod", {}]},
+        {"title": "Change signature", "kind": "refactor", "command": {"title": "Change signature", "command": "java.action.applyRefactoringCommand", "arguments": ["changeSignature", {}]}},
+        {"title": "Disabled", "kind": "refactor", "disabled": {"reason": "no"}, "command": {"title": "x", "command": "x"}},
+        {"title": "Nothing", "kind": "refactor"},
+    ]);
+    let found = refactorings_from_server(&result, "file:///a.java", "class A {}");
+    let titles: Vec<&str> = found.iter().map(|r| r.title.as_str()).collect();
+    assert_eq!(titles, vec!["Extract method", "Change signature"]);
+    assert_eq!(
+        found[0].command.as_ref().unwrap()["arguments"][0],
+        "extractMethod"
+    );
+    assert_eq!(
+        found[1].command.as_ref().unwrap()["arguments"][0],
+        "changeSignature"
+    );
+    assert!(found[1].files.is_empty());
+}

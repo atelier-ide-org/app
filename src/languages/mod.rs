@@ -5,6 +5,7 @@
 //! (analysis done in Rust) or later (a language server answering in the background), through
 //! a [`Oneshot`] the editor polls.
 
+pub mod change_signature;
 pub mod css;
 pub mod external;
 pub mod format;
@@ -350,6 +351,11 @@ pub trait Provider: Send {
     /// The problems the language server found in the files of the project, open or not (a Rust
     /// server checks the whole project, a Java one too).
     fn workspace_diagnostics(&mut self) -> Vec<(PathBuf, Vec<lsp::ServerDiagnostic>)> {
+        Vec::new()
+    }
+    /// The changes the language server asked the IDE to make to the files since the last call
+    /// (`workspace/applyEdit`), or that its commands gave back.
+    fn server_edits(&mut self) -> Vec<lsp::workspace::ServerEdit> {
         Vec::new()
     }
 }
@@ -1012,6 +1018,31 @@ impl Service {
                 !made.contains(path) && !path.to_string_lossy().contains(".format-")
             })
             .collect()
+    }
+
+    /// The changes the language servers asked for since the last call, for the window to make.
+    pub fn server_edits(&self) -> Vec<lsp::workspace::ServerEdit> {
+        let Ok(mut inner) = self.inner.lock() else {
+            return Vec::new();
+        };
+        inner
+            .providers
+            .iter_mut()
+            .flat_map(|p| p.server_edits())
+            .collect()
+    }
+
+    /// Runs the command of a refactoring of the language server of a document; its changes come
+    /// back through [`Service::server_edits`].
+    pub fn run_command(
+        &self,
+        doc: &DocRef,
+        command: &serde_json::Value,
+    ) -> Oneshot<Result<(), String>> {
+        match self.lsp_target(doc) {
+            Some((client, _)) => lsp::commands::run(&client, command),
+            None => Oneshot::ready(Err(tr!("lsp.server_stopped").into())),
+        }
     }
 
     /// The language server of a document, and the document's address, when it can be asked.
