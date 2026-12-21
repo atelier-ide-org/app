@@ -262,13 +262,13 @@ impl Combo {
     pub fn modifiers(self) -> Modifiers {
         let mut modifiers = Modifiers::NONE;
         if self.ctrl {
-            modifiers = modifiers | Modifiers::COMMAND;
+            modifiers |= Modifiers::COMMAND;
         }
         if self.alt {
-            modifiers = modifiers | Modifiers::ALT;
+            modifiers |= Modifiers::ALT;
         }
         if self.shift {
-            modifiers = modifiers | Modifiers::SHIFT;
+            modifiers |= Modifiers::SHIFT;
         }
         modifiers
     }
@@ -510,7 +510,10 @@ pub fn pressed(ctx: &egui::Context, id: &str) -> bool {
             .any(|e| matches!(e, Event::Key { pressed: true, .. }));
         any && bindings(id)
             .into_iter()
-            .fold(false, |found, combo| consume(&mut i.events, combo) || found)
+            // Every binding is taken, not only the first one pressed.
+            .filter(|&combo| consume(&mut i.events, combo))
+            .count()
+            > 0
     })
 }
 
