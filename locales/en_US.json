@@ -240,6 +240,7 @@
   "editor_menu.paste": "Paste",
   "editor_menu.reformat": "Reformat Code",
   "editor_menu.rename": "Rename…",
+  "editor_menu.rollback_lines": "Rollback Lines",
   "editor_menu.select_all": "Select All",
   "editor_menu.usages": "Find Usages",
   "editor_only": "Editor Only",

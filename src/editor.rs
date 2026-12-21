@@ -18,6 +18,7 @@ mod intentions;
 mod multi;
 mod radius_editor;
 mod refactor;
+mod rollback;
 mod shadow_editor;
 mod spell;
 mod templates;
@@ -171,6 +172,8 @@ pub struct EditorState {
     swatch_press: bool,
     /// The color picker open on a color of the text.
     color_edit: Option<ColorEdit>,
+    /// Rollback Lines: the popup of a change marker, the change chosen in a menu.
+    rollback: rollback::RollbackState,
 }
 
 impl Default for EditorState {
@@ -223,6 +226,7 @@ impl Default for EditorState {
             swatch_rects: Vec::new(),
             url_hover: None,
             swatch_press: false,
+            rollback: Default::default(),
             color_edit: None,
         }
     }
@@ -2186,6 +2190,21 @@ impl EditorState {
             self.menu_reformat = true;
             ui.close();
         }
+        if editable && rollback::revert_at(opt.marks, self.line_of(self.cursor)).is_some() {
+            crate::ui::menu_separator(ui);
+            if crate::ui::menu_item(
+                ui,
+                None,
+                tr!("editor_menu.rollback_lines"),
+                Some("Ctrl+Alt+Z"),
+                false,
+            )
+            .clicked()
+            {
+                self.rollback.menu = true;
+                ui.close();
+            }
+        }
         if !opt.gutter_commands.is_empty() {
             crate::ui::menu_separator(ui);
             for (plugin, command) in opt.gutter_commands {
@@ -2673,6 +2692,12 @@ impl EditorState {
             }
             response.context_menu(|ui| self.text_menu(ui, opt));
             output.reformat = std::mem::take(&mut self.menu_reformat);
+            if std::mem::take(&mut self.rollback.menu)
+                && let Some(revert) = rollback::revert_at(opt.marks, self.line_of(self.cursor))
+            {
+                self.rollback_lines(text, &revert);
+                output.changed = true;
+            }
             if let Some(command) = self.menu_command.take() {
                 output.command = Some(command);
             }
@@ -2709,6 +2734,14 @@ impl EditorState {
                         },
                     )
                 });
+                // Ctrl+Alt+Z: Rollback Lines, not Undo.
+                if !opt.read_only
+                    && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::ALT, Key::Z))
+                    && let Some(revert) = rollback::revert_at(opt.marks, self.line_of(self.cursor))
+                {
+                    self.rollback_lines(text, &revert);
+                    output.changed = true;
+                }
                 output.changed |= self.handle_events(ui, text, opt.language, page, opt.read_only);
             }
             // A press on a color swatch opens the picker, and nothing else.
@@ -2740,8 +2773,10 @@ impl EditorState {
                 output.changed |= taken;
             }
             let over_sticky = pointer.is_some_and(|p| sticky_rect.is_some_and(|r| r.contains(p)));
+            let change_popup = self.change_popup_rect(ui.ctx(), id);
             let over_popup = over_sticky
-                || pointer.is_some_and(|p| self.popup_rect().is_some_and(|r| r.contains(p)));
+                || pointer.is_some_and(|p| self.popup_rect().is_some_and(|r| r.contains(p)))
+                || pointer.is_some_and(|p| change_popup.is_some_and(|r| r.contains(p)));
             // A click on a kept line goes to it.
             if let (Some(pos), Some(area)) = (pointer, sticky_rect)
                 && over_sticky
@@ -2829,6 +2864,17 @@ impl EditorState {
                         && (marks_x..marks_x + 10.0).contains(&local_x)
                     {
                         self.open_line_fixes();
+                        self.fold_press = true;
+                        response.request_focus();
+                    }
+                    // A change marker: its popup, to see the old lines and put them back.
+                    if !self.fold_press
+                        && (marks_x..marks_x + 10.0).contains(&local_x)
+                        && let Some(mark) =
+                            rollback::mark_at(opt.marks, line, (pos.y - origin.y) / row - row_index)
+                    {
+                        let mark = mark.clone();
+                        self.open_change_popup(ui, &mark, pos + vec2(10.0, 6.0));
                         self.fold_press = true;
                         response.request_focus();
                     }
@@ -2991,9 +3037,34 @@ impl EditorState {
                     egui::CursorIcon::Text
                 });
             }
+            if gutter_response.secondary_clicked()
+                && let Some(p) = gutter_response.interact_pointer_pos()
+            {
+                let shown = ((p.y - origin.y) / row).floor().max(0.0) as usize;
+                let shown = shown.min(self.row_count().saturating_sub(1));
+                self.rollback.gutter_line = Some(self.line_at(shown));
+            }
             gutter_response.context_menu(|ui| {
                 crate::ui::menu_begin(ui);
-                if opt.gutter_commands.is_empty() {
+                let revert = self
+                    .rollback
+                    .gutter_line
+                    .filter(|_| !opt.read_only)
+                    .and_then(|line| rollback::revert_at(opt.marks, line));
+                if let Some(revert) = revert {
+                    if crate::ui::menu_item(
+                        ui,
+                        None,
+                        tr!("editor_menu.rollback_lines"),
+                        Some("Ctrl+Alt+Z"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        self.rollback.chosen = Some(revert);
+                        ui.close();
+                    }
+                } else if opt.gutter_commands.is_empty() {
                     crate::ui::menu_entry(ui, None, tr!("no_actions"), None, false, false);
                 }
                 for (plugin, command) in opt.gutter_commands {
@@ -3003,6 +3074,10 @@ impl EditorState {
                     }
                 }
             });
+            if let Some(revert) = self.rollback.chosen.take() {
+                self.rollback_lines(text, &revert);
+                output.changed = true;
+            }
 
             let first = ((viewport.min.y / row).floor().max(0.0) as usize).min(self.row_count());
             // The viewport may be unbounded on the first frame of a tab: `as usize` then
@@ -3429,8 +3504,13 @@ impl EditorState {
                     Stroke::new(1.0_f32, t.separator),
                 );
             }
-            if let Some((kind, before)) = change_tip {
+            if let Some((kind, before)) = change_tip
+                && !self.change_popup_open()
+            {
                 change_tooltip(ui, kind, &before, opt.font.clone());
+            }
+            if self.change_popup(ui, id, text, opt.font.clone(), !opt.read_only) {
+                output.changed = true;
             }
             self.assist_paint(ui, text, opt, origin, text_left, row, hover_pos);
             self.intel_paint(ui, text, opt, origin, text_left, row);

@@ -47,6 +47,40 @@ pub struct LineMark {
     /// What the lines were before a change or a deletion, shown under the mouse: the same text
     /// for every line of a block.
     pub before: Option<std::sync::Arc<str>>,
+    /// How to put the block back as it was (Rollback Lines): the same for every line of a block.
+    pub revert: Option<std::sync::Arc<Revert>>,
+}
+
+/// What a block of changed lines was, to put it back in the document (Rollback Lines).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Revert {
+    /// The lines of the block in the document (0-based, the end excluded): empty for lines
+    /// deleted, which go back before `lines.start`.
+    pub lines: std::ops::Range<usize>,
+    /// The old lines, their ends included.
+    pub text: String,
+}
+
+impl Revert {
+    /// The range of `doc` to replace, and its old text, with the line ends of `doc`.
+    pub fn edit(&self, doc: &str) -> (std::ops::Range<usize>, String) {
+        let line_start = |line: usize| {
+            if line == 0 {
+                return 0;
+            }
+            doc.match_indices('\n')
+                .nth(line - 1)
+                .map_or(doc.len(), |(i, _)| i + 1)
+        };
+        let start = line_start(self.lines.start);
+        let end = line_start(self.lines.end).max(start);
+        let text = if doc.contains("\r\n") {
+            self.text.replace("\r\n", "\n").replace('\n', "\r\n")
+        } else {
+            self.text.clone()
+        };
+        (start..end, text)
+    }
 }
 
 impl MarkKind {
