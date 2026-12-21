@@ -265,7 +265,7 @@ fn tree_row(ui: &mut Ui, selected: bool) -> (Rect, Response) {
 }
 
 /// IntelliJ checkbox drawn inside a row, on top of the row's own click area.
-fn row_check(ui: &Ui, id: Id, x: f32, row: Rect, state: Option<bool>) -> Response {
+pub(super) fn row_check(ui: &Ui, id: Id, x: f32, row: Rect, state: Option<bool>) -> Response {
     let t = kit::theme(ui.ctx());
     let boxed = Rect::from_min_size(pos2(x, row.center().y - 8.0), Vec2::splat(16.0));
     let response = ui.interact(boxed.expand(2.0), id, Sense::click());
@@ -1067,7 +1067,7 @@ impl GitPlugin {
         });
     }
 
-    fn selected_change(&self) -> Option<Change> {
+    pub(super) fn selected_change(&self) -> Option<Change> {
         let selected = self.selected.as_ref()?;
         self.snap
             .changes
@@ -1214,6 +1214,7 @@ impl GitPlugin {
                 });
             });
 
+        self.hunks_panel(ui);
         egui::CentralPanel::default()
             .frame(Frame::NONE)
             .show(ui, |ui| {
@@ -1293,16 +1294,18 @@ impl GitPlugin {
                 let (rect, response) = tree_row(ui, selected);
                 let left = rect.left() + 4.0;
                 let on = self.included(change);
+                // Some of its hunks left out: half checked, a click checks them all.
+                let partial = on && self.partial(&change.path);
                 let check = row_check(
                     ui,
                     Id::unique(("git_change", &change.path)),
                     left + 42.0,
                     rect,
-                    Some(on),
+                    if partial { None } else { Some(on) },
                 );
                 paint_change(ui, rect, left + 64.0, change, &t);
                 if check.clicked() {
-                    self.set_included(change, !on);
+                    self.set_included(change, !on || partial);
                 }
                 let response = response.on_hover_text_at_pointer(change_tooltip(change));
                 if response.clicked() || response.secondary_clicked() {

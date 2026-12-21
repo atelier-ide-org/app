@@ -1,5 +1,6 @@
 //! The Git built-in plugin: state, background work and the operations behind the views.
 
+mod hunks;
 mod views;
 
 use super::{
@@ -254,6 +255,8 @@ pub struct GitPlugin {
     signoff: bool,
     excluded: BTreeSet<String>,
     included_new: BTreeSet<String>,
+    /// The hunks of the files, for a commit of some of the changes of a file.
+    hunks: hunks::HunkState,
     selected: Option<String>,
     focus_message: bool,
     stash_selected: Option<String>,
@@ -315,6 +318,7 @@ impl Default for GitPlugin {
             signoff: false,
             excluded: BTreeSet::new(),
             included_new: BTreeSet::new(),
+            hunks: Default::default(),
             selected: None,
             focus_message: false,
             stash_selected: None,
@@ -453,6 +457,10 @@ impl GitPlugin {
         let paths: HashSet<_> = snap.changes.iter().map(|c| c.path.as_str()).collect();
         self.excluded.retain(|p| paths.contains(p.as_str()));
         self.included_new.retain(|p| paths.contains(p.as_str()));
+        self.hunks
+            .excluded
+            .retain(|p, _| paths.contains(p.as_str()));
+        self.hunks.stale = true;
         if self
             .selected
             .as_ref()
@@ -664,6 +672,7 @@ impl GitPlugin {
                         self.amend = false;
                         self.excluded.clear();
                         self.included_new.clear();
+                        self.hunks.excluded.clear();
                         if push {
                             self.open_push(host);
                         }
@@ -753,6 +762,8 @@ impl GitPlugin {
     }
 
     fn set_included(&mut self, change: &Change, on: bool) {
+        // Checked or unchecked as a whole: all of its hunks.
+        self.hunks.excluded.remove(&change.path);
         let path = change.path.clone();
         match (change.kind == Kind::Untracked, on) {
             (true, true) => self.included_new.insert(path),
@@ -817,7 +828,32 @@ impl GitPlugin {
             .into_iter()
             .filter(|p| host.root().join(p).symlink_metadata().is_ok())
             .collect();
+        // Files with hunks left out: committed from an index of their own (a merge commit
+        // takes the whole index, files whole).
+        let partial = if whole_index {
+            Vec::new()
+        } else {
+            self.partial_files()
+        };
         let task = move |git: &Repo| -> Result<String> {
+            if !partial.is_empty() {
+                let mut args = vec!["commit", "-m", &message];
+                if amend {
+                    args.push("--amend");
+                }
+                if signoff {
+                    args.push("--signoff");
+                }
+                let whole = |p: &&String| !partial.iter().any(|f| &f.path == *p);
+                let add: Vec<String> = add.iter().filter(whole).cloned().collect();
+                let gone: Vec<String> = paths
+                    .iter()
+                    .filter(whole)
+                    .filter(|p| !add.contains(*p))
+                    .cloned()
+                    .collect();
+                return hunks::commit_partial(git, &args, &add, &gone, &partial);
+            }
             if !add.is_empty() {
                 git.run_paths(&["add", "-A"], &add)?;
             }
