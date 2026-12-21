@@ -1117,7 +1117,11 @@ impl EditorState {
 
     /// Byte range of line `index`, without its line break.
     fn line_range(&self, text: &str, index: usize) -> Range<usize> {
-        let start = self.lines[index];
+        // A line of an older text (a big paste over a longer one): nothing, at the end, rather
+        // than a crash of the IDE.
+        let Some(&start) = self.lines.get(index) else {
+            return text.len()..text.len();
+        };
         let mut end = self
             .lines
             .get(index + 1)
@@ -3599,6 +3603,9 @@ mod tests;
 #[cfg(test)]
 #[path = "../test/editor/ctrl_y_tests.rs"]
 mod ctrl_y_tests;
+#[cfg(test)]
+#[path = "../test/editor/paste_tests.rs"]
+mod paste_tests;
 
 #[cfg(test)]
 #[path = "../test/editor/multi_tests.rs"]
