@@ -32,7 +32,7 @@ fn here(name: &str) -> PathBuf {
 #[test]
 fn edits_are_made_from_the_end_whatever_their_order() {
     let text = "let a = 1;\nlet b = a;\n";
-    let edits = [edit(15..16, "x"), edit(4..5, "x")];
+    let edits = [edit(19..20, "x"), edit(4..5, "x")];
     assert_eq!(
         apply_text_edits(text, &edits).unwrap(),
         "let x = 1;\nlet b = x;\n"
@@ -63,7 +63,7 @@ fn text_edits_count_utf16_columns() {
 fn changes_by_address_edit_each_file() {
     let (a, b) = (here("a.rs"), here("b.rs"));
     let edit_value = json!({"changes": {
-        path_to_uri(&a): [{"range": range(0, 0, 0, 3), "newText": "pub fn"}],
+        path_to_uri(&a): [{"range": range(0, 0, 0, 2), "newText": "pub fn"}],
         path_to_uri(&b): [{"range": range(1, 0, 1, 0), "newText": "// b\n"}],
     }});
     let mut read = files(&[(&a, "fn a() {}\n"), (&b, "x\ny\n")]);

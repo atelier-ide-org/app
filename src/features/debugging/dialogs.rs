@@ -121,7 +121,8 @@ impl BreakpointsDialog {
     fn edited(&self, breakpoints: &Breakpoints) -> Option<Change> {
         let (path, line) = self.selected.clone()?;
         let now = self.fields.breakpoint(line);
-        (breakpoints.at(&path, line).is_some_and(|b| *b != now)).then(|| Change::Update(path, now))
+        (breakpoints.at(&path, line).is_some_and(|b| *b != now))
+            .then_some(Change::Update(path, now))
     }
 
     /// Draws the dialog. `supports` tells whether the adapter of the session that runs has a

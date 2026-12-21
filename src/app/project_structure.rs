@@ -279,7 +279,7 @@ static COMPATIBILITY: LazyLock<Regex> = LazyLock::new(|| {
 });
 static GRADLE_DEPENDENCY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?m)^\s*(implementation|api|compileOnly|runtimeOnly|testImplementation|testCompileOnly|testRuntimeOnly|annotationProcessor|kapt|ksp|developmentOnly|compile|testCompile)\s*\(?\s*(?:(?:enforcedPlatform|platform)\(\s*)?(?:["']([^"']+)["']|project\(\s*(?:path\s*[:=]\s*)?["']([^"']+)["']|(libs\.[\w.]+))"#,
+        r#"(?m)(?:^|[{;\s])\s*(implementation|api|compileOnly|runtimeOnly|testImplementation|testCompileOnly|testRuntimeOnly|annotationProcessor|kapt|ksp|developmentOnly|compile|testCompile)\s*\(?\s*(?:(?:enforcedPlatform|platform)\(\s*)?(?:["']([^"']+)["']|project\(\s*(?:path\s*[:=]\s*)?["']([^"']+)["']|(libs\.[\w.]+))"#,
     )
     .expect("regex")
 });
