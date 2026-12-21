@@ -1,6 +1,7 @@
 //! Run configurations, as IntelliJ's: named commands of the project, chosen in the run widget of
-//! the title bar and started with Shift+F10, each in a terminal tab of its own that the next run
-//! takes again. They are kept in `.atelier/run.json`, which can be shared with the project.
+//! the title bar and started with Shift+F10, each in a console of its own that the next run
+//! takes again (see [`super::run_console`]). They are kept in `.atelier/run.json`, which can be
+//! shared with the project.
 //!
 //! The commands the Node.js, Maven and Gradle windows run become temporary configurations, as
 //! in IntelliJ: they can be run again from the widget, and saved to be kept.
@@ -38,22 +39,13 @@ impl RunConfig {
         }
     }
 
-    /// The line typed in a terminal started at `root`.
-    pub fn line(&self, root: &Path) -> String {
+    /// The folder it runs in: `dir` in `root`, else `root`.
+    pub fn folder(&self, root: &Path) -> std::path::PathBuf {
         let dir = self.dir.trim().trim_matches(['/', '\\']);
         if dir.is_empty() {
-            return self.command.clone();
-        }
-        let folder = root.join(dir);
-        let folder = folder.to_string_lossy();
-        if cfg!(windows) {
-            format!(
-                "Set-Location -LiteralPath '{}'; {}",
-                folder.replace('\'', "''"),
-                self.command
-            )
+            root.to_path_buf()
         } else {
-            format!("cd '{}' && {}", folder.replace('\'', "'\\''"), self.command)
+            root.join(dir)
         }
     }
 }
@@ -263,53 +255,6 @@ impl Ide {
         }
     }
 
-    /// Runs a configuration in its terminal tab, made the first time.
-    pub(super) fn run_config(&mut self, config: &RunConfig) {
-        let line = config.line(&self.root);
-        self.set_terminal(true);
-        let known = self.run_panes.get(&config.name).copied();
-        let tab = known.and_then(|id| {
-            self.terminals.iter_mut().position(|tab| {
-                tab.root
-                    .leaves()
-                    .iter()
-                    .any(|p| p.id == id && !p.term.exited)
-            })
-        });
-        let tab = match tab {
-            Some(tab) => tab,
-            None => {
-                self.start_terminal(None);
-                let Some(tab) = self.terminals.last_mut() else {
-                    return;
-                };
-                tab.title = Some(config.name.clone());
-                self.run_panes.insert(config.name.clone(), tab.active);
-                self.terminals.len() - 1
-            }
-        };
-        self.active_terminal = tab;
-        if let Some(pane) = self.terminals[tab].pane() {
-            let result = pane.term.command(&line);
-            self.report(result);
-        }
-    }
-
-    /// The pane the selected configuration last ran in, while it is there.
-    pub(super) fn run_pane(&self) -> Option<u64> {
-        let name = self.run_configs.1.selected.as_ref()?;
-        let id = *self.run_panes.get(name)?;
-        self.terminals
-            .iter()
-            .any(|tab| {
-                tab.root
-                    .leaves()
-                    .iter()
-                    .any(|p| p.id == id && !p.term.exited)
-            })
-            .then_some(id)
-    }
-
     /// A run of a tool window (Node.js, Maven, Gradle): a temporary configuration, selected.
     pub(super) fn run_temporary(&mut self, name: &str, command: &str) {
         let config = self.run_configs().temporary(name, command);
@@ -355,11 +300,19 @@ impl Ide {
                 text = text.italics().color(t.text_secondary);
             }
             let on = selected.as_deref() == Some(config.name.as_str());
-            if ui
-                .add(egui::Button::selectable(on, text))
-                .on_hover_text(&config.command)
-                .clicked()
-            {
+            // How its last run went, as the Tests window shows it.
+            let state = self.run_state(&config.name);
+            let button = match state {
+                Some(state) => {
+                    egui::Button::selectable(on, (ui::icon(ui, state.static_icon()), text))
+                }
+                None => egui::Button::selectable(on, text),
+            };
+            let hover = match state {
+                Some(state) => format!("{}\n{}", config.command, state.describe()),
+                None => config.command.clone(),
+            };
+            if ui.add(button).on_hover_text(hover).clicked() {
                 choose = Some(Some(config.name.clone()));
             }
         }
@@ -415,6 +368,11 @@ impl Ide {
         };
         let t = ui::theme(ctx);
         let suggestions = suggestions(&self.root);
+        let states: std::collections::HashMap<String, super::run_console::RunState> = self
+            .run_panes
+            .iter()
+            .map(|(name, session)| (name.clone(), session.state))
+            .collect();
         let mut close = false;
         let mut apply = false;
         let mut run = None;
@@ -491,14 +449,20 @@ impl Ide {
                                     } else {
                                         t.text
                                     };
-                                    ui::paint_icon(
-                                        ui,
-                                        "run",
-                                        egui::Rect::from_center_size(
-                                            egui::pos2(rect.left() + 18.0, rect.center().y),
-                                            egui::vec2(14.0, 14.0),
+                                    let center = egui::pos2(rect.left() + 18.0, rect.center().y);
+                                    match states.get(&config.name) {
+                                        Some(state) => {
+                                            super::run_console::paint_state(ui, center, *state)
+                                        }
+                                        None => ui::paint_icon(
+                                            ui,
+                                            "run",
+                                            egui::Rect::from_center_size(
+                                                center,
+                                                egui::vec2(14.0, 14.0),
+                                            ),
                                         ),
-                                    );
+                                    }
                                     ui::paint_text(
                                         ui,
                                         rect,
