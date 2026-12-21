@@ -15,7 +15,7 @@ default-run = "atelier-ide"
 [dependencies]
 # The glow renderer, not wgpu (the default since 0.34): the native plugins paint through
 # egui_glow callbacks.
-eframe = { version = "0.37", default-features = false, features = [
+eframe = { version = "0.38", default-features = false, features = [
     "accesskit",
     "clipboard",
     "default_fonts",
@@ -27,7 +27,7 @@ eframe = { version = "0.37", default-features = false, features = [
     "x11",
 ] }
 # `http`: the pictures of a Markdown document that are on the web (badges, screenshots).
-egui_extras = { version = "0.37", features = ["syntect", "svg", "svg_text", "image", "file", "http"] }
+egui_extras = { version = "0.38", features = ["syntect", "svg", "svg_text", "image", "file", "http"] }
 # Draws the SVG of a diagram (the renderer gives text, not a tree of its own resvg) and the badges
 # of a README, with the fonts of the system.
 resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
