@@ -1,0 +1,8 @@
+{
+  "todo.item_s_file_s": "{todos} TODO item(s) in {files} file(s)",
+  "todo.list_todo_fixme_comments_project": "List of the TODO and FIXME comments of the project, grouped by file, kept up to date when files are saved.",
+  "todo.no_todo_project": "No TODO or FIXME comments in the project",
+  "todo.refresh": "Refresh",
+  "todo.searching_item_s_file_s": "Searching… {todos} TODO item(s) in {files} file(s)",
+  "todo.todo": "TODO"
+}
