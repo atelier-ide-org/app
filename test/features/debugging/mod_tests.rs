@@ -130,7 +130,10 @@ fn what_cannot_be_debugged_is_refused() {
 #[test]
 fn the_commands_are_those_of_the_state() {
     let mut plugin = DebuggingPlugin::default();
-    assert_eq!(ids(&plugin.commands()), ["debug", "toggle_breakpoint"]);
+    assert_eq!(
+        ids(&plugin.commands()),
+        ["debug", "toggle_breakpoint", "view_breakpoints", "attach"]
+    );
     assert!(plugin.commands()[0].label.ends_with("F9"));
     assert!(!plugin.is_live() && !plugin.is_stopped());
     // Without a program, the commands of one do nothing.
@@ -166,6 +169,7 @@ fn the_breakpoints_are_those_of_the_document() {
     let set = |line| BreakMark {
         line,
         state: BreakState::Set,
+        kind: BreakKind::Line,
     };
     assert_eq!(plugin.breakpoints(path, text), [set(0), set(1)]);
     assert!(plugin.breakpoints(Path::new("/p/b.rs"), text).is_empty());

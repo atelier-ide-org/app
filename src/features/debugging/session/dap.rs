@@ -1,7 +1,7 @@
 //! The wire of the Debug Adapter Protocol: JSON messages framed by a `Content-Length` header,
 //! and what the model takes from their bodies.
 
-use crate::features::debugging::model::{Frame, Scope, Stream, Variable};
+use crate::features::debugging::model::{Breakpoint, Filter, Frame, Scope, Stream, Variable};
 use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, Write},
@@ -137,8 +137,67 @@ pub fn variables(body: &Value) -> Vec<Variable> {
                 .filter(|t| !t.is_empty())
                 .map(String::from),
             reference: variable["variablesReference"].as_i64().unwrap_or(0),
+            expression: (variable["evaluateName"].as_str())
+                .filter(|e| !e.is_empty())
+                .map(String::from),
         })
         .collect()
+}
+
+/// The answer to an `evaluate` of a watch, as a variable named by the expression.
+pub fn watched(expression: &str, body: &Value) -> Variable {
+    Variable {
+        name: expression.to_string(),
+        value: text(body, "result"),
+        kind: (body["type"].as_str())
+            .filter(|t| !t.is_empty())
+            .map(String::from),
+        reference: body["variablesReference"].as_i64().unwrap_or(0),
+        expression: Some(expression.to_string()),
+    }
+}
+
+/// The exception filters an adapter offers, from its capabilities.
+pub fn filters(capabilities: &Value) -> Vec<Filter> {
+    list(&capabilities["exceptionBreakpointFilters"])
+        .iter()
+        .filter_map(|filter| {
+            let id = filter["filter"].as_str().filter(|f| !f.is_empty())?;
+            let label = filter["label"].as_str().unwrap_or(id);
+            Some(Filter {
+                id: id.to_string(),
+                label: label.to_string(),
+                default: filter["default"] == true,
+            })
+        })
+        .collect()
+}
+
+/// A breakpoint as `setBreakpoints` takes it: the settings the adapter supports, the others left
+/// out. `supports` tells whether the adapter has a capability.
+pub fn source_breakpoint(breakpoint: &Breakpoint, supports: &dyn Fn(&str) -> bool) -> Value {
+    let mut wire = json!({"line": breakpoint.line + 1});
+    let settings = [
+        (
+            "condition",
+            "supportsConditionalBreakpoints",
+            &breakpoint.condition,
+        ),
+        (
+            "hitCondition",
+            "supportsHitConditionalBreakpoints",
+            &breakpoint.hit_condition,
+        ),
+        ("logMessage", "supportsLogPoints", &breakpoint.log_message),
+    ];
+    for (name, capability, value) in settings {
+        if let Some(value) = value.as_deref().filter(|v| !v.trim().is_empty())
+            && supports(capability)
+        {
+            wire[name] = json!(value);
+        }
+    }
+    wire
 }
 
 pub fn text(value: &Value, key: &str) -> String {

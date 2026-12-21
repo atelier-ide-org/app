@@ -37,6 +37,19 @@ impl Process {
         let _ = self.child.wait();
     }
 
+    /// The exit code of the process, once it ended by itself; it is given `grace` to end. None
+    /// while it runs, or when it was ended by a signal.
+    pub fn exit_code(&mut self, grace: Duration) -> Option<i64> {
+        let until = Instant::now() + grace;
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => return status.code().map(i64::from),
+                Ok(None) if Instant::now() < until => thread::sleep(Duration::from_millis(10)),
+                _ => return None,
+            }
+        }
+    }
+
     /// Lets the process end by itself for a while, then ends it.
     pub fn leave(&mut self, grace: Duration) {
         let until = Instant::now() + grace;

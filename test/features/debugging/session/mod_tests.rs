@@ -1,5 +1,8 @@
 use super::*;
-use crate::features::debugging::{adapters::Connection, model::Stream};
+use crate::features::debugging::{
+    adapters::Connection,
+    model::{Breakpoint, Stream},
+};
 use serde_json::{Value, json};
 use std::{
     io::{BufReader, Write},
@@ -19,6 +22,8 @@ struct Script {
     no_terminate: bool,
     /// The program it asks the IDE to run.
     terminal: Option<Value>,
+    /// It does not tell the exit code of the program, as js-debug.
+    no_exit_code: bool,
 }
 
 /// Everything a fake adapter received: the connection, the command (`response:` before the one
@@ -126,6 +131,7 @@ fn serve(
     let mut launch = Value::Null;
     let mut program = String::new();
     let mut line = 3;
+    let mut x: Option<String> = None;
     while let Ok(Some(message)) = dap::read_message(&mut reader) {
         let command = dap::text(&message, "command");
         let arguments = &message["arguments"];
@@ -140,6 +146,10 @@ fn serve(
                 let mut capabilities = json!({
                     "supportsConfigurationDoneRequest": true,
                     "supportsTerminateRequest": !script.no_terminate,
+                    "supportsConditionalBreakpoints": true,
+                    "supportsHitConditionalBreakpoints": true,
+                    "supportsLogPoints": false,
+                    "supportsSetVariable": true,
                     "exceptionBreakpointFilters": [
                         {"filter": "raised", "label": "Raised", "default": false},
                         {"filter": "uncaught", "label": "Uncaught", "default": true},
@@ -229,7 +239,8 @@ fn serve(
             "variables" => {
                 let reference = arguments["variablesReference"].as_i64().unwrap_or(0);
                 let variables = json!([
-                    {"name": "x", "value": line.to_string(), "type": "i32", "variablesReference": 0},
+                    {"name": "x", "value": x.clone().unwrap_or(line.to_string()), "type": "i32",
+                        "variablesReference": 0, "evaluateName": "x"},
                     {"name": "v", "value": "Vec(2)", "variablesReference": reference + 5},
                 ]);
                 respond(stream, &message, json!({"variables": variables}));
@@ -255,7 +266,9 @@ fn serve(
                     "output",
                     json!({"category": "stderr", "output": "bye\n"}),
                 );
-                event(stream, "exited", json!({"exitCode": 3}));
+                if !script.no_exit_code {
+                    event(stream, "exited", json!({"exitCode": 3}));
+                }
                 event(stream, "terminated", json!({}));
                 if index > 0 {
                     event(&streams.lock().unwrap()[0], "terminated", json!({}));
@@ -265,6 +278,21 @@ fn serve(
                 respond(stream, &message, json!({}));
                 stopped(stream, "pause");
             }
+            "setVariable" if arguments["name"] == "x" => {
+                x = Some(dap::text(arguments, "value"));
+                respond(stream, &message, json!({"value": x}));
+            }
+            "evaluate" if arguments["expression"] == "bad" => send(
+                stream,
+                &json!({
+                    "seq": 0,
+                    "type": "response",
+                    "request_seq": message["seq"],
+                    "command": command,
+                    "success": false,
+                    "message": "bad is not defined",
+                }),
+            ),
             "evaluate" => {
                 let expression = dap::text(arguments, "expression");
                 match expression.as_str() {
@@ -345,11 +373,17 @@ fn adapter(port: u16, arguments: Value) -> Adapter {
     }
 }
 
-fn session_of(adapter: Adapter, breakpoints: HashMap<PathBuf, Vec<usize>>) -> Session {
+/// Plain breakpoints on these lines.
+fn at(lines: &[usize]) -> Vec<Breakpoint> {
+    lines.iter().map(|&line| Breakpoint::at(line)).collect()
+}
+
+fn session_of(adapter: Adapter, breakpoints: HashMap<PathBuf, Vec<Breakpoint>>) -> Session {
     Session::start(
         "test".to_string(),
         Box::new(move |_| Ok(adapter)),
         breakpoints,
+        HashMap::new(),
         Arc::new(|| {}),
     )
 }
@@ -357,7 +391,7 @@ fn session_of(adapter: Adapter, breakpoints: HashMap<PathBuf, Vec<usize>>) -> Se
 /// A session on a fake adapter, with breakpoints on the lines 1 and 13 of `file`.
 fn session(fake: &Fake, file: &Path) -> Session {
     let arguments = json!({"program": written_otherwise(file), "stopOnEntry": false});
-    let breakpoints = HashMap::from([(file.to_path_buf(), vec![1, 13])]);
+    let breakpoints = HashMap::from([(file.to_path_buf(), at(&[1, 13]))]);
     session_of(adapter(fake.port, arguments), breakpoints)
 }
 
@@ -605,7 +639,7 @@ fn breakpoints_change_while_the_program_is_debugged() {
     let mut session = session(&fake, &file);
     wait_stopped(&mut session);
 
-    session.set_breakpoints(&file, &[4]);
+    session.set_breakpoints(&file, &at(&[4]));
     assert_eq!(session.verified(&file, 1), None);
     wait(&mut session, "the new breakpoint", |s| {
         s.verified(&file, 4) == Some(true)
@@ -729,7 +763,7 @@ fn a_child_session_gives_the_threads_and_takes_the_requests() {
     });
     assert_eq!(fake.requests("next"), [(1, json!({"threadId": 1}))]);
 
-    session.set_breakpoints(&file, &[1]);
+    session.set_breakpoints(&file, &at(&[1]));
     wait_for("the breakpoints of both sessions", || {
         fake.requests("setBreakpoints").len() == 4
     });
@@ -749,7 +783,13 @@ fn a_failed_preparation_ends_the_session_with_its_message() {
         let _ = released.recv();
         Err("no compiler".to_string())
     });
-    let mut session = Session::start("test".to_string(), prepare, HashMap::new(), Arc::new(|| {}));
+    let mut session = Session::start(
+        "test".to_string(),
+        prepare,
+        HashMap::new(),
+        HashMap::new(),
+        Arc::new(|| {}),
+    );
     wait(&mut session, "the progress", |s| {
         *s.state() == State::Starting("Building demo".to_string())
     });
@@ -765,7 +805,13 @@ fn a_session_stopped_while_it_is_prepared_ends_at_once() {
         let _ = released.recv();
         Err("too late".to_string())
     });
-    let mut session = Session::start("test".to_string(), prepare, HashMap::new(), Arc::new(|| {}));
+    let mut session = Session::start(
+        "test".to_string(),
+        prepare,
+        HashMap::new(),
+        HashMap::new(),
+        Arc::new(|| {}),
+    );
     session.stop();
     wait(&mut session, "ended", |s| *s.state() == State::Ended);
     assert_eq!(session.error(), None);
@@ -809,6 +855,10 @@ fn helper() {
             let dir = std::env::current_dir().unwrap_or_default();
             println!("printed {value} in {}", dir.display());
             eprintln!("complained");
+        }
+        Ok("exit") => {
+            println!("exiting");
+            std::process::exit(7);
         }
         Ok("fail") => {
             eprintln!("cannot find the debugger library");
@@ -1004,7 +1054,7 @@ fn a_program_the_adapter_asks_for_is_run_and_its_output_shown() {
 
 /// Debugs a program to its end: a stop on the line 2, a step, the variable `x`, the exit code 4.
 fn real_session(adapter: Adapter, file: &Path) {
-    let breakpoints = HashMap::from([(file.to_path_buf(), vec![2])]);
+    let breakpoints = HashMap::from([(file.to_path_buf(), at(&[2]))]);
     let mut session = session_of(adapter, breakpoints);
     wait_stopped(&mut session);
     eprintln!("stop {:?}", session.stop_info());
@@ -1099,8 +1149,171 @@ fn real_js_debug() {
             "request": "launch",
             "program": file.to_string_lossy(),
             "cwd": file.parent().expect("folder").to_string_lossy(),
-            "console": "internalConsole",
+            "console": "integratedTerminal",
+            "outputCapture": "std",
         }),
     };
     real_session(adapter, &file);
+}
+
+#[test]
+fn a_breakpoint_takes_what_the_adapter_supports_of_its_settings() {
+    let fake = Fake::start(Script::default());
+    let file = source("conditions");
+    let arguments = json!({"program": written_otherwise(&file)});
+    let conditional = Breakpoint {
+        line: 1,
+        condition: Some("x > 2".into()),
+        hit_condition: Some(">= 3".into()),
+        log_message: None,
+    };
+    let log = Breakpoint {
+        line: 4,
+        log_message: Some("x is {x}".into()),
+        ..Breakpoint::default()
+    };
+    let breakpoints = HashMap::from([(file.clone(), vec![conditional, log])]);
+    let mut session = session_of(adapter(fake.port, arguments), breakpoints);
+    wait_stopped(&mut session);
+    // The fake adapter has no log points: the message is left out, the breakpoint stops.
+    assert_eq!(
+        fake.requests("setBreakpoints")[0].1["breakpoints"],
+        json!([{"line": 2, "condition": "x > 2", "hitCondition": ">= 3"}, {"line": 5}])
+    );
+    assert_eq!(session.adapter(), Some("fake"));
+    assert!(session.supports("supportsSetVariable"));
+    assert!(!session.supports("supportsLogPoints"));
+    let filters: Vec<&str> = session.filters().iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(filters, ["raised", "uncaught"]);
+}
+
+#[test]
+fn the_exceptions_chosen_are_those_the_adapter_is_told() {
+    let fake = Fake::start(Script::default());
+    let file = source("exceptions");
+    let arguments = json!({"program": written_otherwise(&file)});
+    let chosen = HashMap::from([(
+        "fake".to_string(),
+        vec!["raised".to_string(), "gone".into()],
+    )]);
+    let adapter = adapter(fake.port, arguments);
+    let mut session = Session::start(
+        "test".to_string(),
+        Box::new(move |_| Ok(adapter)),
+        HashMap::new(),
+        chosen,
+        Arc::new(|| {}),
+    );
+    wait_stopped(&mut session);
+    // A filter the adapter does not offer is not sent.
+    assert_eq!(
+        fake.requests("setExceptionBreakpoints")[0].1["filters"],
+        json!(["raised"])
+    );
+    session.set_exceptions(vec![]);
+    wait_for("the exceptions changed", || {
+        fake.requests("setExceptionBreakpoints").len() == 2
+    });
+    assert_eq!(
+        fake.requests("setExceptionBreakpoints")[1].1["filters"],
+        json!([])
+    );
+}
+
+#[test]
+fn a_watch_is_evaluated_in_the_frame_at_each_stop() {
+    let fake = Fake::start(Script::default());
+    let file = source("watch");
+    let mut session = session(&fake, &file);
+    wait_stopped(&mut session);
+
+    assert!(session.watch("x + 1").is_none());
+    wait(&mut session, "the watch", |s| s.watch("x + 1").is_some());
+    let value = session
+        .watch("x + 1")
+        .cloned()
+        .expect("watched")
+        .expect("a value");
+    assert_eq!(value.value, "x + 1 = 42");
+    assert_eq!(value.name, "x + 1");
+    assert_eq!(
+        fake.requests("evaluate")[0].1,
+        json!({"expression": "x + 1", "context": "watch", "frameId": 100})
+    );
+    wait(&mut session, "the failed watch", |s| {
+        s.watch("bad").is_some()
+    });
+    assert_eq!(
+        session.watch("bad").cloned().expect("watched"),
+        Err("bad is not defined".to_string())
+    );
+
+    // Another stop evaluates it again.
+    session.step_over();
+    wait(&mut session, "the next line", |s| {
+        s.location().is_some_and(|(_, line)| line == 3) && !s.scopes().is_empty()
+    });
+    wait(&mut session, "the watch again", |s| {
+        s.watch("x + 1").is_some()
+    });
+    let asked = fake.requests("evaluate");
+    assert!(
+        asked
+            .iter()
+            .filter(|(_, a)| a["expression"] == "x + 1")
+            .count()
+            >= 2
+    );
+}
+
+#[test]
+fn a_variable_is_given_a_new_value() {
+    let fake = Fake::start(Script::default());
+    let file = source("set");
+    let mut session = session(&fake, &file);
+    wait_stopped(&mut session);
+    wait(&mut session, "the variables", |s| {
+        s.variables(1000).is_some()
+    });
+    let x = &session.variables(1000).expect("variables")[0];
+    assert_eq!(x.expression.as_deref(), Some("x"));
+
+    session.set_variable(1000, "x", "99");
+    wait(&mut session, "the new value", |s| {
+        s.variables(1000).is_some_and(|v| v[0].value == "99")
+    });
+    assert_eq!(
+        fake.requests("setVariable")[0].1,
+        json!({"variablesReference": 1000, "name": "x", "value": "99"})
+    );
+    // A refusal is told in the output.
+    session.set_variable(1000, "v", "1");
+    wait(&mut session, "the refusal", |s| {
+        wrote(s, Stream::Console, "unknown")
+    });
+}
+
+#[test]
+fn the_exit_code_of_a_program_the_ide_started_is_its_own() {
+    let (program, args) = helper_command();
+    let mut command = vec![program.to_string_lossy().into_owned()];
+    command.extend(args);
+    let fake = Fake::start(Script {
+        terminal: Some(json!({
+            "kind": "integrated",
+            "args": command,
+            "env": {"ATELIER_DEBUG_HELPER": "exit"},
+        })),
+        no_exit_code: true,
+        ..Script::default()
+    });
+    let mut session = session_of(adapter(fake.port, json!({})), HashMap::new());
+    wait(&mut session, "the program", |s| {
+        wrote(s, Stream::Stdout, "exiting")
+    });
+    wait_stopped(&mut session);
+    session.resume();
+    wait(&mut session, "ended", |s| *s.state() == State::Ended);
+    assert_eq!(session.exit_code(), Some(7));
+    assert_eq!(session.error(), None);
 }

@@ -25,5 +25,6 @@
   "debugging.adapters.no_typescript": "Nothing here runs TypeScript: add tsx or ts-node to the project, or use Node.js 22.6 or newer.",
   "debugging.adapters.no_python": "Python was not found: install it, or choose one in Runtimes.",
   "debugging.adapters.python_failed": "Python could not be started: {error}",
-  "debugging.adapters.installing_debugpy": "Installing debugpy…"
+  "debugging.adapters.installing_debugpy": "Installing debugpy…",
+  "debugging.adapters.no_inspector": "Node.js process {pid} could not open its inspector: {error}"
 }

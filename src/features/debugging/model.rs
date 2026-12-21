@@ -2,6 +2,7 @@
 //! variables of a frame and what the program wrote. Plain data, shared by the session, which
 //! fills it, and by the Debug window, which draws it.
 
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// Where a session is.
@@ -52,7 +53,62 @@ pub struct Variable {
     pub kind: Option<String>,
     /// What to ask its children with; 0 when it has none.
     pub reference: i64,
+    /// The expression that gives it, when the adapter tells one (for a watch).
+    pub expression: Option<String>,
 }
+
+/// A line breakpoint: where it is, and what it does there besides stopping.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Breakpoint {
+    /// 0-based.
+    pub line: usize,
+    /// The program stops only when this expression is true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<String>,
+    /// The program stops only after so many hits, as the adapter reads it (`5`, `>= 5`, `% 2`…).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_condition: Option<String>,
+    /// The program does not stop: this message is written, `{expression}` replaced by its value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_message: Option<String>,
+}
+
+impl Breakpoint {
+    /// A plain breakpoint of a line.
+    pub fn at(line: usize) -> Self {
+        Self {
+            line,
+            ..Self::default()
+        }
+    }
+
+    /// Whether it only stops: no condition, no hit count, no message.
+    pub fn is_plain(&self) -> bool {
+        self.condition.is_none() && self.hit_condition.is_none() && self.log_message.is_none()
+    }
+
+    /// The same settings at another line.
+    #[cfg(test)]
+    pub fn moved(&self, line: usize) -> Self {
+        Self {
+            line,
+            ..self.clone()
+        }
+    }
+}
+
+/// A kind of exception the adapter can stop on (`exceptionBreakpointFilters`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Filter {
+    /// As the protocol names it: `uncaught`, `raised`, `rust_panic`…
+    pub id: String,
+    pub label: String,
+    /// On unless the user said otherwise.
+    pub default: bool,
+}
+
+/// What a watch shows: its value, or why it could not be evaluated.
+pub type Watched = Result<Variable, String>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stream {

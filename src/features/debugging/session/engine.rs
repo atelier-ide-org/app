@@ -9,7 +9,9 @@ use super::{
 };
 use crate::features::debugging::{
     adapters::{Adapter, Connection},
-    model::{Frame, Output, Scope, State, Stop, Stream, Thread, Variable},
+    model::{
+        Breakpoint, Filter, Frame, Output, Scope, State, Stop, Stream, Thread, Variable, Watched,
+    },
 };
 use serde_json::{Value, json};
 use std::{
@@ -41,7 +43,17 @@ const ROOT: usize = 0;
 
 /// What the session asks of its thread.
 pub enum Command {
-    Breakpoints(PathBuf, Vec<usize>),
+    Breakpoints(PathBuf, Vec<Breakpoint>),
+    /// The kinds of exception to stop on (their filters) changed.
+    Exceptions(Vec<String>),
+    /// Evaluates a watch in the selected frame.
+    Watch(String),
+    /// Gives a variable (its name, in the container `reference`) a new value.
+    SetVariable {
+        reference: i64,
+        name: String,
+        value: String,
+    },
     Resume,
     Pause,
     StepOver,
@@ -72,6 +84,16 @@ pub enum Event {
         scopes: Vec<Scope>,
     },
     Variables(i64, Vec<Variable>),
+    /// The value of a watch in the selected frame.
+    Watched(String, Watched),
+    /// A value was changed: the variables and the watches are to be read again.
+    Changed,
+    /// What the adapter can do, its `adapterID`, and the kinds of exception it stops on.
+    Adapter {
+        id: String,
+        capabilities: Value,
+        filters: Vec<Filter>,
+    },
     Output(Output),
     /// Whether each breakpoint of a file (its key, see [`key`]) could be placed, by line.
     Verified(String, HashMap<usize, bool>),
@@ -97,7 +119,8 @@ pub enum Msg {
 /// it. Gives where to send the commands, and where the events come.
 pub fn start(
     prepare: Prepare,
-    breakpoints: HashMap<PathBuf, Vec<usize>>,
+    breakpoints: HashMap<PathBuf, Vec<Breakpoint>>,
+    exceptions: HashMap<String, Vec<String>>,
     repaint: Arc<dyn Fn() + Send + Sync>,
 ) -> (Sender<Msg>, Receiver<Event>) {
     let (inbox, messages) = mpsc::channel();
@@ -107,7 +130,8 @@ pub fn start(
         let (inbox, cancel) = (inbox.clone(), cancel.clone());
         thread::spawn(move || reach(prepare, &inbox, &cancel));
     }
-    let engine = Engine::new(inbox.clone(), messages, events, repaint, breakpoints);
+    let mut engine = Engine::new(inbox.clone(), messages, events, repaint, breakpoints);
+    engine.exceptions = exceptions;
     thread::spawn(move || {
         engine.run();
         cancel.store(true, Ordering::Relaxed);
@@ -166,6 +190,12 @@ enum Pending {
         reference: i64,
     },
     Evaluate,
+    Watch {
+        view: u64,
+        frame: usize,
+        expression: String,
+    },
+    SetVariable,
     Resume {
         /// The threads it was said to make run, with why they were stopped.
         restore: Vec<(i64, Stop)>,
@@ -237,7 +267,7 @@ struct Tracked {
 
 struct File {
     path: PathBuf,
-    lines: Vec<usize>,
+    breakpoints: Vec<Breakpoint>,
 }
 
 #[derive(Clone, Copy)]
@@ -259,6 +289,10 @@ struct Engine {
     next_conn: usize,
     /// The breakpoints, by the key of their file.
     files: HashMap<String, File>,
+    /// The kinds of exception chosen, by `adapterID`; the adapter's own choice for the others.
+    exceptions: HashMap<String, Vec<String>>,
+    /// The exit code of the program was told.
+    exit_told: bool,
     threads: Vec<Tracked>,
     told_threads: Vec<Thread>,
     synthetic: i64,
@@ -289,14 +323,14 @@ impl Engine {
         messages: Receiver<Msg>,
         events: Sender<Event>,
         repaint: Arc<dyn Fn() + Send + Sync>,
-        breakpoints: HashMap<PathBuf, Vec<usize>>,
+        breakpoints: HashMap<PathBuf, Vec<Breakpoint>>,
     ) -> Self {
         let files = breakpoints
             .into_iter()
-            .filter(|(_, lines)| !lines.is_empty())
-            .map(|(path, lines)| {
+            .filter(|(_, breakpoints)| !breakpoints.is_empty())
+            .map(|(path, breakpoints)| {
                 let path = crate::project::simplify(&path);
-                (key(&path), File { path, lines })
+                (key(&path), File { path, breakpoints })
             })
             .collect();
         Self {
@@ -310,6 +344,8 @@ impl Engine {
             conns: HashMap::new(),
             next_conn: ROOT,
             files,
+            exceptions: HashMap::new(),
+            exit_told: false,
             threads: Vec::new(),
             told_threads: Vec::new(),
             synthetic: 1 << 32,
@@ -577,6 +613,7 @@ impl Engine {
                 };
                 conn.capabilities = body.clone();
                 let (request, arguments) = (conn.request, conn.arguments.take());
+                self.tell_adapter();
                 self.request(id, request, arguments, Pending::Launch);
             }
             Pending::Launch => {
@@ -644,6 +681,23 @@ impl Engine {
                 };
                 self.say(result);
             }
+            Pending::Watch {
+                view,
+                frame,
+                expression,
+            } => {
+                if view == self.view && frame == self.frame {
+                    let value = match ok {
+                        true => Ok(dap::watched(&expression, body)),
+                        false => Err(error()),
+                    };
+                    self.tell(Event::Watched(expression, value));
+                }
+            }
+            Pending::SetVariable => match ok {
+                true => self.tell(Event::Changed),
+                false => self.say(error()),
+            },
             Pending::Resume {
                 restore,
                 all,
@@ -749,11 +803,13 @@ impl Engine {
                     for (name, value) in more {
                         conn.capabilities[name] = value.clone();
                     }
+                    self.tell_adapter();
                 }
             }
             "exited" => {
                 self.expected = true;
                 if let Some(code) = body["exitCode"].as_i64() {
+                    self.exit_told = true;
                     self.tell(Event::Exited(code));
                 }
             }
@@ -895,15 +951,18 @@ impl Engine {
         }
         conn.configured = true;
         conn.configuring = true;
-        let filters: Option<Vec<Value>> = (conn.capabilities["exceptionBreakpointFilters"])
-            .as_array()
-            .filter(|filters| !filters.is_empty())
-            .map(|filters| {
-                (filters.iter())
-                    .filter(|f| f["default"] == true)
-                    .map(|f| f["filter"].clone())
-                    .collect()
-            });
+        let offered = dap::filters(&conn.capabilities);
+        let adapter = self.adapter.as_ref().map_or("", |a| a.id);
+        let filters = (!offered.is_empty()).then(|| match self.exceptions.get(adapter) {
+            Some(chosen) => (chosen.iter())
+                .filter(|c| offered.iter().any(|f| f.id == **c))
+                .cloned()
+                .collect(),
+            None => (offered.iter())
+                .filter(|f| f.default)
+                .map(|f| f.id.clone())
+                .collect::<Vec<String>>(),
+        });
         let keys: Vec<String> = self.files.keys().cloned().collect();
         for key in keys {
             self.send_breakpoints(id, &key, true);
@@ -924,12 +983,17 @@ impl Engine {
         let Some(file) = self.files.get(key) else {
             return;
         };
-        let lines = file.lines.clone();
+        let lines: Vec<usize> = file.breakpoints.iter().map(|b| b.line).collect();
         let wire: Vec<usize> = lines.iter().map(|line| line + 1).collect();
         let name = (file.path.file_name()).map(|n| n.to_string_lossy().into_owned());
+        let capabilities = (self.conns.get(&id)).map_or(Value::Null, |c| c.capabilities.clone());
+        let supports = |capability: &str| capabilities[capability] == true;
+        let breakpoints: Vec<Value> = (file.breakpoints.iter())
+            .map(|b| dap::source_breakpoint(b, &supports))
+            .collect();
         let arguments = json!({
             "source": {"name": name, "path": file.path.to_string_lossy()},
-            "breakpoints": wire.iter().map(|line| json!({"line": line})).collect::<Vec<_>>(),
+            "breakpoints": breakpoints,
             "lines": wire,
             "sourceModified": false,
         });
@@ -958,6 +1022,35 @@ impl Engine {
             self.live = true;
             self.sync();
         }
+    }
+
+    /// Tells the session what the adapter can do: what any of its sessions can, and the kinds
+    /// of exception of the last one that offers some (the child of js-debug).
+    fn tell_adapter(&self) {
+        let Some(adapter) = &self.adapter else {
+            return;
+        };
+        let mut ids: Vec<&usize> = self.conns.keys().collect();
+        ids.sort();
+        let mut capabilities = json!({});
+        let mut filters = Vec::new();
+        for id in ids {
+            let conn = &self.conns[id];
+            for (name, value) in conn.capabilities.as_object().into_iter().flatten() {
+                if *value == true || capabilities.get(name).is_none() {
+                    capabilities[name] = value.clone();
+                }
+            }
+            let offered = dap::filters(&conn.capabilities);
+            if !offered.is_empty() {
+                filters = offered;
+            }
+        }
+        self.tell(Event::Adapter {
+            id: adapter.id.to_string(),
+            capabilities,
+            filters,
+        });
     }
 
     fn tell_verified(&self, key: &str) {
@@ -1218,10 +1311,10 @@ impl Engine {
 
     fn command(&mut self, command: Command) {
         match command {
-            Command::Breakpoints(path, lines) => {
+            Command::Breakpoints(path, breakpoints) => {
                 let path = crate::project::simplify(&path);
                 let key = key(&path);
-                self.files.insert(key.clone(), File { path, lines });
+                self.files.insert(key.clone(), File { path, breakpoints });
                 let configured: Vec<usize> = (self.conns.iter())
                     .filter(|(_, conn)| conn.configured && !conn.closing)
                     .map(|(id, _)| *id)
@@ -1229,7 +1322,11 @@ impl Engine {
                 for id in configured {
                     self.send_breakpoints(id, &key, false);
                 }
-                if self.files.get(&key).is_some_and(|f| f.lines.is_empty()) {
+                if self
+                    .files
+                    .get(&key)
+                    .is_some_and(|f| f.breakpoints.is_empty())
+                {
                     self.files.remove(&key);
                 }
             }
@@ -1282,6 +1379,56 @@ impl Engine {
                 if let Some(conn) = conn {
                     self.request(conn, "evaluate", arguments, Pending::Evaluate);
                 }
+            }
+            Command::Exceptions(filters) => {
+                if let Some(adapter) = self.adapter.as_ref().map(|a| a.id.to_string()) {
+                    self.exceptions.insert(adapter, filters.clone());
+                }
+                let offering: Vec<usize> = (self.conns.iter())
+                    .filter(|(_, c)| c.configured && !c.closing)
+                    .filter(|(_, c)| !dap::filters(&c.capabilities).is_empty())
+                    .map(|(id, _)| *id)
+                    .collect();
+                for id in offering {
+                    let arguments = json!({"filters": filters});
+                    self.request(id, "setExceptionBreakpoints", arguments, Pending::Told);
+                }
+            }
+            Command::Watch(expression) => {
+                let current = (self.current())
+                    .filter(|t| t.stop.is_some())
+                    .map(|t| t.conn);
+                let (Some(conn), Some(frame)) = (current, self.frames.get(self.frame).copied())
+                else {
+                    let error = tr!("debugging.session.not_stopped").to_string();
+                    return self.tell(Event::Watched(expression, Err(error)));
+                };
+                let arguments =
+                    json!({"expression": expression, "context": "watch", "frameId": frame});
+                let pending = Pending::Watch {
+                    view: self.view,
+                    frame: self.frame,
+                    expression,
+                };
+                self.request(conn, "evaluate", arguments, pending);
+            }
+            Command::SetVariable {
+                reference,
+                name,
+                value,
+            } => {
+                let current = (self.current())
+                    .filter(|t| t.stop.is_some())
+                    .map(|t| t.conn);
+                let Some(conn) = current else {
+                    return;
+                };
+                if !self.supports(conn, "supportsSetVariable") {
+                    return self.say(tr!("debugging.session.cannot_set").to_string());
+                }
+                let arguments =
+                    json!({"variablesReference": reference, "name": name, "value": value});
+                self.request(conn, "setVariable", arguments, Pending::SetVariable);
             }
             Command::Stop => self.stop(),
             Command::Drop => {
@@ -1386,6 +1533,15 @@ impl Engine {
         }
         if let Some(mut process) = self.process.take() {
             process.leave(if self.dropped { Duration::ZERO } else { LINGER });
+        }
+        // The adapter did not tell how the program it had the IDE start ended (js-debug never
+        // does): the process says it.
+        if !self.exit_told && !self.dropped {
+            let code = (self.programs.iter_mut()).find_map(|program| program.exit_code(LINGER));
+            if let Some(code) = code {
+                self.exit_told = true;
+                self.tell(Event::Exited(code));
+            }
         }
         for mut program in self.programs.drain(..) {
             program.end();

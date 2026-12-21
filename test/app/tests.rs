@@ -1350,6 +1350,7 @@ impl BuiltinPlugin for Breaks {
             .map(|&(_, line)| builtin::BreakMark {
                 line,
                 state: builtin::BreakState::Set,
+                kind: builtin::BreakKind::Line,
             })
             .collect()
     }

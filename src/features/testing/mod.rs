@@ -385,7 +385,9 @@ impl BuiltinPlugin for TestingPlugin {
         if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::F10) {
             self.run_at_caret(host);
         }
-        if self.last.is_some() && pressed(Modifiers::COMMAND, Key::F5) {
+        // Not Ctrl+Alt+F5, Attach to Process.
+        let alt = ctx.input(|i| i.modifiers.alt);
+        if self.last.is_some() && !alt && pressed(Modifiers::COMMAND, Key::F5) {
             self.rerun(host);
         }
         // Else it stops the program of the terminal.
