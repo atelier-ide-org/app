@@ -343,14 +343,11 @@ impl Ide {
             image
         };
         image.paint_at(ui, Rect::from_center_size(rect.center(), vec2(20.0, 20.0)));
-        let tooltip = if tool.shortcut.is_empty() {
+        let keys = crate::keymap::tool_shortcut(tool);
+        let tooltip = if keys.is_empty() {
             tool.title.get().to_string()
         } else {
-            format!(
-                "{}  {}",
-                tool.title.get(),
-                crate::i18n::shortcut(tool.shortcut)
-            )
+            format!("{}  {keys}", tool.title.get())
         };
         if response.drag_started_by(egui::PointerButton::Primary) {
             self.stripe_drag = Some(tool);

@@ -193,13 +193,6 @@ impl BuiltinPlugin for StructurePlugin {
         &TOOL_WINDOWS
     }
 
-    fn shortcuts(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
-        use egui::{Key, Modifiers};
-        if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, Key::Num7)) {
-            host.show_tool_window(&TOOL_WINDOWS[0]);
-        }
-    }
-
     fn tool_window(&mut self, _id: &str, ui: &mut egui::Ui, host: &mut dyn Host) {
         let t = ui::theme(ui.ctx());
         let Some(outline) = host.outline() else {

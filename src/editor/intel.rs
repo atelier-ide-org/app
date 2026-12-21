@@ -230,8 +230,12 @@ impl EditorState {
             Key::I if m.command && m.shift && !m.alt => Want::Definition,
             Key::T if m.command && m.shift && m.alt => Want::Refactor,
             Key::F6 if m.command && !m.shift && !m.alt => Want::ChangeSignature,
-            Key::O if m.command && !m.shift && !m.alt => Want::Members(Members::Override),
-            Key::I if m.command && !m.shift && !m.alt => Want::Members(Members::Implement),
+            _ if crate::keymap::bound("code.override_methods", key, m) => {
+                Want::Members(Members::Override)
+            }
+            _ if crate::keymap::bound("code.implement_methods", key, m) => {
+                Want::Members(Members::Implement)
+            }
             Key::H if m.command && m.alt && !m.shift => Want::Hierarchy(Hierarchy::Calls),
             Key::H if m.command && !m.alt && !m.shift => Want::Hierarchy(Hierarchy::Types),
             Key::Escape if self.intel.signature.is_some() || self.intel.quick.is_some() => {

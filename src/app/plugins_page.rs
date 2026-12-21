@@ -295,15 +295,12 @@ impl Ide {
                 tools: p
                     .tool_windows()
                     .iter()
-                    .map(|w| (w.title.get(), crate::i18n::shortcut(w.shortcut)))
+                    .map(|w| (w.title.get(), crate::keymap::tool_shortcut(w)))
                     .collect(),
                 commands: p
                     .commands()
                     .into_iter()
-                    .map(|c| {
-                        let (label, shortcut) = c.label.split_once("  ").unwrap_or((&c.label, ""));
-                        (label.to_string(), shortcut.to_string())
-                    })
+                    .map(|c| crate::keymap::command_label(p.id(), &c))
                     .collect(),
             })
             .collect();

@@ -15,7 +15,7 @@ use std::{fs, path::Path, time::SystemTime};
 
 /// The options that go in a bundle. Which plugins are on is not one of them: each project keeps
 /// it, in `.atelier/config.json`.
-pub const KEYS: [&str; 15] = [
+pub const KEYS: [&str; 16] = [
     "theme",
     "theme_name",
     "theme_follow_system",
@@ -31,6 +31,7 @@ pub const KEYS: [&str; 15] = [
     "commit_check_off",
     "fonts",
     "language",
+    "keymap",
 ];
 
 /// The name of the bundle in the sync folder.
@@ -216,6 +217,7 @@ impl Ide {
         if let Some(language) = &self.settings.language {
             crate::i18n::set(language);
         }
+        crate::keymap::set(&self.settings.keymap);
         self.apply_theme(ctx);
         self.persist_settings()?;
         ctx.request_repaint();

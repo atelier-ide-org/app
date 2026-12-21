@@ -380,7 +380,7 @@ impl View {
             toolbar(ui, None, again, &mut action);
             ui.add_space(12.0);
             let t = ui::theme(ui.ctx());
-            let keys = crate::i18n::shortcut("Shift+F9");
+            let keys = crate::keymap::shortcut("debug.debug");
             let hint = trf!("debugging.nothing_debugged", keys = keys);
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new(hint).color(t.text_secondary));
@@ -446,11 +446,8 @@ impl View {
             ui::section(ui, tr!("debugging.variables"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(4.0);
-                let tip = format!(
-                    "{} ({})",
-                    tr!("debugging.view_breakpoints"),
-                    crate::i18n::shortcut("Ctrl+Shift+F8")
-                );
+                let tip =
+                    crate::keymap::tip(tr!("debugging.view_breakpoints"), "debug.view_breakpoints");
                 if ui::icon_button(ui, icon("breakpoint", "debug"), &tip).clicked() {
                     *action = Some(Action::Breakpoints);
                 }
@@ -779,15 +776,14 @@ fn toolbar(ui: &mut Ui, session: Option<&Session>, again: bool, action: &mut Opt
     let live = state.is_some_and(|s| *s != State::Ended);
     let running = state == Some(&State::Running);
     let stopped = state == Some(&State::Stopped);
-    let tip = |key: &'static str, keys: &str| {
-        format!("{} ({})", crate::i18n::t(key), crate::i18n::shortcut(keys))
-    };
+    // The name, and the shortcut of its action of the keymap.
+    let tip = |key: &'static str, action: &str| crate::keymap::tip(crate::i18n::t(key), action);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         if ui::icon_button_enabled(ui, "rerun", again, tr!("debugging.rerun")).clicked() {
             *action = Some(Action::Rerun);
         }
-        let stop = tip("debugging.stop", "Ctrl+F2");
+        let stop = tip("debugging.stop", "run.stop");
         if ui::icon_button_enabled(ui, "stop", live, &stop).clicked() {
             *action = Some(Action::Stop);
         }
@@ -796,16 +792,28 @@ fn toolbar(ui: &mut Ui, session: Option<&Session>, again: bool, action: &mut Opt
                 *action = Some(Action::Pause);
             }
         } else {
-            let resume = tip("debugging.resume", "F9");
+            let resume = tip("debugging.resume", "debug.resume");
             if ui::icon_button_enabled(ui, icon("resume", "run"), stopped, &resume).clicked() {
                 *action = Some(Action::Resume);
             }
         }
         ui.separator();
         for (name, fallback, key, keys, step) in [
-            ("stepOver", "arrowRight", "debugging.step_over", "F8", 0),
-            ("stepInto", "down", "debugging.step_into", "F7", 1),
-            ("stepOut", "up", "debugging.step_out", "Shift+F8", 2),
+            (
+                "stepOver",
+                "arrowRight",
+                "debugging.step_over",
+                "debug.step_over",
+                0,
+            ),
+            (
+                "stepInto",
+                "down",
+                "debugging.step_into",
+                "debug.step_into",
+                1,
+            ),
+            ("stepOut", "up", "debugging.step_out", "debug.step_out", 2),
         ] {
             let name = icon(name, fallback);
             if ui::icon_button_enabled(ui, name, stopped, &tip(key, keys)).clicked() {

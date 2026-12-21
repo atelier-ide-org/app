@@ -2,7 +2,8 @@
 //! the right the page under its breadcrumb, above OK, Cancel and Apply. The pages edit a draft
 //! of the settings: nothing changes before Apply or OK, and Cancel forgets the draft.
 
-use super::{DEBUG_ACTIONS, Ide, SHORTCUTS, Settings, debug_action};
+use super::{Ide, SHORTCUTS, Settings};
+use crate::keymap::{self, Combo};
 use crate::ui::{self, Theme};
 use eframe::egui::{self, Align, FontId, Layout, Rect, RichText, Sense, UiBuilder, pos2, vec2};
 use std::collections::BTreeSet;
@@ -102,8 +103,8 @@ impl Page {
                 );
                 words
             }
-            Page::Keymap => (SHORTCUTS.iter().map(|(_, action)| action.get()))
-                .chain(DEBUG_ACTIONS.iter().map(|(action, _, _)| action.get()))
+            Page::Keymap => (keymap::ACTIONS.iter().map(|action| action.label.get()))
+                .chain(SHORTCUTS.iter().map(|(_, action)| action.get()))
                 .collect(),
             Page::EditorGeneral => vec![
                 tr!("mouse_control"),
@@ -181,6 +182,7 @@ pub(super) struct Draft {
     pub language: String,
     pub disabled_builtins: BTreeSet<String>,
     pub enabled_plugins: BTreeSet<String>,
+    pub keymap: keymap::Overrides,
 }
 
 impl Draft {
@@ -199,6 +201,7 @@ impl Draft {
             language: crate::i18n::current().to_string(),
             disabled_builtins: settings.disabled_builtins.clone(),
             enabled_plugins: settings.enabled_plugins.clone(),
+            keymap: settings.keymap.clone(),
         }
     }
 
@@ -207,6 +210,7 @@ impl Draft {
         match page {
             Page::Appearance => self.theme != other.theme,
             Page::LanguageRegion => self.language != other.language,
+            Page::Keymap => self.keymap != other.keymap,
             Page::EditorGeneral => {
                 self.wheel_zoom_off != other.wheel_zoom_off
                     || self.inlay_hints_off != other.inlay_hints_off
@@ -230,6 +234,7 @@ impl Draft {
         match page {
             Page::Appearance => self.theme = other.theme.clone(),
             Page::LanguageRegion => self.language = other.language.clone(),
+            Page::Keymap => self.keymap = other.keymap.clone(),
             Page::EditorGeneral => {
                 self.wheel_zoom_off = other.wheel_zoom_off;
                 self.inlay_hints_off = other.inlay_hints_off;
@@ -376,6 +381,8 @@ impl Ide {
         self.settings.breadcrumbs_off = draft.breadcrumbs_off;
         self.settings.spellcheck_off = draft.spellcheck_off;
         self.settings.commit_check_off = draft.commit_check_off;
+        self.settings.keymap = draft.keymap.clone();
+        keymap::set(&draft.keymap);
         if draft.templates != original.templates
             && let Err(e) = crate::languages::templates::save(&draft.templates)
         {
@@ -1139,48 +1146,197 @@ impl Ide {
             });
     }
 
+    /// The keymap of the draft: per action its shortcuts, which a right click adds, removes or
+    /// resets, as in IntelliJ. The shortcuts the keymap does not change are listed, dimmed.
     fn keymap_page(&mut self, ui: &mut egui::Ui, t: &Theme) {
-        let filter_id = ui.make_persistent_id("keymap_filter");
-        let mut filter: String = ui.data(|d| d.get_temp(filter_id)).unwrap_or_default();
+        let state_id = ui.make_persistent_id("keymap_state");
+        let mut state: KeymapState = ui.data(|d| d.get_temp(state_id)).unwrap_or_default();
+        let entries = keymap::entries();
+        let default_of = |id: &str| entries.iter().find(|e| e.id == id).map_or("", |e| e.keys);
+        // Waiting for a combination: every key goes here, none to the fields or the IDE.
+        if let Some(id) = state.capture.clone() {
+            keymap::capture(ui.ctx());
+            if let Some(combo) = take_combo(ui.ctx()) {
+                state.capture = None;
+                if let Some(combo) = combo {
+                    let draft = &mut self.settings_draft.keymap;
+                    let others: Vec<String> = keymap::conflicts(&entries, draft, &id, combo)
+                        .into_iter()
+                        .map(|e| e.id.clone())
+                        .collect();
+                    if others.is_empty() {
+                        draft.add(&id, default_of(&id), combo);
+                    } else {
+                        state.conflict = Some((id, combo, others));
+                    }
+                }
+            }
+            ui.ctx().request_repaint();
+        }
+        let draft = &mut self.settings_draft.keymap;
         form_row(ui, tr!("keymap_label"), |ui| {
-            ui.add_enabled_ui(false, |ui| {
-                egui::ComboBox::from_id_salt("settings_keymap")
-                    .width(220.0)
-                    .selected_text(tr!("intellij_windows"))
-                    .show_ui(ui, |_| {});
-            });
+            let current = draft.keymap().to_string();
+            let name = keymap::KEYMAPS
+                .iter()
+                .find(|(id, _)| *id == current)
+                .map_or(tr!("intellij_windows"), |(_, name)| name.get());
+            egui::ComboBox::from_id_salt("settings_keymap")
+                .width(220.0)
+                .selected_text(name)
+                .show_ui(ui, |ui| {
+                    for (id, name) in keymap::KEYMAPS {
+                        if ui.selectable_label(current == id, name.get()).clicked() {
+                            draft.keymap = match id {
+                                keymap::INTELLIJ_WINDOWS => String::new(),
+                                id => id.to_string(),
+                            };
+                        }
+                    }
+                });
+            ui.add_space(8.0);
+            let modified = !draft.bindings.is_empty();
+            if ui
+                .add_enabled_ui(modified, |ui| ui::button(ui, tr!("keymap.reset_all")))
+                .inner
+                .clicked()
+            {
+                draft.reset_all();
+                state.conflict = None;
+            }
         });
+        note(ui, t, tr!("keymap.hint"));
         ui.add_space(6.0);
-        ui::search_field(ui, &mut filter, tr!("search_actions"), 320.0);
-        ui.data_mut(|d| d.insert_temp(filter_id, filter.clone()));
+        ui::search_field(ui, &mut state.filter, tr!("search_actions"), 320.0);
         ui.add_space(8.0);
-        let wanted = filter.trim().to_lowercase();
-        // The IDE's actions, then those the plugins add with a shortcut.
-        let mut rows: Vec<(String, String)> = SHORTCUTS
+        // A combination another action has: take it from it, give it to both, or leave it.
+        if let Some((id, combo, others)) = state.conflict.clone() {
+            let names: Vec<&str> = others
+                .iter()
+                .filter_map(|o| entries.iter().find(|e| e.id == *o))
+                .map(|e| e.label.as_str())
+                .collect();
+            egui::Frame::new()
+                .fill(t.hover)
+                .stroke(egui::Stroke::new(1.0_f32, t.warning))
+                .corner_radius(t.components.control.radius)
+                .inner_margin(8)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let text = trf!(
+                        "keymap.conflict",
+                        keys = combo.display(),
+                        actions = names.join(", ")
+                    );
+                    ui.add(egui::Label::new(RichText::new(text).color(t.text)).wrap());
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if ui::primary_button(ui, tr!("keymap.remove_other")).clicked() {
+                            for other in &others {
+                                draft.remove(other, default_of(other), combo);
+                            }
+                            draft.add(&id, default_of(&id), combo);
+                            state.conflict = None;
+                        }
+                        if ui::button(ui, tr!("keymap.keep_both")).clicked() {
+                            draft.add(&id, default_of(&id), combo);
+                            state.conflict = None;
+                        }
+                        if ui::button(ui, tr!("cancel")).clicked() {
+                            state.conflict = None;
+                        }
+                    });
+                });
+            ui.add_space(8.0);
+        }
+        let wanted = state.filter.trim().to_lowercase();
+        let shown = |action: &str, keys: &[String]| {
+            wanted.is_empty()
+                || action.to_lowercase().contains(&wanted)
+                || keys.iter().any(|k| k.to_lowercase().contains(&wanted))
+        };
+        let mut change = None;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for entry in &entries {
+            let combos = draft.effective(&entry.id, entry.keys);
+            // Found by its shortcut as shown, and as written in English.
+            let mut texts: Vec<String> = combos.iter().map(|c| c.display()).collect();
+            let english: Vec<String> = combos.iter().map(Combo::to_string).collect();
+            if !shown(&entry.label, &[texts.clone(), english].concat()) {
+                continue;
+            }
+            let waiting = state.capture.as_deref() == Some(entry.id.as_str());
+            if waiting {
+                texts = vec![tr!("keymap.press_keys").to_string()];
+            }
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), TREE_ROW), Sense::click());
+            ui::paint_row(ui, rect, waiting, response.hovered());
+            // A changed action is in the link color, as IntelliJ marks it.
+            let color = if draft.is_modified(&entry.id) {
+                t.link
+            } else {
+                t.text
+            };
+            ui::paint_text(
+                ui,
+                rect,
+                rect.left() + 10.0,
+                &entry.label,
+                color,
+                FontId::proportional(13.0),
+            );
+            paint_keys(ui, t, rect, &texts);
+            if response.double_clicked() {
+                change = Some(KeymapChange::Capture(entry.id.clone()));
+            }
+            response.context_menu(|ui| {
+                ui::menu_begin(ui);
+                if ui::menu_item(ui, Some("add"), tr!("keymap.add_shortcut"), None, false).clicked()
+                {
+                    change = Some(KeymapChange::Capture(entry.id.clone()));
+                }
+                for combo in &combos {
+                    let label = trf!("keymap.remove_shortcut", keys = combo.display());
+                    if ui::menu_item(ui, None, &label, None, false).clicked() {
+                        change = Some(KeymapChange::Remove(entry.id.clone(), *combo));
+                    }
+                }
+                if draft.is_modified(&entry.id)
+                    && ui::menu_item(ui, None, tr!("keymap.reset_shortcuts"), None, false).clicked()
+                {
+                    change = Some(KeymapChange::Reset(entry.id.clone()));
+                }
+            });
+        }
+        match change {
+            Some(KeymapChange::Capture(id)) => {
+                state.capture = Some(id);
+                state.conflict = None;
+            }
+            Some(KeymapChange::Remove(id, combo)) => draft.remove(&id, default_of(&id), combo),
+            Some(KeymapChange::Reset(id)) => draft.reset(&id),
+            None => {}
+        }
+        // What the keymap does not change: the editor's own keys, and the shortcuts of the
+        // commands of plugins that have no action in it.
+        let mut fixed: Vec<(String, String)> = SHORTCUTS
             .iter()
-            .map(|(key, action)| (action.get().to_string(), key.get().to_string()))
+            .map(|(keys, action)| (action.get().to_string(), keys.get().to_string()))
             .collect();
-        rows.extend(DEBUG_ACTIONS.iter().map(|(action, keys, _)| {
-            let keys = crate::i18n::shortcut(keys);
-            (action.get().to_string(), keys)
-        }));
         for plugin in &self.builtins {
             for command in plugin.commands() {
-                if let Some((label, keys)) = command.label.split_once("  ")
-                    && !debug_action(plugin.id(), command.id)
-                    && !rows.iter().any(|(_, k)| k == keys.trim())
+                if keymap::command_action(plugin.id(), command.id).is_none()
+                    && let Some((label, keys)) = command.label.split_once("  ")
+                    && !fixed.iter().any(|(_, k)| k == keys.trim())
                 {
-                    rows.push((label.to_string(), keys.trim().to_string()));
+                    fixed.push((label.to_string(), keys.trim().to_string()));
                 }
             }
         }
-        rows.retain(|(action, keys)| {
-            wanted.is_empty()
-                || action.to_lowercase().contains(&wanted)
-                || keys.to_lowercase().contains(&wanted)
-        });
-        ui.spacing_mut().item_spacing.y = 0.0;
-        for (action, keys) in rows {
+        for (action, keys) in fixed {
+            if !shown(&action, std::slice::from_ref(&keys)) {
+                continue;
+            }
             let (rect, response) =
                 ui.allocate_exact_size(vec2(ui.available_width(), TREE_ROW), Sense::hover());
             ui::paint_row(ui, rect, false, response.hovered());
@@ -1189,30 +1345,13 @@ impl Ide {
                 rect,
                 rect.left() + 10.0,
                 &action,
-                t.text,
+                t.text_secondary,
                 FontId::proportional(13.0),
             );
-            // The shortcut, right-aligned, as a key.
-            let galley =
-                ui.painter()
-                    .layout_no_wrap(keys, FontId::proportional(11.5), t.text_secondary);
-            let key = Rect::from_min_size(
-                pos2(
-                    rect.right() - galley.size().x - 22.0,
-                    rect.center().y - galley.size().y / 2.0 - 3.0,
-                ),
-                galley.size() + vec2(12.0, 6.0),
-            );
-            ui.painter().rect(
-                key,
-                t.components.control.radius,
-                t.hover,
-                egui::Stroke::new(1.0_f32, t.border),
-                egui::StrokeKind::Inside,
-            );
-            ui.painter()
-                .galley(key.min + vec2(6.0, 3.0), galley, t.text_secondary);
+            paint_keys(ui, t, rect, &[keys]);
+            response.on_hover_text(tr!("keymap.fixed"));
         }
+        ui.data_mut(|d| d.insert_temp(state_id, state));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1246,5 +1385,80 @@ impl Ide {
                 *builtin_command = Some((plugin, restart));
             }
         });
+    }
+}
+
+/// What Settings > Keymap is doing besides showing the actions.
+#[derive(Clone, Default)]
+struct KeymapState {
+    filter: String,
+    /// The action waiting for a combination of keys.
+    capture: Option<String>,
+    /// A combination other actions have: the action it goes to, and the others.
+    conflict: Option<(String, Combo, Vec<String>)>,
+}
+
+/// What a click on an action of the keymap asks.
+enum KeymapChange {
+    Capture(String),
+    Remove(String, Combo),
+    Reset(String),
+}
+
+/// Takes the keys pressed while Settings > Keymap waits for a combination: the first one with
+/// its modifiers, `Some(None)` for Escape, which cancels. The others, and the text typed, are
+/// dropped.
+fn take_combo(ctx: &egui::Context) -> Option<Option<Combo>> {
+    ctx.input_mut(|i| {
+        let mut taken = None;
+        i.events.retain(|event| match event {
+            egui::Event::Key {
+                key,
+                pressed,
+                modifiers,
+                ..
+            } => {
+                if *pressed && taken.is_none() {
+                    if *key == egui::Key::Escape && modifiers.is_none() {
+                        taken = Some(None);
+                    } else if let Some(combo) = Combo::of(*key, *modifiers) {
+                        taken = Some(Some(combo));
+                    }
+                }
+                false
+            }
+            egui::Event::Text(_) | egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => {
+                false
+            }
+            _ => true,
+        });
+        taken
+    })
+}
+
+/// The shortcuts of a row of the keymap, right-aligned, each as a key.
+fn paint_keys(ui: &egui::Ui, t: &Theme, rect: Rect, keys: &[String]) {
+    let mut right = rect.right() - 10.0;
+    for keys in keys.iter().rev() {
+        let galley =
+            ui.painter()
+                .layout_no_wrap(keys.clone(), FontId::proportional(11.5), t.text_secondary);
+        let key = Rect::from_min_size(
+            pos2(
+                right - galley.size().x - 12.0,
+                rect.center().y - galley.size().y / 2.0 - 3.0,
+            ),
+            galley.size() + vec2(12.0, 6.0),
+        );
+        ui.painter().rect(
+            key,
+            t.components.control.radius,
+            t.hover,
+            egui::Stroke::new(1.0_f32, t.border),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter()
+            .galley(key.min + vec2(6.0, 3.0), galley, t.text_secondary);
+        right = key.left() - 6.0;
     }
 }

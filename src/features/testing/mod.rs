@@ -377,30 +377,29 @@ impl BuiltinPlugin for TestingPlugin {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
-        use egui::{Key, Modifiers};
-        let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
-        if pressed(Modifiers::ALT, Key::Num4) {
-            host.show_tool_window(&TOOL_WINDOWS[0]);
-        }
-        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::F10) {
+        let pressed = |id| crate::keymap::pressed(ctx, id);
+        if pressed("run.test_at_caret") {
             self.run_at_caret(host);
         }
-        // Not Ctrl+Alt+F5, Attach to Process.
-        let alt = ctx.input(|i| i.modifiers.alt);
-        if self.last.is_some() && !alt && pressed(Modifiers::COMMAND, Key::F5) {
+        if self.last.is_some() && pressed("run.rerun") {
             self.rerun(host);
         }
         // Else it stops the program of the terminal.
-        if self.run.is_some() && pressed(Modifiers::COMMAND, Key::F2) {
+        if self.run.is_some() && pressed("run.stop") {
             self.stop();
         }
     }
 
     fn commands(&self) -> Vec<Command> {
+        // The name, then the shortcut in effect.
+        let label = |name: &str, action| match crate::keymap::shortcut(action) {
+            keys if keys.is_empty() => name.to_string(),
+            keys => format!("{name}  {keys}"),
+        };
         let mut all = vec![
             Command {
                 id: "caret",
-                label: format!("{}  Ctrl+Shift+F10", tr!("testing.run_at_caret")),
+                label: label(tr!("testing.run_at_caret"), "run.test_at_caret"),
             },
             Command {
                 id: "all",
@@ -410,7 +409,7 @@ impl BuiltinPlugin for TestingPlugin {
         if self.last.is_some() {
             all.push(Command {
                 id: "rerun",
-                label: format!("{}  Ctrl+F5", tr!("testing.rerun")),
+                label: label(tr!("testing.rerun"), "run.rerun"),
             });
             all.push(Command {
                 id: "failed",

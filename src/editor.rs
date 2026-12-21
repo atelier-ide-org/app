@@ -2215,7 +2215,7 @@ impl EditorState {
             ui,
             None,
             tr!("editor_menu.reformat"),
-            Some("Ctrl+Alt+L"),
+            Some(&crate::keymap::shortcut("code.reformat")),
             false,
             editable,
         )

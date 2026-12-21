@@ -76,7 +76,7 @@ static TERMINAL_TOOL: ToolWindow = ToolWindow {
     title: Text("terminal"),
     icon: "terminal",
     dock: Dock::Bottom,
-    shortcut: "Ctrl+`",
+    shortcut: "Alt+F12, Ctrl+`",
 };
 static NOTIFICATIONS_TOOL: ToolWindow = ToolWindow {
     id: "notifications",
@@ -86,46 +86,46 @@ static NOTIFICATIONS_TOOL: ToolWindow = ToolWindow {
     shortcut: "",
 };
 
-/// Actions of Search Everywhere and of the main menu: (label, shortcut, icon).
+/// Actions of Search Everywhere and of the main menu: (label, action of the keymap, icon).
 const ACTIONS: [(Text, &str, &str); 23] = [
     (Text("open_project_dialog"), "", "project"),
-    (Text("open_file_dialog"), "", "openNewTab"),
-    (Text("save_all"), "Ctrl+S", "save"),
-    (Text("terminal"), "Alt+F12", "terminal"),
-    (Text("settings_dialog"), "Ctrl+Alt+S", "settings"),
+    (Text("open_file_dialog"), "file.open", "openNewTab"),
+    (Text("save_all"), "file.save", "save"),
+    (Text("terminal"), "window.terminal", "terminal"),
+    (Text("settings_dialog"), "file.settings", "settings"),
     (Text("plugins_dialog"), "", "settings"),
-    (Text("run_current_file"), "Shift+F10", "run"),
+    (Text("run_current_file"), "run.run", "run"),
     (Text("refresh_project"), "", "refresh"),
     (Text("open_project_new_window"), "", "openNewTab"),
     (Text("new_file_project"), "", "add"),
     (Text("notifications"), "", "notifications"),
-    (Text("reformat_code"), "Ctrl+Alt+L", "edit"),
-    (Text("optimize_imports"), "Ctrl+Alt+O", "edit"),
+    (Text("reformat_code"), "code.reformat", "edit"),
+    (Text("optimize_imports"), "code.optimize_imports", "edit"),
     (Text("projects.all"), "", "project"),
-    (Text("toggle_bookmark"), "F11", "add"),
-    (Text("show_bookmarks"), "Shift+F11", "project"),
+    (Text("toggle_bookmark"), "bookmarks.toggle", "add"),
+    (Text("show_bookmarks"), "bookmarks.show", "project"),
     (Text("show_history"), "", "refresh"),
     (Text("split_right"), "", "sideBySide"),
     (Text("split_down"), "", "unified"),
     (Text("close_split"), "", "editorOnly"),
     (Text("inspect_code"), "", "problems"),
-    (Text("override_methods"), "Ctrl+O", "edit"),
-    (Text("implement_methods"), "Ctrl+I", "edit"),
+    (Text("override_methods"), "code.override_methods", "edit"),
+    (Text("implement_methods"), "code.implement_methods", "edit"),
 ];
 
-/// The actions of the debugger, in the Run menu, Find Action and the keymap: (label, shortcut,
+/// The actions of the debugger, in the Run menu and Find Action: (label, action of the keymap,
 /// command of the `debugging` plugin, which handles the keys itself).
 const DEBUG_ACTIONS: [(Text, &str, &str); 6] = [
-    (Text("debug"), "Shift+F9", "debug"),
+    (Text("debug"), "debug.debug", "debug"),
     (
         Text("toggle_line_breakpoint"),
-        "Ctrl+F8",
+        "debug.toggle_breakpoint",
         "toggle_breakpoint",
     ),
-    (Text("step_over"), "F8", "step_over"),
-    (Text("step_into"), "F7", "step_into"),
-    (Text("step_out"), "Shift+F8", "step_out"),
-    (Text("resume_program"), "F9", "resume"),
+    (Text("step_over"), "debug.step_over", "step_over"),
+    (Text("step_into"), "debug.step_into", "step_into"),
+    (Text("step_out"), "debug.step_out", "step_out"),
+    (Text("resume_program"), "debug.resume", "resume"),
 ];
 
 /// The plugin of [`DEBUG_ACTIONS`].
@@ -137,14 +137,9 @@ fn debug_action(plugin: &str, command: &str) -> bool {
     plugin == DEBUGGER && DEBUG_ACTIONS.iter().any(|(_, _, id)| *id == command)
 }
 
-const SHORTCUTS: [(Text, Text); 71] = [
-    (Text("ctrl_o"), Text("override_methods")),
-    (Text("ctrl_i"), Text("implement_methods")),
-    (Text("ctrl_n"), Text("go_symbol")),
-    (Text("alt_insert"), Text("new_file")),
-    (Text("ctrl_s"), Text("save")),
-    (Text("ctrl_shift_s"), Text("save_as")),
-    (Text("ctrl_f4"), Text("close_tab")),
+/// The shortcuts the keymap does not change (the editor's own keys, the bookmark numbers, the
+/// switcher, double Shift): Settings > Keymap lists them, read-only. (keys, action)
+const SHORTCUTS: [(Text, Text); 36] = [
     (Text("ctrl_w_ctrl_shift_w"), Text("extend_shrink_selection")),
     (Text("ctrl_z"), Text("undo")),
     (Text("ctrl_shift_z"), Text("redo")),
@@ -153,25 +148,9 @@ const SHORTCUTS: [(Text, Text); 71] = [
     (Text("f2_shift_f2"), Text("next_previous_problem")),
     (Text("ctrl_shift_u"), Text("toggle_case")),
     (Text("alt_shift_up_down"), Text("move_line")),
-    (Text("ctrl_f"), Text("find_file")),
     (Text("double_shift_ctrl_p"), Text("search_everywhere")),
-    (Text("ctrl_shift_n"), Text("go_file")),
-    (Text("ctrl_alt_s"), Text("settings")),
-    (Text("ctrl_alt_shift_s"), Text("project_structure")),
-    (Text("alt_1"), Text("project_window")),
-    (Text("alt_f12_ctrl"), Text("terminal")),
-    (Text("shift_f10_f5"), Text("run_current_file")),
-    (Text("ctrl_f2"), Text("stop_run")),
     (Text("ctrl_space"), Text("code_completion")),
     (Text("shift_f6"), Text("rename")),
-    (Text("ctrl_alt_l"), Text("reformat_code")),
-    (Text("ctrl_alt_shift_l"), Text("reformat_file")),
-    (Text("ctrl_alt_o"), Text("optimize_imports")),
-    (
-        Text("ctrl_f_ctrl_r_f3"),
-        Text("find_replace_next_occurrence"),
-    ),
-    (Text("ctrl_shift_f"), Text("find_project")),
     (Text("ctrl_click_ctrl_b"), Text("go_declaration_usages")),
     (
         Text("ctrl_shift_b_ctrl_alt"),
@@ -181,29 +160,14 @@ const SHORTCUTS: [(Text, Text); 71] = [
     (Text("ctrl_f12"), Text("file_structure")),
     (Text("alt_enter"), Text("quick_actions_import")),
     (Text("ctrl_shift_m"), Text("matching_bracket_brace")),
-    (Text("ctrl_e"), Text("recent_files")),
-    (Text("ctrl_g"), Text("go_line")),
     (Text("ctrl_ctrl"), Text("collapse_expand_code")),
     (
         Text("ctrl_shift_ctrl_shift"),
         Text("collapse_all_expand_all"),
     ),
-    (Text("ctrl_alt_left"), Text("back_previous_location")),
-    (Text("ctrl_alt_right"), Text("forward_next_location")),
-    (Text("ctrl_k"), Text("commit")),
-    (Text("ctrl_shift_k"), Text("push")),
-    (Text("ctrl_t"), Text("update_project")),
-    (Text("alt_0"), Text("commit_window")),
-    (Text("alt_9"), Text("git_window")),
-    (Text("alt_7"), Text("structure_window")),
-    (Text("alt_8"), Text("services_window")),
     (Text("f7_shift_f7"), Text("next_previous_difference")),
     (Text("esc"), Text("give_keyboard_back_ide_terminal")),
-    (Text("ctrl_shift_a"), Text("find_action")),
-    (Text("ctrl_shift_e"), Text("recent_locations")),
     (Text("ctrl_tab"), Text("switch_file")),
-    (Text("f11"), Text("toggle_bookmark")),
-    (Text("shift_f11"), Text("show_bookmarks")),
     (Text("ctrl_shift_1_9"), Text("numbered_bookmark")),
     (Text("ctrl_1_9"), Text("go_numbered_bookmark")),
     (Text("alt_j"), Text("add_next_occurrence")),
@@ -324,6 +288,8 @@ struct Settings {
     window_maximized: bool,
     /// The buttons of the tool windows the user moved or hid (see `stripe`).
     stripes: stripe::Layout,
+    /// The shortcuts the user changed in Settings > Keymap.
+    keymap: crate::keymap::Overrides,
 }
 
 impl Settings {
@@ -1074,6 +1040,13 @@ impl Ide {
 
     fn blank(root: PathBuf, settings: Settings, reload: Option<Arc<AtomicBool>>) -> Self {
         let builtins = builtin::all();
+        // The tool windows have an action of the keymap each.
+        crate::keymap::register_tools(
+            [&PROJECT_TOOL, &TERMINAL_TOOL, &NOTIFICATIONS_TOOL]
+                .into_iter()
+                .chain(builtins.iter().flat_map(|p| p.tool_windows())),
+        );
+        crate::keymap::set(&settings.keymap);
         let (plugins, plugin_errors) = plugins::load(&root);
         let draft = Draft::of(&settings);
         let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
@@ -2475,70 +2448,97 @@ impl Ide {
         // The shortcuts of the plugins first: theirs hold more keys than the ones below, which
         // would take them (Ctrl+Shift+F, Find in Files, opened the search of the file as Ctrl+F).
         self.each_builtin(|plugin, ide| plugin.shortcuts(ctx, ide));
-        let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
-        // egui ignores extra Shift when matching logical shortcuts: most specific first.
-        if pressed(command | Modifiers::SHIFT, Key::S) {
+        // The keymap: the bindings of the user, else those of IntelliJ, modifiers exactly.
+        let action = |id| crate::keymap::pressed(ctx, id);
+        if action("file.save_as") {
             self.save_document(self.active, true);
         }
-        if pressed(command | Modifiers::ALT | Modifiers::SHIFT, Key::L) {
+        if action("code.reformat_file") {
             self.open_reformat_dialog();
         }
-        if pressed(command | Modifiers::ALT | Modifiers::SHIFT, Key::S) {
+        if action("file.project_structure") {
             self.open_project_structure();
         }
-        if pressed(command | Modifiers::ALT, Key::L) {
+        if action("code.reformat") {
             self.reformat_code();
         }
-        if pressed(command | Modifiers::ALT, Key::O) {
+        if action("code.optimize_imports") {
             self.reformat(FormatRequest {
                 imports_only: true,
                 ..Default::default()
             });
         }
-        if pressed(command | Modifiers::ALT, Key::S) {
+        if action("file.settings") {
             self.open_settings(self.settings_page);
         }
-        if pressed(command, Key::S) {
+        if action("file.save") {
             self.save_document(self.active, false);
         }
-        if pressed(command | Modifiers::ALT, Key::ArrowLeft) {
+        if action("navigate.back") {
             self.navigate_history(true);
         }
-        if pressed(command | Modifiers::ALT, Key::ArrowRight) {
+        if action("navigate.forward") {
             self.navigate_history(false);
         }
-        if pressed(command | Modifiers::SHIFT, Key::N) {
+        if action("navigate.file") {
             self.open_palette();
         }
-        if pressed(command, Key::N) {
+        if action("navigate.symbol") {
             self.open_palette_as(PaletteMode::Symbols);
         }
-        if pressed(Modifiers::ALT, Key::Insert) {
+        if action("file.new") {
             self.new_document();
         }
-        if pressed(command, Key::F4) && !self.documents.is_empty() {
+        if action("file.close_tab") && !self.documents.is_empty() {
             self.request(Pending::Close(self.active));
         }
-        if pressed(command, Key::F) {
+        if action("find.find") {
             let selected = self.selected_text();
             self.find.show(selected, false);
         }
-        if pressed(command, Key::R) {
+        if action("find.replace") {
             let selected = self.selected_text();
             self.find.show(selected, true);
         }
-        if pressed(Modifiers::SHIFT, Key::F3) {
+        if action("find.previous") {
             self.find_request = Some(crate::find::Action::Previous);
         }
-        if pressed(Modifiers::NONE, Key::F3) {
+        if action("find.next") {
             self.find_request = Some(crate::find::Action::Next);
         }
-        if pressed(Modifiers::SHIFT, Key::F11) {
+        if action("bookmarks.show") {
             self.open_palette_as(PaletteMode::Bookmarks);
         }
-        if pressed(Modifiers::NONE, Key::F11) {
+        if action("bookmarks.toggle") {
             self.toggle_bookmark();
         }
+        if action("navigate.recent_locations") {
+            self.open_palette_as(PaletteMode::Locations);
+        }
+        if action("navigate.find_action") {
+            self.open_palette_as(PaletteMode::Actions);
+        }
+        if action("navigate.recent_files") {
+            self.open_palette_as(PaletteMode::Recent);
+        }
+        if action("navigate.line") && !self.documents.is_empty() {
+            self.open_palette_as(PaletteMode::Line);
+        }
+        if action("run.run") {
+            self.run_selected();
+        }
+        if action("run.stop") {
+            self.stop_run();
+        }
+        // The tool windows (Alt+1…), those of the plugins too.
+        for tool in self.all_tools() {
+            if crate::keymap::tool_pressed(ctx, tool) {
+                self.toggle_tool(tool);
+            }
+        }
+        // Fixed keys. egui ignores extra Shift when matching logical shortcuts: most specific
+        // first.
+        let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
         for (i, key) in [
             Key::Num1,
             Key::Num2,
@@ -2560,35 +2560,11 @@ impl Ide {
                 self.go_to_bookmark(number);
             }
         }
-        if pressed(command | Modifiers::SHIFT, Key::E) {
-            self.open_palette_as(PaletteMode::Locations);
-        }
-        if pressed(command | Modifiers::SHIFT, Key::A) {
-            self.open_palette_as(PaletteMode::Actions);
-        }
         if pressed(command | Modifiers::SHIFT, Key::Tab) {
             self.switch_key(false);
         }
         if pressed(command, Key::Tab) {
             self.switch_key(true);
-        }
-        if pressed(command, Key::E) {
-            self.open_palette_as(PaletteMode::Recent);
-        }
-        if pressed(command, Key::G) && !self.documents.is_empty() {
-            self.open_palette_as(PaletteMode::Line);
-        }
-        if pressed(command, Key::Backtick) || pressed(Modifiers::ALT, Key::F12) {
-            self.toggle_tool(&TERMINAL_TOOL);
-        }
-        if pressed(Modifiers::ALT, Key::Num1) {
-            self.toggle_tool(&PROJECT_TOOL);
-        }
-        if pressed(Modifiers::SHIFT, Key::F10) || pressed(Modifiers::NONE, Key::F5) {
-            self.run_selected();
-        }
-        if pressed(command, Key::F2) {
-            self.stop_run();
         }
         // Double Shift opens Search Everywhere.
         let (shift, other) = ctx.input(|i| {
@@ -2698,7 +2674,8 @@ impl Ide {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         self.window_controls(ui, maximized);
                         ui.add_space(6.0);
-                        if ui::icon_button(ui, "settings", tr!("settings_ctrl_alt_s")).clicked() {
+                        let tip = crate::keymap::tip(tr!("settings"), "file.settings");
+                        if ui::icon_button(ui, "settings", &tip).clicked() {
                             self.open_settings(self.settings_page);
                         }
                         if ui::icon_button(ui, "search", tr!("search_everywhere_double_shift"))
@@ -2713,7 +2690,10 @@ impl Ide {
                         .ui(ui, |ui| {
                             for (index, (label, shortcut, _)) in ACTIONS.iter().enumerate() {
                                 if ui
-                                    .add(egui::Button::new(label.get()).shortcut_text(*shortcut))
+                                    .add(
+                                        egui::Button::new(label.get())
+                                            .shortcut_text(crate::keymap::shortcut(shortcut)),
+                                    )
                                     .clicked()
                                 {
                                     self.perform_action(index);
@@ -2722,10 +2702,8 @@ impl Ide {
                             }
                         });
                         let label = self.run_label();
-                        let tip = |text: String, keys: &str| {
-                            format!("{text} ({})", crate::i18n::shortcut(keys))
-                        };
-                        let debug = tip(trf!("debug_label", label = label), "Shift+F9");
+                        let tip = |text: String, id: &str| crate::keymap::tip(&text, id);
+                        let debug = tip(trf!("debug_label", label = label), "debug.debug");
                         if ui::icon_button(ui, "debug", &debug).clicked() {
                             self.run_builtin_command(DEBUGGER, "debug");
                         }
@@ -2734,7 +2712,7 @@ impl Ide {
                         {
                             self.stop_run();
                         }
-                        let run = tip(trf!("run_label", label = label), "Shift+F10");
+                        let run = tip(trf!("run_label", label = label), "run.run");
                         if ui::icon_button(ui, "run", &run).clicked() {
                             self.run_selected();
                         }
@@ -2845,9 +2823,11 @@ impl Ide {
             ));
             ui.add(button).clicked()
         };
+        // The shortcut of an action, as the keymap has it.
+        let keys = crate::keymap::shortcut;
         let menu = ui.menu_button(tr!("file"), |ui| {
             ui.set_min_width(MENU_WIDTH);
-            if item(ui, "add", tr!("new_file"), "Alt+Insert") {
+            if item(ui, "add", tr!("new_file"), &keys("file.new")) {
                 self.new_document();
                 ui.close();
             }
@@ -2856,7 +2836,7 @@ impl Ide {
                 ui.close();
             }
             ui.separator();
-            if item(ui, "folder", tr!("open_file_dialog"), "") {
+            if item(ui, "folder", tr!("open_file_dialog"), &keys("file.open")) {
                 self.choose_file();
                 ui.close();
             }
@@ -2884,11 +2864,11 @@ impl Ide {
                 }
             });
             ui.separator();
-            if item(ui, "save", tr!("save"), "Ctrl+S") {
+            if item(ui, "save", tr!("save"), &keys("file.save")) {
                 self.save_document(self.active, false);
                 ui.close();
             }
-            if item(ui, "", tr!("save_as_dialog"), "Ctrl+Shift+S") {
+            if item(ui, "", tr!("save_as_dialog"), &keys("file.save_as")) {
                 self.save_document(self.active, true);
                 ui.close();
             }
@@ -2897,7 +2877,12 @@ impl Ide {
                 ui.close();
             }
             ui.separator();
-            if item(ui, "settings", tr!("settings_dialog"), "Ctrl+Alt+S") {
+            if item(
+                ui,
+                "settings",
+                tr!("settings_dialog"),
+                &keys("file.settings"),
+            ) {
                 self.open_settings(self.settings_page);
                 ui.close();
             }
@@ -2905,7 +2890,7 @@ impl Ide {
                 ui,
                 "structure",
                 tr!("project_structure_dialog"),
-                &crate::i18n::shortcut("Ctrl+Alt+Shift+S"),
+                &keys("file.project_structure"),
             ) {
                 self.open_project_structure();
                 ui.close();
@@ -2919,7 +2904,7 @@ impl Ide {
         open_on_hover(ui, &menu.response);
         let menu = ui.menu_button(tr!("edit"), |ui| {
             ui.set_min_width(MENU_WIDTH);
-            if item(ui, "search", tr!("find_dialog"), "Ctrl+F") {
+            if item(ui, "search", tr!("find_dialog"), &keys("find.find")) {
                 let selected = self.selected_text();
                 self.find.show(selected, false);
                 ui.close();
@@ -2935,7 +2920,7 @@ impl Ide {
                 }
                 ui.close();
             }
-            if item(ui, "", tr!("replace_dialog"), "Ctrl+R") {
+            if item(ui, "", tr!("replace_dialog"), &keys("find.replace")) {
                 let selected = self.selected_text();
                 self.find.show(selected, true);
                 ui.close();
@@ -2956,11 +2941,8 @@ impl Ide {
                 .flat_map(|p| p.commands().into_iter().map(move |c| (p.id(), c)))
                 .collect();
             for (plugin, command) in core {
-                let (label, shortcut) = command
-                    .label
-                    .split_once("  ")
-                    .unwrap_or((&command.label, ""));
-                if item(ui, "", label, shortcut) {
+                let (label, shortcut) = crate::keymap::command_label(plugin, &command);
+                if item(ui, "", &label, &shortcut) {
                     self.run_builtin_command(plugin, command.id);
                     ui.close();
                 }
@@ -2969,15 +2951,20 @@ impl Ide {
         open_on_hover(ui, &menu.response);
         let menu = ui.menu_button(tr!("code"), |ui| {
             ui.set_min_width(MENU_WIDTH);
-            if item(ui, "", tr!("reformat_code"), "Ctrl+Alt+L") {
+            if item(ui, "", tr!("reformat_code"), &keys("code.reformat")) {
                 self.reformat_code();
                 ui.close();
             }
-            if item(ui, "", tr!("reformat_file"), tr!("ctrl_alt_shift_l")) {
+            if item(ui, "", tr!("reformat_file"), &keys("code.reformat_file")) {
                 self.open_reformat_dialog();
                 ui.close();
             }
-            if item(ui, "", tr!("optimize_imports"), "Ctrl+Alt+O") {
+            if item(
+                ui,
+                "",
+                tr!("optimize_imports"),
+                &keys("code.optimize_imports"),
+            ) {
                 self.reformat(FormatRequest {
                     imports_only: true,
                     ..Default::default()
@@ -2985,11 +2972,21 @@ impl Ide {
                 ui.close();
             }
             ui.separator();
-            if item(ui, "", tr!("override_methods"), "Ctrl+O") {
+            if item(
+                ui,
+                "",
+                tr!("override_methods"),
+                &keys("code.override_methods"),
+            ) {
                 self.request_members(Members::Override);
                 ui.close();
             }
-            if item(ui, "", tr!("implement_methods"), "Ctrl+I") {
+            if item(
+                ui,
+                "",
+                tr!("implement_methods"),
+                &keys("code.implement_methods"),
+            ) {
                 self.request_members(Members::Implement);
                 ui.close();
             }
@@ -3004,7 +3001,7 @@ impl Ide {
                         ui,
                         tool.icon,
                         tool.title.get(),
-                        &crate::i18n::shortcut(tool.shortcut),
+                        &crate::keymap::tool_shortcut(tool),
                     ) {
                         self.open_tool(tool);
                         ui.close();
@@ -3057,7 +3054,7 @@ impl Ide {
         open_on_hover(ui, &menu.response);
         let menu = ui.menu_button(tr!("run"), |ui| {
             ui.set_min_width(MENU_WIDTH);
-            if item(ui, "run", tr!("run_current_file"), "Shift+F10") {
+            if item(ui, "run", tr!("run_current_file"), &keys("run.run")) {
                 self.run_file();
                 ui.close();
             }
@@ -3067,7 +3064,7 @@ impl Ide {
                     ui.separator();
                 }
                 let icon = if index == 0 { "debug" } else { "" };
-                if item(ui, icon, label.get(), &crate::i18n::shortcut(shortcut)) {
+                if item(ui, icon, label.get(), &keys(shortcut)) {
                     self.run_builtin_command(DEBUGGER, command);
                     ui.close();
                 }
@@ -3096,12 +3093,9 @@ impl Ide {
                     ui.menu_button((menu_icon(ui, icon), *name), |ui| {
                         ui.set_min_width(MENU_WIDTH);
                         for command in commands {
-                            let label = command
-                                .label
-                                .split_once(" : ")
-                                .map_or(command.label.as_str(), |(_, l)| l);
-                            let (label, shortcut) = label.split_once("  ").unwrap_or((label, ""));
-                            if item(ui, "", label, shortcut) {
+                            let (label, shortcut) = crate::keymap::command_label(plugin, command);
+                            let label = label.split_once(" : ").map_or(label.as_str(), |(_, l)| l);
+                            if item(ui, "", label, &shortcut) {
                                 self.run_builtin_command(plugin, command.id);
                                 ui.close();
                             }
@@ -3357,7 +3351,7 @@ impl Ide {
                 if ui
                     .add(
                         egui::Button::new(trf!("run_label", label = label))
-                            .shortcut_text("Shift+F10"),
+                            .shortcut_text(crate::keymap::shortcut("run.run")),
                     )
                     .clicked()
                 {
@@ -3367,7 +3361,7 @@ impl Ide {
                 if ui
                     .add(
                         egui::Button::new(trf!("debug_label", label = label))
-                            .shortcut_text(crate::i18n::shortcut("Shift+F9")),
+                            .shortcut_text(crate::keymap::shortcut("debug.debug")),
                     )
                     .clicked()
                 {
@@ -3376,7 +3370,10 @@ impl Ide {
                 }
                 if self.run_pane().is_some()
                     && ui
-                        .add(egui::Button::new(tr!("stop_run")).shortcut_text("Ctrl+F2"))
+                        .add(
+                            egui::Button::new(tr!("stop_run"))
+                                .shortcut_text(crate::keymap::shortcut("run.stop")),
+                        )
                         .clicked()
                 {
                     self.stop_run();
@@ -3867,7 +3864,7 @@ impl Ide {
                 ui,
                 Some("add"),
                 tr!("new_file_dialog"),
-                Some("Alt+Insert"),
+                Some(&crate::keymap::shortcut("file.new")),
                 false,
             )
             .clicked()
@@ -5047,11 +5044,8 @@ impl Ide {
                         .rect_filled(button, t.components.control.radius, t.pressed);
                 }
                 ui::paint_icon(ui, "rerun", button.shrink(2.0));
-                let tip = format!(
-                    "{} ({})",
-                    trf!("rerun_configuration", label = name),
-                    crate::i18n::shortcut("Ctrl+F5")
-                );
+                let tip =
+                    crate::keymap::tip(&trf!("rerun_configuration", label = name), "run.rerun");
                 if clicked.on_hover_text(tip).clicked() {
                     rerun = Some(name.clone());
                 }
@@ -6052,7 +6046,7 @@ impl Ide {
                                     ui,
                                     Some("closeSmall"),
                                     tr!("close"),
-                                    Some("Ctrl+F4"),
+                                    Some(&crate::keymap::shortcut("file.close_tab")),
                                     false,
                                 )
                                 .clicked()
@@ -6257,14 +6251,15 @@ impl Ide {
     fn welcome(&mut self, ui: &mut egui::Ui) {
         let t = self.theme(ui.ctx());
         let rect = ui.max_rect();
+        let keys = crate::keymap::shortcut;
         let lines = [
-            (tr!("search_everywhere"), tr!("double_shift")),
-            (tr!("go_file"), tr!("ctrl_shift_n")),
-            (tr!("recent_files"), "Ctrl+E"),
-            (tr!("go_symbol"), "Ctrl+N"),
-            (tr!("new_file"), "Alt+Insert"),
-            ("Terminal", "Alt+F12"),
-            ("Commit", "Ctrl+K"),
+            (tr!("search_everywhere"), tr!("double_shift").to_string()),
+            (tr!("go_file"), keys("navigate.file")),
+            (tr!("recent_files"), keys("navigate.recent_files")),
+            (tr!("go_symbol"), keys("navigate.symbol")),
+            (tr!("new_file"), keys("file.new")),
+            ("Terminal", keys("window.terminal")),
+            ("Commit", keys("git.commit")),
         ];
         let top = rect.center().y - lines.len() as f32 * 15.0 - 20.0;
         for (i, (label, shortcut)) in lines.iter().enumerate() {
@@ -6279,7 +6274,7 @@ impl Ide {
             ui.painter().text(
                 pos2(rect.center().x + 6.0, y),
                 Align2::LEFT_CENTER,
-                *shortcut,
+                shortcut,
                 FontId::proportional(13.5),
                 t.link,
             );
@@ -7090,7 +7085,7 @@ impl Ide {
                 hits.push(Hit {
                     mark: None,
                     label: label.get().to_string(),
-                    hint: shortcut.to_string(),
+                    hint: crate::keymap::shortcut(shortcut),
                     icon: Some(*icon),
                     file: None,
                     target: Target::Action(i),
@@ -7103,7 +7098,7 @@ impl Ide {
                     hits.push(Hit {
                         mark: None,
                         label: label.get().to_string(),
-                        hint: crate::i18n::shortcut(shortcut),
+                        hint: crate::keymap::shortcut(shortcut),
                         icon: Some("debug"),
                         file: None,
                         target: Target::Builtin(DEBUGGER, command),
@@ -7120,14 +7115,11 @@ impl Ide {
                     continue;
                 }
                 if command.label.to_lowercase().contains(&query) {
-                    let (label, hint) = command
-                        .label
-                        .split_once("  ")
-                        .unwrap_or((&command.label, ""));
+                    let (label, hint) = crate::keymap::command_label(plugin.id(), &command);
                     hits.push(Hit {
                         mark: None,
-                        label: label.to_string(),
-                        hint: hint.to_string(),
+                        label,
+                        hint,
                         // The icon of the plugin the command belongs to.
                         icon: Some(plugin.icon()),
                         file: None,

@@ -27,7 +27,8 @@ pub struct ToolWindow {
     /// Name of an icon of the IntelliJ set (`ui::icon_source`).
     pub icon: &'static str,
     pub dock: Dock,
-    /// With the English names of the keys: `i18n::shortcut` shows it.
+    /// Its shortcut by default (several separated by commas), with the English names of the
+    /// keys: the action `window.<id>` of the keymap, which the user can change.
     pub shortcut: &'static str,
 }
 

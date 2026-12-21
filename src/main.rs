@@ -18,6 +18,7 @@ mod highlight;
 mod icon_set;
 mod icons;
 mod jump_list;
+mod keymap;
 mod languages;
 mod plugins;
 mod project;
