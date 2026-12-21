@@ -41,6 +41,7 @@ mod portable;
 mod projects_page;
 mod reformat;
 mod run_configs;
+mod run_console;
 mod settings_page;
 mod split;
 mod stripe;
@@ -728,8 +729,8 @@ pub struct Ide {
     palette_mode: PaletteMode,
     /// The run configurations, and the project they were read for.
     run_configs: (PathBuf, run_configs::RunConfigs),
-    /// The terminal pane each configuration last ran in.
-    run_panes: std::collections::HashMap<String, u64>,
+    /// The last run of each configuration: its console and how it went.
+    run_panes: std::collections::HashMap<String, run_console::RunSession>,
     run_dialog: Option<run_configs::Dialog>,
     symbol_index: symbols::Index,
     /// Files in the order they were last used, the most recent first.
@@ -1925,8 +1926,12 @@ impl Ide {
             self.active_terminal = self.terminals.len() - 1;
         }
     }
-    /// Starts the active pane's shell again, in the same place.
+    /// Starts the active pane's shell again, in the same place; a run console runs its
+    /// configuration again.
     fn restart_terminal(&mut self) {
+        if self.rerun_active() {
+            return;
+        }
         let Some(shell) = self
             .terminals
             .get_mut(self.active_terminal)
@@ -2084,7 +2089,8 @@ impl Ide {
                 .flat_map(|tab| Self::shells(tab, false))
                 .collect(),
         };
-        let running = crate::stats::running_under(&shells);
+        let mut running = crate::stats::running_under(&shells);
+        running.extend(self.runs_in(&shells));
         if running.is_empty() {
             self.close_terminals_now(what);
         } else {
@@ -3296,7 +3302,12 @@ impl Ide {
     /// Run configuration widget: IntelliJ's "Current File".
     fn run_widget(&mut self, ui: &mut egui::Ui) {
         let label = self.run_label();
-        let response = ui::icon_text_button(ui, None, &label, true);
+        // How the last run of the selected configuration went.
+        let state = (self.run_configs.1.selected.clone()).and_then(|name| self.run_state(&name));
+        let response = ui::icon_text_button(ui, state.map(|s| s.static_icon()), &label, true);
+        if let Some(state) = state {
+            response.clone().on_hover_text(state.describe());
+        }
         egui::Popup::menu(&response)
             .id(egui::Id::unique("run_menu"))
             .show(|ui| {
@@ -4911,8 +4922,12 @@ impl Ide {
         let mut close = None;
         let mut close_pane = false;
         let mut detach: Option<usize> = None;
+        let mut rerun: Option<String> = None;
         let mut tab_rects: Vec<Rect> = Vec::new();
         for (index, tab) in self.terminals.iter().enumerate() {
+            // The console of a run configuration: its state before the name, Rerun after it.
+            let run = self.run_of_tab(tab);
+            let run_width = if run.is_some() { 42.0 } else { 0.0 };
             let galley = ui.painter().layout_no_wrap(
                 tab.name().to_string(),
                 FontId::proportional(12.5),
@@ -4930,7 +4945,7 @@ impl Ide {
                 )
                 .size()
                 .x;
-            let width = galley.size().x + 44.0 + usage_width + 8.0;
+            let width = galley.size().x + 44.0 + usage_width + 8.0 + run_width;
             if x + width > limit {
                 break;
             }
@@ -4946,11 +4961,45 @@ impl Ide {
                 self.drag = Some(Drag::Tab(index));
             }
             ui::paint_tab(ui, rect, active, response.hovered());
+            let name_x = rect.left() + 12.0 + if run.is_some() { 20.0 } else { 0.0 };
+            let name_end = name_x + galley.size().x;
             ui.painter().galley(
-                pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0),
+                pos2(name_x, rect.center().y - galley.size().y / 2.0),
                 galley,
                 t.text,
             );
+            if let Some((name, state)) = &run {
+                let icon = pos2(rect.left() + 19.0, rect.center().y);
+                run_console::paint_state(ui, icon, *state);
+                ui.interact(
+                    Rect::from_center_size(icon, vec2(16.0, 16.0)),
+                    egui::Id::unique(("terminal_run_state", index)),
+                    Sense::hover(),
+                )
+                .on_hover_text(state.describe());
+                let button = Rect::from_center_size(
+                    pos2(name_end + 13.0, rect.center().y),
+                    vec2(18.0, 18.0),
+                );
+                let clicked = ui.interact(
+                    button,
+                    egui::Id::unique(("terminal_rerun", index)),
+                    Sense::click(),
+                );
+                if clicked.hovered() {
+                    ui.painter()
+                        .rect_filled(button, t.components.control.radius, t.pressed);
+                }
+                ui::paint_icon(ui, "rerun", button.shrink(2.0));
+                let tip = format!(
+                    "{} ({})",
+                    trf!("rerun_configuration", label = name),
+                    crate::i18n::shortcut("Ctrl+F5")
+                );
+                if clicked.on_hover_text(tip).clicked() {
+                    rerun = Some(name.clone());
+                }
+            }
             if let Some(text) = usage {
                 ui.painter().text(
                     pos2(rect.right() - 30.0, rect.center().y),
@@ -5025,6 +5074,9 @@ impl Ide {
         }
         if let Some(index) = select {
             self.active_terminal = index;
+        }
+        if let Some(name) = rerun {
+            self.rerun(&name);
         }
         if let Some(index) = close {
             self.close_terminal(index);
@@ -6775,20 +6827,15 @@ impl Ide {
 
     /// Ctrl+F2: stops what runs in the active terminal, as Ctrl+C there would.
     fn stop_run(&mut self) {
-        // The terminal of the selected configuration, else the active one.
-        let run = self.run_pane();
-        let pane = match run {
-            Some(id) => self
-                .terminals
-                .iter_mut()
-                .flat_map(|tab| tab.root.leaves_mut())
-                .find(|p| p.id == id),
-            None => self
-                .terminals
-                .get_mut(self.active_terminal)
-                .and_then(|tab| tab.pane()),
+        // The run of a configuration, else what runs in the active terminal.
+        if self.stop_config_run() {
+            return;
         }
-        .filter(|pane| !pane.term.exited);
+        let pane = self
+            .terminals
+            .get_mut(self.active_terminal)
+            .and_then(|tab| tab.pane())
+            .filter(|pane| !pane.term.exited);
         match pane {
             Some(pane) => {
                 let result = pane.term.write(b"\x03");
@@ -8545,6 +8592,7 @@ impl eframe::App for Ide {
                 }
             }
         }
+        self.watch_runs(ctx);
         if !self.terminals.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }

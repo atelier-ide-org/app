@@ -48,7 +48,9 @@ pub(super) fn draw_panes(
             if !error.is_empty() {
                 ui.colored_label(t.error, error);
             }
-            if tab.count() == 1 && tab.root.leaves().first().is_some_and(|p| p.term.exited) {
+            // A run console says itself how its program ended.
+            let ended = |p: &&Pane| p.term.exited && !p.term.run;
+            if tab.count() == 1 && tab.root.leaves().first().is_some_and(ended) {
                 ui.colored_label(t.warning, tr!("session_ended_restart_open_new"));
             }
             const GAP: f32 = 6.0;
