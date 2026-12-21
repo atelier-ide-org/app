@@ -454,6 +454,20 @@ enum Pending {
     Quit,
 }
 
+/// What closes once the programs running in terminals may be stopped.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum TerminalClose {
+    /// The active pane of the Terminal panel.
+    Pane,
+    /// A tab of the Terminal panel.
+    Tab(usize),
+    /// The active pane of a terminal window, or the window.
+    WindowPane(egui::ViewportId),
+    Window(egui::ViewportId),
+    /// The IDE.
+    Quit,
+}
+
 struct Note {
     title: String,
     text: String,
@@ -789,6 +803,11 @@ pub struct Ide {
     pending: Option<Pending>,
     /// Project waiting for the "this window / new window" choice.
     project_choice: Option<PathBuf>,
+    /// A terminal, or the IDE, waiting to be closed while programs still run in its shells,
+    /// and the names of these programs.
+    terminal_close: Option<(TerminalClose, Vec<String>)>,
+    /// The programs of the terminals were asked about before quitting.
+    quit_checked: bool,
     can_quit: bool,
     cursor: (usize, usize),
     /// Language intelligence (completion, problems, tooltips) for the open project.
@@ -1172,6 +1191,8 @@ impl Ide {
             balloons: Vec::new(),
             pending: None,
             project_choice: None,
+            terminal_close: None,
+            quit_checked: false,
             can_quit: false,
             cursor: (1, 1),
             reload,
@@ -1828,6 +1849,11 @@ impl Ide {
         true
     }
     fn request(&mut self, action: Pending) {
+        // Quitting stops the programs of the terminals: asked first, then the unsaved files.
+        if matches!(action, Pending::Quit) && !self.quit_checked {
+            self.close_terminals(TerminalClose::Quit);
+            return;
+        }
         let dirty = match action {
             Pending::Close(i) => self.documents.get(i).is_some_and(Document::dirty),
             _ => self.documents.iter().any(Document::dirty),
@@ -2025,8 +2051,78 @@ impl Ide {
         }
     }
 
-    /// Closes the active pane, or the tab when it is the last one.
+    /// The process ids of the shells of a tab: all of them, or its active pane only.
+    fn shells(tab: &TerminalTab, active_only: bool) -> Vec<u32> {
+        (tab.root.leaves().iter())
+            .filter(|p| !active_only || p.id == tab.active)
+            .filter(|p| !p.term.exited)
+            .filter_map(|p| p.term.pid())
+            .collect()
+    }
+
+    /// Closes `what` now when nothing runs in its shells, or asks first.
+    fn close_terminals(&mut self, what: TerminalClose) {
+        let window = |id: egui::ViewportId| self.terminal_windows.iter().find(|w| w.id == id);
+        let shells = match what {
+            TerminalClose::Pane => (self.terminals.get(self.active_terminal))
+                .map(|tab| Self::shells(tab, tab.count() > 1))
+                .unwrap_or_default(),
+            TerminalClose::Tab(index) => (self.terminals.get(index))
+                .map(|tab| Self::shells(tab, false))
+                .unwrap_or_default(),
+            TerminalClose::WindowPane(id) => window(id)
+                .map(|w| Self::shells(&w.tab, w.tab.count() > 1))
+                .unwrap_or_default(),
+            TerminalClose::Window(id) => window(id)
+                .map(|w| Self::shells(&w.tab, false))
+                .unwrap_or_default(),
+            TerminalClose::Quit => (self.terminals.iter())
+                .chain(self.terminal_windows.iter().map(|w| &w.tab))
+                .flat_map(|tab| Self::shells(tab, false))
+                .collect(),
+        };
+        let running = crate::stats::running_under(&shells);
+        if running.is_empty() {
+            self.close_terminals_now(what);
+        } else {
+            self.terminal_close = Some((what, running));
+        }
+    }
+
+    fn close_terminals_now(&mut self, what: TerminalClose) {
+        let window =
+            |ide: &Self, id: egui::ViewportId| ide.terminal_windows.iter().position(|w| w.id == id);
+        match what {
+            TerminalClose::Pane => self.close_pane_now(),
+            TerminalClose::Tab(index) => self.close_terminal_now(index),
+            TerminalClose::WindowPane(id) => {
+                if let Some(w) = window(self, id) {
+                    self.window_action_now(w, terminal_windows::WindowAction::ClosePane);
+                }
+            }
+            TerminalClose::Window(id) => {
+                if let Some(w) = window(self, id) {
+                    self.window_action_now(w, terminal_windows::WindowAction::Close);
+                }
+            }
+            TerminalClose::Quit => {
+                self.quit_checked = true;
+                self.request(Pending::Quit);
+            }
+        }
+    }
+
+    /// Closes the active pane, or the tab when it is the last one, once its programs may stop.
     fn close_pane(&mut self) {
+        self.close_terminals(TerminalClose::Pane);
+    }
+
+    /// Closes tab `index` of the Terminal panel, once its programs may stop.
+    fn close_terminal(&mut self, index: usize) {
+        self.close_terminals(TerminalClose::Tab(index));
+    }
+
+    fn close_pane_now(&mut self) {
         let index = self.active_terminal;
         match self.terminals.get_mut(index) {
             Some(tab) if tab.count() > 1 => {
@@ -2037,10 +2133,10 @@ impl Ide {
                     tab.active = first.id;
                 }
             }
-            _ => self.close_terminal(index),
+            _ => self.close_terminal_now(index),
         }
     }
-    fn close_terminal(&mut self, index: usize) {
+    fn close_terminal_now(&mut self, index: usize) {
         if index < self.terminals.len() {
             self.terminals.remove(index);
         }
@@ -6532,6 +6628,48 @@ impl Ide {
                 None => {}
             }
         }
+        if let Some((what, programs)) = self.terminal_close.clone() {
+            let modal = crate::ui::modal(ctx, "programs_running").show(ctx, |ui| {
+                ui.set_width(460.0);
+                ui::dialog_title(ui, tr!("programs_running"));
+                ui.label(if what == TerminalClose::Quit {
+                    tr!("programs_running_quit")
+                } else {
+                    tr!("programs_running_detail")
+                });
+                ui.add_space(4.0);
+                for program in &programs {
+                    ui.label(RichText::new(program).monospace());
+                }
+                ui.add_space(12.0);
+                let mut close = None;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui::button(ui, tr!("cancel")).clicked()
+                        || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                    {
+                        close = Some(false);
+                    }
+                    let label = if what == TerminalClose::Quit {
+                        tr!("exit")
+                    } else {
+                        tr!("close_anyway")
+                    };
+                    if ui::primary_button(ui, label).clicked() {
+                        close = Some(true);
+                    }
+                });
+                close
+            });
+            match modal.inner {
+                Some(true) => {
+                    self.terminal_close = None;
+                    self.close_terminals_now(what);
+                }
+                Some(false) => self.terminal_close = None,
+                None if modal.should_close() => self.terminal_close = None,
+                None => {}
+            }
+        }
         if let Some(action) = self.pending.clone() {
             crate::ui::modal(ctx, "unsaved").show(ctx, |ui| {
                 ui.set_width(460.0);
@@ -6558,6 +6696,8 @@ impl Ide {
                         || ui.input(|i| i.key_pressed(egui::Key::Escape))
                     {
                         self.pending = None;
+                        // A later quit asks about the terminals again.
+                        self.quit_checked = false;
                     }
                     if ui::button(ui, tr!("don_t_save")).clicked() {
                         self.pending = None;

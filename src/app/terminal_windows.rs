@@ -240,7 +240,7 @@ pub(super) struct TerminalWindow {
 }
 
 /// What a terminal window asked of the IDE.
-enum WindowAction {
+pub(super) enum WindowAction {
     /// Back in the Terminal panel.
     Attach,
     Split(bool),
@@ -318,7 +318,21 @@ impl Ide {
         self.set_terminal(true);
     }
 
+    /// Does what a terminal window asked; closing asks first when programs still run in it.
     fn window_action(&mut self, w: usize, action: WindowAction) {
+        let Some(id) = self.terminal_windows.get(w).map(|window| window.id) else {
+            return;
+        };
+        match action {
+            WindowAction::Close => self.close_terminals(super::TerminalClose::Window(id)),
+            WindowAction::ClosePane => {
+                self.close_terminals(super::TerminalClose::WindowPane(id));
+            }
+            action => self.window_action_now(w, action),
+        }
+    }
+
+    pub(super) fn window_action_now(&mut self, w: usize, action: WindowAction) {
         match action {
             WindowAction::Attach => self.attach_terminal(w),
             WindowAction::Close => {
