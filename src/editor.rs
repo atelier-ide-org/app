@@ -1900,8 +1900,7 @@ impl EditorState {
             }
             Key::Z if m.command && m.shift => return self.redo(text),
             Key::Z if m.command => return self.undo(text),
-            // Redo after an undo (the Windows habit), otherwise IntelliJ's delete line.
-            Key::Y if m.command && !self.redo.is_empty() => return self.redo(text),
+            // IntelliJ's Delete Line, always: redo is Ctrl+Shift+Z.
             Key::Y if m.command => {
                 self.delete_line(text);
                 return true;

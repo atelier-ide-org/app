@@ -131,7 +131,7 @@ fn debug_action(plugin: &str, command: &str) -> bool {
     plugin == DEBUGGER && DEBUG_ACTIONS.iter().any(|(_, _, id)| *id == command)
 }
 
-const SHORTCUTS: [(Text, Text); 64] = [
+const SHORTCUTS: [(Text, Text); 67] = [
     (Text("ctrl_o"), Text("open_file")),
     (Text("ctrl_n"), Text("go_symbol")),
     (Text("alt_insert"), Text("new_file")),
@@ -139,6 +139,9 @@ const SHORTCUTS: [(Text, Text); 64] = [
     (Text("ctrl_shift_s"), Text("save_as")),
     (Text("ctrl_f4"), Text("close_tab")),
     (Text("ctrl_w_ctrl_shift_w"), Text("extend_shrink_selection")),
+    (Text("ctrl_z"), Text("undo")),
+    (Text("ctrl_shift_z"), Text("redo")),
+    (Text("ctrl_y"), Text("delete_line")),
     (Text("ctrl_shift_j"), Text("join_lines")),
     (Text("f2_shift_f2"), Text("next_previous_problem")),
     (Text("ctrl_shift_u"), Text("toggle_case")),

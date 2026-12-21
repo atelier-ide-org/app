@@ -14,7 +14,7 @@ fn ctrl_y_deletes_the_current_line() {
 }
 
 #[test]
-fn ctrl_y_redoes_what_was_just_undone() {
+fn ctrl_y_deletes_the_line_even_after_an_undo() {
     let mut text = "one\ntwo".to_string();
     let mut s = EditorState::default();
     s.sync(&text);
@@ -24,9 +24,26 @@ fn ctrl_y_redoes_what_was_just_undone() {
     assert!(s.undo(&mut text));
     assert_eq!(text, "one\ntwo");
     assert!(s.key(&mut text, "js", Key::Y, Modifiers::COMMAND, 10));
-    assert_eq!(text, "one!\ntwo", "redone, not a deleted line");
-    assert!(s.key(&mut text, "js", Key::Y, Modifiers::COMMAND, 10));
-    assert_eq!(text, "two", "nothing left to redo: the line goes");
+    assert_eq!(text, "two", "the line goes, nothing is redone");
+}
+
+#[test]
+fn ctrl_shift_z_redoes_what_was_just_undone() {
+    let mut text = "one\ntwo".to_string();
+    let mut s = EditorState::default();
+    s.sync(&text);
+    s.select(3, 3);
+    s.insert(&mut text, "!", false);
+    assert!(s.undo(&mut text));
+    assert_eq!(text, "one\ntwo");
+    assert!(s.key(
+        &mut text,
+        "js",
+        Key::Z,
+        Modifiers::COMMAND | Modifiers::SHIFT,
+        10
+    ));
+    assert_eq!(text, "one!\ntwo");
 }
 
 fn folding(text: &str) -> EditorState {
