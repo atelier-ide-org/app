@@ -16,7 +16,8 @@ pub static TOOL_WINDOWS: [ToolWindow; 1] = [ToolWindow {
     title: crate::i18n::Text("k8s.kubernetes"),
     icon: "k8s/icon",
     dock: Dock::Bottom,
-    shortcut: "Alt+8",
+    // Alt+8 is the Services window's, as in IntelliJ, where Kubernetes has no shortcut.
+    shortcut: "",
 }];
 
 const REFRESH_EVERY: Duration = Duration::from_secs(5);
@@ -1147,10 +1148,22 @@ impl BuiltinPlugin for K8sPlugin {
         self.poll(ctx, host);
     }
 
-    fn shortcuts(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Num8)) {
-            host.show_tool_window(&TOOL_WINDOWS[0]);
-        }
+    fn services(&self) -> Vec<crate::features::services::Item> {
+        use crate::features::services::{Item, State};
+        // The contexts are read once the Kubernetes window has shown.
+        (self.contexts.iter())
+            .map(|name| Item {
+                group: tr!("k8s.kubernetes"),
+                icon: "k8s/icon",
+                label: name.clone(),
+                state: match self.context.as_ref() == Some(name) {
+                    true => State::Current,
+                    false => State::Idle,
+                },
+                run: None,
+                tool: Some(&TOOL_WINDOWS[0]),
+            })
+            .collect()
     }
 
     fn tool_window(&mut self, id: &str, ui: &mut egui::Ui, _host: &mut dyn Host) {
@@ -1184,7 +1197,7 @@ impl BuiltinPlugin for K8sPlugin {
         vec![
             Command {
                 id: "k8s.open",
-                label: tr!("k8s.kubernetes_resources_alt_8").into(),
+                label: tr!("k8s.kubernetes_resources").into(),
             },
             Command {
                 id: "k8s.restart",

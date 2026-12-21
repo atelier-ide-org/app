@@ -134,7 +134,7 @@ fn debug_action(plugin: &str, command: &str) -> bool {
     plugin == DEBUGGER && DEBUG_ACTIONS.iter().any(|(_, _, id)| *id == command)
 }
 
-const SHORTCUTS: [(Text, Text); 69] = [
+const SHORTCUTS: [(Text, Text); 70] = [
     (Text("ctrl_o"), Text("open_file")),
     (Text("ctrl_n"), Text("go_symbol")),
     (Text("alt_insert"), Text("new_file")),
@@ -191,7 +191,8 @@ const SHORTCUTS: [(Text, Text); 69] = [
     (Text("ctrl_t"), Text("update_project")),
     (Text("alt_0"), Text("commit_window")),
     (Text("alt_9"), Text("git_window")),
-    (Text("alt_8"), Text("kubernetes_window")),
+    (Text("alt_7"), Text("structure_window")),
+    (Text("alt_8"), Text("services_window")),
     (Text("f7_shift_f7"), Text("next_previous_difference")),
     (Text("esc"), Text("give_keyboard_back_ide_terminal")),
     (Text("ctrl_shift_a"), Text("find_action")),
@@ -737,6 +738,8 @@ pub struct Ide {
     run_configs: (PathBuf, run_configs::RunConfigs),
     /// The last run of each configuration: its console and how it went.
     run_panes: std::collections::HashMap<String, run_console::RunSession>,
+    /// What the plugins list in the Services window, gathered while it shows.
+    plugin_services: Vec<crate::features::services::Item>,
     run_dialog: Option<run_configs::Dialog>,
     symbol_index: symbols::Index,
     /// Files in the order they were last used, the most recent first.
@@ -1154,6 +1157,7 @@ impl Ide {
             palette_mode: PaletteMode::Everywhere,
             run_configs: Default::default(),
             run_panes: std::collections::HashMap::new(),
+            plugin_services: Vec::new(),
             run_dialog: None,
             symbol_index: symbols::Index::default(),
             recent_files: Vec::new(),
@@ -3678,6 +3682,13 @@ impl Ide {
         if self.tool_header(ui, tool.title.get(), |_, _| {}) {
             self.toggle_tool(tool);
         }
+        // What the plugins run, for the Services window: they are out of reach while it draws.
+        if tool.id == crate::features::services::TOOL_WINDOWS[0].id {
+            self.plugin_services = (self.builtins.iter())
+                .filter(|p| self.builtin_enabled(p.id()) && p.applies())
+                .flat_map(|p| p.services())
+                .collect();
+        }
         egui::Frame::new()
             .inner_margin(Margin {
                 left: 8,
@@ -3692,6 +3703,13 @@ impl Ide {
                     }
                 });
             });
+    }
+
+    /// The active document when it is text, for the Structure window.
+    fn outline_document(&self) -> Option<&project::Document> {
+        self.documents
+            .get(self.active)
+            .filter(|d| d.loading.is_none() && !d.binary && d.diff.is_none())
     }
 
     fn toggle_folder(&mut self, path: &Path) {
@@ -8296,6 +8314,81 @@ impl Host for Ide {
     }
     fn balloon(&mut self, title: &str, text: String, error: bool) {
         self.push_note(title, text, error, true);
+    }
+    fn outline(&self) -> Option<builtin::Outline> {
+        let doc = self.outline_document()?;
+        Some(builtin::Outline {
+            key: doc_key(&doc.path, self.active),
+            path: doc.path.clone(),
+            revision: doc.view.revision(),
+            cursor: doc.view.cursor,
+        })
+    }
+    fn outline_symbols(&self) -> Option<crate::languages::Oneshot<Vec<crate::languages::Symbol>>> {
+        let doc = self.outline_document()?;
+        if !self.languages.assists(&doc.path, &doc.language) {
+            return None;
+        }
+        let reference = crate::languages::DocRef {
+            key: doc_key(&doc.path, self.active),
+            path: doc.path.clone(),
+            language: doc.language.clone(),
+        };
+        Some(self.languages.symbols(&reference, &doc.text))
+    }
+    fn select_in_editor(&mut self, range: std::ops::Range<usize>) {
+        if let Some(doc) = self.documents.get_mut(self.active) {
+            let end = range.end.min(doc.text.len());
+            let start = range.start.min(end);
+            if doc.text.is_char_boundary(start) && doc.text.is_char_boundary(end) {
+                doc.view.select(start, end);
+            }
+        }
+    }
+    fn run_configurations(&self) -> Vec<(String, Option<crate::features::services::State>)> {
+        // The configurations are read when the run widget is first drawn.
+        let read;
+        let configs = if self.run_configs.0 == self.root {
+            &self.run_configs.1
+        } else {
+            read = run_configs::RunConfigs::load(&self.root);
+            &read
+        };
+        let mut names: Vec<String> = configs
+            .configurations
+            .iter()
+            .map(|c| c.name.clone())
+            .collect();
+        // A run whose temporary configuration was dropped still has its console.
+        let mut others: Vec<String> = self
+            .run_panes
+            .keys()
+            .filter(|n| !names.contains(n))
+            .cloned()
+            .collect();
+        others.sort();
+        names.extend(others);
+        names
+            .into_iter()
+            .map(|name| {
+                let state = self
+                    .run_state(&name)
+                    .map(run_console::RunState::service_state);
+                (name, state)
+            })
+            .collect()
+    }
+    fn run_action(&mut self, name: &str, action: builtin::RunAction) {
+        match action {
+            builtin::RunAction::Run => self.rerun(name),
+            builtin::RunAction::Stop => {
+                self.stop_config(name);
+            }
+            builtin::RunAction::Show => self.show_run_console(name),
+        }
+    }
+    fn plugin_services(&self) -> Vec<crate::features::services::Item> {
+        self.plugin_services.clone()
     }
 }
 

@@ -318,7 +318,7 @@ pub(super) fn severity_color(severity: Severity) -> Color32 {
     }
 }
 
-fn kind_style(kind: ItemKind) -> (&'static str, Color32) {
+pub fn kind_style(kind: ItemKind) -> (&'static str, Color32) {
     match kind {
         ItemKind::Function => ("f", Color32::from_rgb(0xA5, 0x7B, 0xDB)),
         ItemKind::Method => ("m", Color32::from_rgb(0xA5, 0x7B, 0xDB)),
