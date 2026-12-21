@@ -37,7 +37,7 @@
 - **Windows**: run `atelier-setup-windows-x86_64.exe` from the [latest release](https://github.com/atelier-ide-org/releases/releases/latest).
 - **Linux and macOS**: download the launcher of your platform (`atelier-<os>-<arch>`) from the latest release and start it; it installs and updates the IDE next to itself.
 
-Then `atelier .` opens the current folder. See [Installation](https://atelier-ide-org.github.io/docs/guide/getting-started).
+Then `atelier .` opens the current folder in a new window (`-r` hands it to an open window instead). See [Installation](https://atelier-ide-org.github.io/docs/guide/getting-started).
 
 ## Build from source
 

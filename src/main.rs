@@ -47,11 +47,10 @@ fn main() -> eframe::Result {
         crash::clean_exit();
         return Ok(());
     }
-    // `atelier <folder|file>`: an IDE that is open takes it.
-    if !cli::new_window()
-        && std::env::var_os(dev::CHILD_ENV).is_none()
+    // `atelier <folder|file>`: a new window, or the IDE that shows the project of the file.
+    if std::env::var_os(dev::CHILD_ENV).is_none()
         && let Some(path) = cli::target()
-        && cli::forward(&path)
+        && cli::forward(&path, cli::reuse())
     {
         return Ok(());
     }

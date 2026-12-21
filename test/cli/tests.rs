@@ -18,27 +18,42 @@ fn a_path_goes_to_the_ide_of_its_project_and_a_dead_one_is_forgotten() {
     server_a.write();
     let file = a.join("src").join("main.js");
     fs::write(&file, "x").unwrap();
-    assert!(forward(&file), "an IDE takes it");
+    assert!(forward(&file, Reuse::Project), "an IDE takes it");
     assert_eq!(
         server_a.poll(),
         vec![file.clone()],
         "the one of the project that contains the file"
     );
     assert!(server_b.poll().is_empty());
-    // Outside every project: the one used last.
+    // A folder opens a new window, unless reusing one is asked.
+    assert!(!forward(&b, Reuse::Project), "a new window");
+    assert!(!forward(&file, Reuse::Never), "-n never asks an IDE");
+    assert!(server_a.poll().is_empty() && server_b.poll().is_empty());
+    assert!(forward(&b, Reuse::Any));
+    assert_eq!(server_b.poll(), vec![b.clone()]);
+    // Outside every project: a new window, or with -r the IDE used last.
     let elsewhere = base.join("notes.txt");
     fs::write(&elsewhere, "x").unwrap();
     server_b.entry.active_at = now() + 1000;
     server_b.write();
-    assert!(forward(&elsewhere));
+    assert!(!forward(&elsewhere, Reuse::Project));
+    assert!(forward(&elsewhere, Reuse::Any));
     assert_eq!(server_b.poll(), vec![elsewhere]);
     // Once the IDEs are gone, nobody answers.
     let registry = registry_dir();
     drop(server_a);
     drop(server_b);
     let _ = fs::remove_file(registry.join("2.json"));
-    assert!(!forward(&file));
+    assert!(!forward(&file, Reuse::Any));
     let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_new_window_is_the_default_and_wins_over_reuse() {
+    assert_eq!(reuse_from(false, false), Reuse::Project);
+    assert_eq!(reuse_from(false, true), Reuse::Any);
+    assert_eq!(reuse_from(true, false), Reuse::Never);
+    assert_eq!(reuse_from(true, true), Reuse::Never);
 }
 
 #[test]
