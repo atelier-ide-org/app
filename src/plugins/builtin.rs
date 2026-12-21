@@ -140,12 +140,25 @@ pub enum BreakState {
     Unverified,
 }
 
+/// What a breakpoint does besides stopping, which its dot shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum BreakKind {
+    /// It stops, each time.
+    #[default]
+    Line,
+    /// It stops only when its condition holds, or after so many hits.
+    Conditional,
+    /// It writes a message and does not stop.
+    Log,
+}
+
 /// A breakpoint of a document.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct BreakMark {
     /// 0-based.
     pub line: usize,
     pub state: BreakState,
+    pub kind: BreakKind,
 }
 
 /// The active editor: where the caret is and what is selected.

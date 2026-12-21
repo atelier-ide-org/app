@@ -74,6 +74,7 @@ impl Shown {
             breakpoints: &[BreakMark {
                 line: 3,
                 state: BreakState::Verified,
+                kind: crate::plugins::builtin::BreakKind::Line,
             }],
             breakable: self.breakable,
             execution_line: Some(5),

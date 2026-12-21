@@ -13,7 +13,10 @@ fn toggling_sets_and_removes() {
     assert!(all.toggle(path, 7));
     assert!(all.toggle(path, 3));
     assert_eq!(all.lines(path), [3, 7]);
-    assert_eq!(all.all().get(path), Some(&vec![3, 7]));
+    assert_eq!(
+        all.all().get(path),
+        Some(&vec![Breakpoint::at(3), Breakpoint::at(7)])
+    );
     assert!(!all.toggle(path, 7));
     assert_eq!(all.lines(path), [3]);
     assert!(!all.toggle(path, 3));
@@ -94,5 +97,43 @@ fn breakpoints_are_kept_for_their_project() {
     again.toggle(path, 5);
     again.toggle(Path::new("/p/b.rs"), 0);
     assert!(Breakpoints::load(&base, root).all().is_empty());
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn the_settings_of_a_breakpoint_are_kept_and_follow_its_line() {
+    let base = folder("settings");
+    let root = Path::new("/p");
+    let path = Path::new("/p/a.rs");
+    let mut all = Breakpoints::load(&base, root);
+    let conditional = Breakpoint {
+        line: 1,
+        condition: Some("x > 2".into()),
+        ..Breakpoint::default()
+    };
+    // Set by its settings when the line had none.
+    assert!(all.update(path, conditional.clone()));
+    assert!(!all.update(path, conditional.clone()));
+    assert_eq!(all.at(path, 1), Some(&conditional));
+    all.follow(path, "a\nlet x = 1;\n");
+    assert!(all.follow(path, "new\na\nlet x = 1;\n"));
+    assert_eq!(all.at(path, 2), Some(&conditional.moved(2)));
+
+    let again = Breakpoints::load(&base, root);
+    assert_eq!(again.get(path), [conditional.moved(2)]);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn breakpoints_saved_before_their_settings_are_read() {
+    let base = folder("old");
+    let root = Path::new("/p");
+    let file = file_of(&base, "breakpoints", root);
+    fs::create_dir_all(file.parent().expect("folder")).expect("folder");
+    fs::write(&file, r#"[{"path": "/p/a.rs", "line": 3, "text": "x"}]"#).expect("file");
+    assert_eq!(
+        Breakpoints::load(&base, root).get(Path::new("/p/a.rs")),
+        [Breakpoint::at(3)]
+    );
     let _ = fs::remove_dir_all(&base);
 }

@@ -10,9 +10,10 @@ mod process;
 
 use super::{
     adapters::Adapter,
-    model::{Frame, Output, Scope, State, Stop, Thread, Variable},
+    model::{Breakpoint, Filter, Frame, Output, Scope, State, Stop, Thread, Variable, Watched},
 };
 use engine::{Command, Event, Msg};
+use serde_json::Value;
 use std::{
     collections::{HashMap, hash_map::Entry},
     path::{Path, PathBuf},
@@ -48,6 +49,12 @@ pub struct Session {
     output: Vec<Output>,
     /// Whether each breakpoint could be placed, by line, for each file (its [`key`]).
     verified: HashMap<String, HashMap<usize, bool>>,
+    /// The watches asked for in the selected frame; none until the adapter answered.
+    watched: HashMap<String, Option<Watched>>,
+    /// The `adapterID` of the adapter, once it is started.
+    adapter: Option<String>,
+    capabilities: Value,
+    filters: Vec<Filter>,
 }
 
 /// What a path is compared with: adapters do not all write the case and the separators of a
@@ -64,16 +71,18 @@ fn key(path: &Path) -> String {
 }
 
 impl Session {
-    /// Starts a session and returns at once. `breakpoints` are the 0-based lines of each file
-    /// (simplified paths) that have a breakpoint; `repaint` is called, from any thread, each time
-    /// there is something new to [`Session::poll`].
+    /// Starts a session and returns at once. `breakpoints` are those of each file (simplified
+    /// paths); `exceptions` the kinds of exception to stop on, by `adapterID`, for the adapters
+    /// the user chose for; `repaint` is called, from any thread, each time there is something
+    /// new to [`Session::poll`].
     pub fn start(
         title: String,
         prepare: Prepare,
-        breakpoints: HashMap<PathBuf, Vec<usize>>,
+        breakpoints: HashMap<PathBuf, Vec<Breakpoint>>,
+        exceptions: HashMap<String, Vec<String>>,
         repaint: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
-        let (commands, events) = engine::start(prepare, breakpoints, repaint);
+        let (commands, events) = engine::start(prepare, breakpoints, exceptions, repaint);
         Self {
             title,
             state: State::Starting(tr!("debugging.session.preparing").to_string()),
@@ -91,6 +100,10 @@ impl Session {
             variables: HashMap::new(),
             output: Vec::new(),
             verified: HashMap::new(),
+            watched: HashMap::new(),
+            adapter: None,
+            capabilities: Value::Null,
+            filters: Vec::new(),
         }
     }
 
@@ -133,9 +146,28 @@ impl Session {
             Event::Scopes { frame, scopes } => {
                 self.frame = frame;
                 self.scopes = scopes;
+                self.watched.clear();
             }
             Event::Variables(reference, variables) => {
                 self.variables.insert(reference, Some(variables));
+            }
+            Event::Watched(expression, value) => {
+                if let Some(slot) = self.watched.get_mut(&expression) {
+                    *slot = Some(value);
+                }
+            }
+            Event::Changed => {
+                self.variables.clear();
+                self.watched.clear();
+            }
+            Event::Adapter {
+                id,
+                capabilities,
+                filters,
+            } => {
+                self.adapter = Some(id);
+                self.capabilities = capabilities;
+                self.filters = filters;
             }
             Event::Output(output) => {
                 self.output.push(output);
@@ -163,6 +195,7 @@ impl Session {
         self.frame = 0;
         self.scopes.clear();
         self.variables.clear();
+        self.watched.clear();
     }
 
     fn send(&self, command: Command) {
@@ -192,16 +225,39 @@ impl Session {
         self.exit_code
     }
 
-    /// The breakpoints of a file changed: these are all of its lines (0-based) that have one.
-    pub fn set_breakpoints(&mut self, path: &Path, lines: &[usize]) {
+    /// The breakpoints of a file changed: these are all of them.
+    pub fn set_breakpoints(&mut self, path: &Path, breakpoints: &[Breakpoint]) {
         if let Some(known) = self.verified.get_mut(&key(path)) {
             let before = known.len();
-            known.retain(|line, _| lines.contains(line));
+            known.retain(|line, _| breakpoints.iter().any(|b| b.line == *line));
             if known.len() != before {
                 self.revision += 1;
             }
         }
-        self.send(Command::Breakpoints(path.to_path_buf(), lines.to_vec()));
+        self.send(Command::Breakpoints(
+            path.to_path_buf(),
+            breakpoints.to_vec(),
+        ));
+    }
+
+    /// The `adapterID` of the adapter, once it is started.
+    pub fn adapter(&self) -> Option<&str> {
+        self.adapter.as_deref()
+    }
+
+    /// Whether the adapter has a capability (`supportsSetVariable`…).
+    pub fn supports(&self, capability: &str) -> bool {
+        self.capabilities[capability] == true
+    }
+
+    /// The kinds of exception the adapter stops on, as it offers them.
+    pub fn filters(&self) -> &[Filter] {
+        &self.filters
+    }
+
+    /// The kinds of exception to stop on changed: these are the filters that are on.
+    pub fn set_exceptions(&mut self, filters: Vec<String>) {
+        self.send(Command::Exceptions(filters));
     }
 
     /// Whether the adapter could place the breakpoint of this line; none while it has not said.
@@ -275,6 +331,7 @@ impl Session {
         }
         self.frame = index;
         self.scopes.clear();
+        self.watched.clear();
         self.revision += 1;
         self.send(Command::SelectFrame(index));
     }
@@ -295,6 +352,29 @@ impl Session {
             self.send(Command::Variables(reference));
         }
         self.variables.get(&reference)?.as_deref()
+    }
+
+    /// The value of a watch in the selected frame. None until the adapter answered: the first
+    /// call asks, and `poll` tells when it is there.
+    pub fn watch(&mut self, expression: &str) -> Option<&Watched> {
+        if self.state != State::Stopped || self.scopes.is_empty() {
+            return None;
+        }
+        if !self.watched.contains_key(expression) {
+            self.watched.insert(expression.to_string(), None);
+            self.send(Command::Watch(expression.to_string()));
+        }
+        self.watched.get(expression)?.as_ref()
+    }
+
+    /// Gives a variable a new value: `reference` is the one of the scope or the variable that
+    /// holds it. The variables are read again once it is done; a refusal goes to the output.
+    pub fn set_variable(&mut self, reference: i64, name: &str, value: &str) {
+        self.send(Command::SetVariable {
+            reference,
+            name: name.to_string(),
+            value: value.to_string(),
+        });
     }
 
     /// Evaluates an expression in the selected frame; the result goes to the output.

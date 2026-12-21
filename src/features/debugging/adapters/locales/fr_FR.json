@@ -25,5 +25,6 @@
   "debugging.adapters.no_typescript": "Rien ici n'exécute TypeScript : ajoutez tsx ou ts-node au projet, ou utilisez Node.js 22.6 ou plus récent.",
   "debugging.adapters.no_python": "Python est introuvable : installez-le, ou choisissez-en un dans Runtimes.",
   "debugging.adapters.python_failed": "Python n'a pas pu démarrer : {error}",
-  "debugging.adapters.installing_debugpy": "Installation de debugpy…"
+  "debugging.adapters.installing_debugpy": "Installation de debugpy…",
+  "debugging.adapters.no_inspector": "Le processus Node.js {pid} n'a pas pu ouvrir son inspecteur : {error}"
 }

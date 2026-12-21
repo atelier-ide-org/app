@@ -14,6 +14,7 @@ fn variable(name: &str, value: &str, reference: i64) -> Variable {
         value: value.into(),
         kind: Some("i32".into()),
         reference,
+        expression: None,
     }
 }
 

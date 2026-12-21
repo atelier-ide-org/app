@@ -2,6 +2,7 @@
 //! (codelldb for Rust, js-debug for Node.js, debugpy for Python, java-debug for Java), how the
 //! IDE gets them, and what each is asked to debug.
 
+pub mod attach;
 mod command;
 mod install;
 pub mod java;

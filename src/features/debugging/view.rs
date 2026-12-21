@@ -2,12 +2,13 @@
 //! the buttons that step through it.
 
 use super::{
-    model::{Output, Scope, State, Stop, Stream, Variable},
+    model::{Output, Scope, State, Stop, Stream, Variable, Watched},
     session::Session,
 };
 use crate::{theme::Theme, ui};
 use eframe::egui::{
-    self, Align, Align2, Color32, FontId, Frame, Key, Layout, Margin, RichText, Sense, Ui, pos2,
+    self, Align, Align2, Color32, FontId, Frame, Key, Layout, Margin, RichText, Sense, TextEdit,
+    Ui, pos2,
     text::{LayoutJob, TextWrapping},
     vec2,
 };
@@ -36,12 +37,29 @@ pub enum Action {
     SelectFrame(usize),
     /// An expression typed in the console.
     Evaluate(String),
+    AddWatch(String),
+    /// A watch (its index) changed; emptied, it goes.
+    EditWatch(usize, String),
+    RemoveWatch(usize),
+    /// A variable (its name, in the container `reference`) is given a new value.
+    SetVariable {
+        reference: i64,
+        name: String,
+        value: String,
+    },
+    /// Opens the Breakpoints dialog.
+    Breakpoints,
 }
+
+/// The first name of the key of a watch: no scope is named so.
+const WATCHES: &str = "\u{1}watches";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Scope,
     Variable,
+    /// A watch, by its index.
+    Watch(usize),
     /// Stands for the children of a node until the adapter gave them.
     Loading,
 }
@@ -59,6 +77,65 @@ pub struct Row {
     pub of: Option<String>,
     /// None for a node that has no children.
     pub open: Option<bool>,
+    /// The scope or the variable that holds a variable (what `setVariable` takes); 0 else.
+    pub parent: i64,
+    /// The expression that gives it, for Add to Watches.
+    pub expression: Option<String>,
+    /// The value is why a watch could not be evaluated.
+    pub error: bool,
+}
+
+impl Row {
+    fn new(key: Vec<String>, depth: usize, kind: Kind, name: String) -> Self {
+        Self {
+            key,
+            depth,
+            kind,
+            name,
+            value: String::new(),
+            of: None,
+            open: None,
+            parent: 0,
+            expression: None,
+            error: false,
+        }
+    }
+}
+
+/// The rows of the watches, at the top of the tree: each with its value, or why it has none,
+/// and what is under it when it is open. `values` are the watches with their value, none
+/// while it is waited for (or while the program runs).
+pub fn watch_rows(
+    values: &[(String, Option<Watched>)],
+    toggled: &HashSet<Vec<String>>,
+    children: &mut dyn FnMut(i64) -> Option<Vec<Variable>>,
+) -> Vec<Row> {
+    let mut out = Vec::new();
+    for (index, (expression, value)) in values.iter().enumerate() {
+        let key = vec![WATCHES.to_string(), index.to_string(), expression.clone()];
+        let mut row = Row::new(key.clone(), 0, Kind::Watch(index), expression.clone());
+        let mut reference = 0;
+        match value {
+            Some(Ok(variable)) => {
+                row.value = variable.value.clone();
+                row.of = variable.kind.clone();
+                reference = variable.reference;
+                row.open = (reference != 0).then(|| toggled.contains(&key));
+            }
+            Some(Err(error)) => {
+                row.value = error.clone();
+                row.error = true;
+            }
+            None => {}
+        }
+        row.expression = Some(expression.clone());
+        let open = row.open == Some(true);
+        out.push(row);
+        if open {
+            under(&key, reference, toggled, children, &mut out);
+        }
+    }
+    out
 }
 
 /// The rows of the tree: the scopes, and what is under each open node. The first scope that is
@@ -74,15 +151,9 @@ pub fn rows(
     for (index, scope) in scopes.iter().enumerate() {
         let key = vec![scope.name.clone()];
         let open = (first == Some(index)) != toggled.contains(&key);
-        out.push(Row {
-            key: key.clone(),
-            depth: 0,
-            kind: Kind::Scope,
-            name: scope.name.clone(),
-            value: String::new(),
-            of: None,
-            open: Some(open),
-        });
+        let mut row = Row::new(key.clone(), 0, Kind::Scope, scope.name.clone());
+        row.open = Some(open);
+        out.push(row);
         if open {
             under(&key, scope.reference, toggled, children, &mut out);
         }
@@ -97,17 +168,18 @@ fn under(
     children: &mut dyn FnMut(i64) -> Option<Vec<Variable>>,
     out: &mut Vec<Row>,
 ) {
-    let depth = parent.len();
+    // A watch has two more names in its key than its depth: the mark and its index.
+    let depth = match parent.first().map(String::as_str) {
+        Some(WATCHES) => parent.len() - 2,
+        _ => parent.len(),
+    };
     let Some(variables) = children(reference) else {
-        out.push(Row {
-            key: parent.to_vec(),
+        out.push(Row::new(
+            parent.to_vec(),
             depth,
-            kind: Kind::Loading,
-            name: String::new(),
-            value: String::new(),
-            of: None,
-            open: None,
-        });
+            Kind::Loading,
+            String::new(),
+        ));
         return;
     };
     for variable in variables {
@@ -115,13 +187,12 @@ fn under(
         key.push(variable.name.clone());
         let open = (variable.reference != 0).then(|| toggled.contains(&key));
         out.push(Row {
-            key: key.clone(),
-            depth,
-            kind: Kind::Variable,
-            name: variable.name,
             value: variable.value,
             of: variable.kind,
             open,
+            parent: reference,
+            expression: variable.expression,
+            ..Row::new(key.clone(), depth, Kind::Variable, variable.name)
         });
         if open == Some(true) {
             under(&key, variable.reference, toggled, children, out);
@@ -256,6 +327,17 @@ fn icon(name: &'static str, fallback: &'static str) -> &'static str {
     }
 }
 
+/// What is being typed in the tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Editing {
+    /// A new watch, at the top.
+    NewWatch(String),
+    /// A watch, by its index.
+    Watch(usize, String),
+    /// The value of the variable of this key.
+    Value(Vec<String>, String),
+}
+
 #[derive(Default)]
 pub struct View {
     /// The nodes of the tree that are not as they are by default (the first scope open, the
@@ -264,6 +346,10 @@ pub struct View {
     /// The rows of the tree, for this revision of the session.
     rows: Vec<Row>,
     made: Option<u64>,
+    /// The watches the rows were made with, and whether a value of one is waited for.
+    watches: Vec<String>,
+    waiting: bool,
+    editing: Option<Editing>,
     console: Console,
     /// The expression being typed.
     input: String,
@@ -277,13 +363,16 @@ impl View {
     pub fn reset(&mut self) {
         self.rows.clear();
         self.made = None;
+        self.editing = None;
         self.console = Console::default();
     }
 
+    /// Draws the window; `watches` are the expressions watched.
     pub fn show(
         &mut self,
         ui: &mut Ui,
         session: Option<&mut Session>,
+        watches: &[String],
         again: bool,
     ) -> Option<Action> {
         let mut action = None;
@@ -299,7 +388,7 @@ impl View {
             return action;
         };
         self.console.feed(session.output());
-        self.make_rows(session);
+        self.make_rows(session, watches);
         let session: &Session = session;
         toolbar(ui, Some(session), again, &mut action);
         ui.add_space(2.0);
@@ -318,28 +407,75 @@ impl View {
             .show(ui, |ui| self.console(ui, session, &mut action));
         egui::CentralPanel::default()
             .frame(Frame::NONE)
-            .show(ui, |ui| self.variables(ui, session));
+            .show(ui, |ui| self.variables(ui, session, &mut action));
         action
     }
 
-    /// Makes the rows again when the session changed, asking it the variables of the open nodes.
-    fn make_rows(&mut self, session: &mut Session) {
-        let waiting = self.rows.iter().any(|r| r.kind == Kind::Loading);
-        if self.made == Some(session.revision()) && !waiting {
+    /// Makes the rows again when the session or the watches changed, asking the session the
+    /// variables of the open nodes and the values of the watches.
+    fn make_rows(&mut self, session: &mut Session, watches: &[String]) {
+        let loading = self.rows.iter().any(|r| r.kind == Kind::Loading);
+        if self.made == Some(session.revision())
+            && !loading
+            && !self.waiting
+            && self.watches == watches
+        {
             return;
         }
+        let stopped = *session.state() == State::Stopped;
+        let values: Vec<(String, Option<Watched>)> = (watches.iter())
+            .map(|w| (w.clone(), session.watch(w).cloned()))
+            .collect();
+        self.waiting = stopped && values.iter().any(|(_, v)| v.is_none());
         let scopes = session.scopes().to_vec();
-        self.rows = rows(&scopes, &self.toggled, &mut |reference| {
-            session.variables(reference).map(<[Variable]>::to_vec)
-        });
+        let mut children = |reference| session.variables(reference).map(<[Variable]>::to_vec);
+        let mut made = watch_rows(&values, &self.toggled, &mut children);
+        made.extend(rows(&scopes, &self.toggled, &mut children));
+        self.rows = made;
+        self.watches = watches.to_vec();
         self.made = Some(session.revision());
     }
 
-    fn variables(&mut self, ui: &mut Ui, session: &Session) {
+    fn variables(&mut self, ui: &mut Ui, session: &Session, action: &mut Option<Action>) {
         let t = ui::theme(ui.ctx());
-        header(ui, tr!("debugging.variables"));
+        let stopped = *session.state() == State::Stopped;
+        let settable = stopped && session.supports("supportsSetVariable");
+        ui.horizontal(|ui| {
+            ui.set_min_height(ui::BUTTON);
+            ui.add_space(8.0);
+            ui::section(ui, tr!("debugging.variables"));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(4.0);
+                let tip = format!(
+                    "{} ({})",
+                    tr!("debugging.view_breakpoints"),
+                    crate::i18n::shortcut("Ctrl+Shift+F8")
+                );
+                if ui::icon_button(ui, icon("breakpoint", "debug"), &tip).clicked() {
+                    *action = Some(Action::Breakpoints);
+                }
+                if ui::icon_button(ui, "add", tr!("debugging.new_watch")).clicked() {
+                    self.editing = Some(Editing::NewWatch(String::new()));
+                }
+            });
+        });
+        if let Some(Editing::NewWatch(text)) = &mut self.editing {
+            let (rect, _) = ui::row(ui, false);
+            let field = TextEdit::singleline(text)
+                .id_salt("debugging_new_watch")
+                .hint_text(tr!("debugging.watch_hint"))
+                .font(FontId::monospace(12.0));
+            let response = ui.put(rect.shrink2(vec2(6.0, 1.0)), field);
+            response.request_focus();
+            if let Some(done) = typed(ui, &response) {
+                if let Some(expression) = done.then(|| text.clone()) {
+                    *action = Some(Action::AddWatch(expression));
+                }
+                self.editing = None;
+            }
+        }
         if self.rows.is_empty() {
-            if *session.state() != State::Stopped {
+            if !stopped {
                 ui.add_space(8.0);
                 ui.vertical_centered(|ui| {
                     let text = tr!("debugging.not_stopped");
@@ -349,6 +485,7 @@ impl View {
             return;
         }
         let mut toggle = None;
+        let mut edit = None;
         egui::ScrollArea::vertical()
             .id_salt("debugging_variables")
             .auto_shrink([false, false])
@@ -362,6 +499,44 @@ impl View {
                     }
                     let left = x + 20.0;
                     let width = (rect.right() - 8.0 - left).max(10.0);
+                    // A watch or a value being typed is a field in the place of the row.
+                    let typing = match (&mut self.editing, row.kind) {
+                        (Some(Editing::Watch(at, text)), Kind::Watch(index)) if *at == index => {
+                            Some((text, false))
+                        }
+                        (Some(Editing::Value(key, text)), Kind::Variable) if *key == row.key => {
+                            Some((text, true))
+                        }
+                        _ => None,
+                    };
+                    if let Some((text, value)) = typing {
+                        let mut field_rect = rect;
+                        field_rect.min.x = left;
+                        if value {
+                            let name = format!("{} =", row.name);
+                            let font = FontId::proportional(12.5);
+                            let painter = ui.painter();
+                            let at = pos2(left, rect.center().y);
+                            let drawn = painter.text(at, Align2::LEFT_CENTER, name, font, t.link);
+                            field_rect.min.x = drawn.right() + 6.0;
+                        }
+                        let field = TextEdit::singleline(text)
+                            .id_salt(("debugging_edit", &row.key))
+                            .font(FontId::monospace(12.0));
+                        let response = ui.put(field_rect.shrink2(vec2(2.0, 1.0)), field);
+                        response.request_focus();
+                        if let Some(done) = typed(ui, &response) {
+                            edit = Some(done.then(|| match row.kind {
+                                Kind::Watch(index) => Action::EditWatch(index, text.clone()),
+                                _ => Action::SetVariable {
+                                    reference: row.parent,
+                                    name: row.name.clone(),
+                                    value: text.clone(),
+                                },
+                            }));
+                        }
+                        continue;
+                    }
                     let galley = ui.painter().layout_job(job(row, &t, width));
                     let cut = galley.elided || row.value.len() > MAX_VALUE;
                     let at = pos2(left, rect.center().y - galley.size().y / 2.0);
@@ -376,9 +551,58 @@ impl View {
                     if response.clicked() && row.open.is_some() {
                         toggle = Some(row.key.clone());
                     }
+                    let set_value = || Editing::Value(row.key.clone(), row.value.clone());
+                    if response.double_clicked() {
+                        match row.kind {
+                            Kind::Watch(index) => {
+                                self.editing = Some(Editing::Watch(index, row.name.clone()));
+                            }
+                            Kind::Variable if settable => self.editing = Some(set_value()),
+                            _ => {}
+                        }
+                    }
                     response.context_menu(|ui| {
                         ui::menu_begin(ui);
-                        if row.kind == Kind::Variable
+                        if let Kind::Watch(index) = row.kind {
+                            if ui::menu_item(ui, None, tr!("debugging.edit_watch"), None, false)
+                                .clicked()
+                            {
+                                self.editing = Some(Editing::Watch(index, row.name.clone()));
+                                ui.close();
+                            }
+                            if ui::menu_item(
+                                ui,
+                                Some("delete"),
+                                tr!("debugging.remove_watch"),
+                                None,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                *action = Some(Action::RemoveWatch(index));
+                                ui.close();
+                            }
+                            ui::menu_separator(ui);
+                        }
+                        if row.kind == Kind::Variable {
+                            if settable
+                                && ui::menu_item(ui, None, tr!("debugging.set_value"), None, false)
+                                    .clicked()
+                            {
+                                self.editing = Some(set_value());
+                                ui.close();
+                            }
+                            if ui::menu_item(ui, None, tr!("debugging.add_to_watches"), None, false)
+                                .clicked()
+                            {
+                                let expression = row.expression.clone();
+                                *action = Some(Action::AddWatch(
+                                    expression.unwrap_or_else(|| row.name.clone()),
+                                ));
+                                ui.close();
+                            }
+                        }
+                        if matches!(row.kind, Kind::Variable | Kind::Watch(_))
                             && ui::menu_item(
                                 ui,
                                 Some("copy"),
@@ -400,6 +624,12 @@ impl View {
                     });
                 }
             });
+        if let Some(done) = edit {
+            if done.is_some() {
+                *action = done;
+            }
+            self.editing = None;
+        }
         if let Some(key) = toggle {
             if !self.toggled.remove(&key) {
                 self.toggled.insert(key);
@@ -520,6 +750,18 @@ impl View {
         self.recalled = at;
         self.input = at.map(|at| self.history[at].clone()).unwrap_or_default();
     }
+}
+
+/// Whether a field being typed in is done: Some(true) with Enter, Some(false) with Escape or a
+/// click elsewhere.
+fn typed(ui: &Ui, response: &egui::Response) -> Option<bool> {
+    if ui.input(|i| i.key_pressed(Key::Escape)) {
+        return Some(false);
+    }
+    if response.lost_focus() {
+        return Some(ui.input(|i| i.key_pressed(Key::Enter)));
+    }
+    None
 }
 
 /// The title of a panel, as high as the one of the console, which has a button.
@@ -695,8 +937,12 @@ fn job(row: &Row, t: &Theme, width: f32) -> LayoutJob {
             job.append(text, 0.0, format(plain, t.text_disabled));
         }
         Kind::Scope => job.append(&row.name, 0.0, format(ui::semibold(12.5), t.text)),
-        Kind::Variable => {
-            job.append(&row.name, 0.0, format(plain.clone(), t.link));
+        Kind::Variable | Kind::Watch(_) => {
+            let name = match row.kind {
+                Kind::Watch(_) => t.text,
+                _ => t.link,
+            };
+            job.append(&row.name, 0.0, format(plain.clone(), name));
             if let Some(of) = row.of.as_deref().filter(|of| !of.is_empty()) {
                 let of = format!("{{{}}}", start(&one_line(of), MAX_VALUE));
                 job.append(&of, 6.0, format(plain.clone(), t.text_disabled));
@@ -704,7 +950,8 @@ fn job(row: &Row, t: &Theme, width: f32) -> LayoutJob {
             if !row.value.is_empty() {
                 job.append("=", 6.0, format(plain, t.text_secondary));
                 let value = one_line(start(&row.value, MAX_VALUE));
-                job.append(&value, 6.0, format(FontId::monospace(12.0), t.text));
+                let color = if row.error { t.error } else { t.text };
+                job.append(&value, 6.0, format(FontId::monospace(12.0), color));
             }
         }
     }

@@ -25,7 +25,9 @@ mod templates;
 use crate::{
     highlight::Incremental,
     languages::lsp::extras::{HintKind, InlayHint},
-    plugins::builtin::{BreakMark, BreakState, Command, LineMark, MarkKind, RunMark, RunState},
+    plugins::builtin::{
+        BreakKind, BreakMark, BreakState, Command, LineMark, MarkKind, RunMark, RunState,
+    },
     ui::Theme,
 };
 use assist::AssistState;
@@ -559,14 +561,40 @@ fn breakpoint_x(marks_x: f32, runnable: bool) -> f32 {
 }
 
 /// The dot of a breakpoint: full once set, with a check when the debugger placed it, hollow and
-/// grey when it could not.
+/// grey when it could not. A conditional one has a question mark instead of the check, a log
+/// point is a diamond, as in IntelliJ and VS Code.
 fn paint_breakpoint(
     painter: &egui::Painter,
     center: Pos2,
     radius: f32,
-    state: BreakState,
+    mark: &BreakMark,
     t: &Theme,
 ) {
+    let state = mark.state;
+    if mark.kind == BreakKind::Log {
+        let r = radius * 1.1;
+        let points = vec![
+            center + vec2(0.0, -r),
+            center + vec2(r, 0.0),
+            center + vec2(0.0, r),
+            center + vec2(-r, 0.0),
+        ];
+        let shape = match state {
+            BreakState::Unverified => {
+                egui::Shape::closed_line(points, Stroke::new(1.5_f32, t.text_secondary))
+            }
+            _ => egui::Shape::convex_polygon(points, t.error, Stroke::NONE),
+        };
+        painter.add(shape);
+        return;
+    }
+    if mark.kind == BreakKind::Conditional && state != BreakState::Unverified {
+        painter.circle_filled(center, radius, t.error);
+        let font = FontId::proportional(radius * 1.6);
+        let at = center + vec2(0.0, 0.5);
+        painter.text(at, egui::Align2::CENTER_CENTER, "?", font, Color32::WHITE);
+        return;
+    }
     match state {
         BreakState::Unverified => {
             painter.circle_stroke(
@@ -2992,6 +3020,21 @@ impl EditorState {
                     egui::CursorIcon::Text
                 });
             }
+            // A right click on a breakpoint puts the caret on its line: the menu, and Edit
+            // Breakpoint in it, are for that breakpoint.
+            if gutter_response.secondary_clicked()
+                && let Some(pos) = gutter_response.interact_pointer_pos()
+            {
+                let shown = ((pos.y - origin.y) / row).floor();
+                if shown >= 0.0 && (shown as usize) < self.row_count() {
+                    let line = self.line_at(shown as usize);
+                    if line < self.lines.len() && opt.breakpoints.iter().any(|m| m.line == line) {
+                        self.clear_extras();
+                        self.anchor = self.lines[line];
+                        self.cursor = self.lines[line];
+                    }
+                }
+            }
             gutter_response.context_menu(|ui| {
                 crate::ui::menu_begin(ui);
                 if opt.gutter_commands.is_empty() {
@@ -3306,7 +3349,7 @@ impl EditorState {
                     let center = pos2(left + x, y + row / 2.0);
                     let radius = (row * 0.32).min(6.0);
                     match breakpoint {
-                        Some(mark) => paint_breakpoint(&painter, center, radius, mark.state, &t),
+                        Some(mark) => paint_breakpoint(&painter, center, radius, mark, &t),
                         None => {
                             painter.circle_filled(center, radius, t.error.gamma_multiply(0.4));
                         }

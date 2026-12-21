@@ -4,19 +4,23 @@
 
 pub mod adapters;
 pub mod breakpoints;
+mod dialogs;
 pub mod model;
 pub mod session;
+pub mod settings;
 mod view;
 
 use crate::plugins::builtin::{
-    BreakMark, BreakState, BuiltinPlugin, Command, Dock, Host, ToolWindow,
+    BreakKind, BreakMark, BreakState, BuiltinPlugin, Command, Dock, Host, ToolWindow,
 };
 use crate::project::simplify;
-use adapters::{Config, Target};
+use adapters::{Config, Target, attach::Attach};
 use breakpoints::Breakpoints;
+use dialogs::{AttachDialog, BreakpointsDialog, Change};
 use eframe::egui;
 use model::State;
 use session::Session;
+use settings::Settings;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -33,19 +37,32 @@ pub static TOOL_WINDOWS: [ToolWindow; 1] = [ToolWindow {
 /// Where the program is stopped: the thread, the index of the frame, its file and its line.
 type Place = (Option<i64>, usize, Option<(PathBuf, usize)>);
 
+/// What a session debugged, to debug it again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Debuggee {
+    /// A program started for the session.
+    Target(Target),
+    /// A program that was already running.
+    Attach(Attach),
+}
+
 #[derive(Default)]
 pub struct DebuggingPlugin {
     root: PathBuf,
     ctx: egui::Context,
     breakpoints: Breakpoints,
+    /// The watches and the kinds of exception to stop on.
+    settings: Settings,
     session: Option<Session>,
     /// What was debugged last, for Rerun.
-    last: Option<Target>,
+    last: Option<Debuggee>,
     /// The place the editor was last taken to; none while the program runs.
     shown: Option<Place>,
     /// The end of the session was seen: why it could not start is told once.
     over: bool,
     view: view::View,
+    breakpoints_dialog: Option<BreakpointsDialog>,
+    attach_dialog: Option<AttachDialog>,
 }
 
 impl DebuggingPlugin {
@@ -80,19 +97,21 @@ impl DebuggingPlugin {
         if !host.save_files() {
             return;
         }
-        self.start(target(host), host);
+        self.start(Debuggee::Target(target(host)), host);
     }
 
     fn rerun(&mut self, host: &mut dyn Host) {
-        if let Some(target) = self.last.clone()
+        if let Some(last) = self.last.clone()
             && host.save_files()
         {
-            self.start(target, host);
+            self.start(last, host);
         }
     }
 
-    fn start(&mut self, target: Target, host: &mut dyn Host) {
-        if !adapters::supports(&target) {
+    fn start(&mut self, debuggee: Debuggee, host: &mut dyn Host) {
+        if let Debuggee::Target(target) = &debuggee
+            && !adapters::supports(target)
+        {
             let text = tr!("debugging.not_supported").to_string();
             host.balloon(tr!("debugging.debug"), text, true);
             return;
@@ -101,14 +120,27 @@ impl DebuggingPlugin {
         self.over = false;
         self.view.reset();
         let ctx = self.ctx.clone();
-        let asked = target.clone();
+        let (title, prepare): (String, session::Prepare) = match debuggee.clone() {
+            Debuggee::Target(target) => (
+                adapters::title(&target),
+                Box::new(move |progress| adapters::prepare(&target, progress)),
+            ),
+            Debuggee::Attach(what) => {
+                let root = simplify(host.root());
+                (
+                    what.title(),
+                    Box::new(move |progress| adapters::attach::prepare(&what, &root, progress)),
+                )
+            }
+        };
         self.session = Some(Session::start(
-            adapters::title(&target),
-            Box::new(move |progress| adapters::prepare(&asked, progress)),
+            title,
+            prepare,
             self.breakpoints.all().clone(),
+            self.settings.chosen(),
             Arc::new(move || ctx.request_repaint()),
         ));
-        self.last = Some(target);
+        self.last = Some(debuggee);
         host.show_tool_window(&TOOL_WINDOWS[0]);
     }
 
@@ -119,6 +151,12 @@ impl DebuggingPlugin {
             return;
         };
         session.poll();
+        // The kinds of exception of the adapter, for the Breakpoints dialog.
+        if let Some(adapter) = session.adapter()
+            && !session.filters().is_empty()
+        {
+            self.settings.learn(adapter, session.filters().to_vec());
+        }
         match session.state() {
             State::Stopped => {
                 let at = session
@@ -184,7 +222,43 @@ impl DebuggingPlugin {
             ..
         } = self;
         if let Some(session) = session.as_mut().filter(|s| *s.state() != State::Ended) {
-            session.set_breakpoints(path, breakpoints.lines(path));
+            session.set_breakpoints(path, breakpoints.get(path));
+        }
+    }
+
+    /// The breakpoint at the caret is edited in the Breakpoints dialog; without one, the dialog
+    /// shows them all.
+    fn edit_at_caret(&mut self, host: &mut dyn Host) {
+        let caret = host
+            .editor_state()
+            .and_then(|s| Some((simplify(&s.path?), s.line.saturating_sub(1))));
+        let at = caret.as_ref().map(|(path, line)| (path.as_path(), *line));
+        self.breakpoints_dialog = Some(BreakpointsDialog::open(&self.breakpoints, at));
+    }
+
+    /// Applies what was changed in the Breakpoints dialog.
+    fn apply(&mut self, change: Change, host: &mut dyn Host) {
+        match change {
+            Change::Update(path, breakpoint) => {
+                if self.breakpoints.update(&path, breakpoint) {
+                    self.tell(&path);
+                }
+            }
+            Change::Remove(path, line) => {
+                if self.breakpoints.at(&path, line).is_some() {
+                    self.toggle(&path, line);
+                }
+            }
+            Change::Exception(adapter, filter, on) => {
+                self.settings.set_exception(&adapter, &filter, on);
+                let chosen = self.settings.chosen();
+                if let Some(session) = self.live()
+                    && let Some(filters) = session.adapter().and_then(|a| chosen.get(a)).cloned()
+                {
+                    session.set_exceptions(filters);
+                }
+            }
+            Change::Show(path, line) => host.open_at(path, line, 0, 0),
         }
     }
 
@@ -211,6 +285,17 @@ fn target(host: &dyn Host) -> Target {
         config: (host.selected_run()).map(|(name, command, dir)| Config { name, command, dir }),
         file: file.as_deref().map(simplify),
         line,
+    }
+}
+
+/// How the dot of a breakpoint looks: a log point does not stop, a conditional one not always.
+fn kind_of(breakpoint: &model::Breakpoint) -> BreakKind {
+    if breakpoint.log_message.is_some() {
+        BreakKind::Log
+    } else if breakpoint.is_plain() {
+        BreakKind::Line
+    } else {
+        BreakKind::Conditional
     }
 }
 
@@ -267,6 +352,8 @@ impl BuiltinPlugin for DebuggingPlugin {
             self.end();
             self.root = host.root().to_path_buf();
             self.breakpoints = Breakpoints::load(&crate::cli::data_dir(), &simplify(&self.root));
+            self.settings = Settings::load(&crate::cli::data_dir(), &simplify(&self.root));
+            self.breakpoints_dialog = None;
             self.last = None;
             self.view.reset();
         }
@@ -287,6 +374,12 @@ impl BuiltinPlugin for DebuggingPlugin {
         }
         if pressed(Modifiers::COMMAND, Key::F8) {
             self.toggle_at_caret(host);
+        }
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::F8) {
+            self.edit_at_caret(host);
+        }
+        if pressed(Modifiers::COMMAND | Modifiers::ALT, Key::F5) {
+            self.attach_dialog = Some(AttachDialog::open(ctx));
         }
         // The keys below mean something else while nothing is debugged.
         if self.is_live() && pressed(Modifiers::COMMAND, Key::F2) {
@@ -317,6 +410,12 @@ impl BuiltinPlugin for DebuggingPlugin {
                 "debugging.toggle_breakpoint",
                 "Ctrl+F8",
             ),
+            command(
+                "view_breakpoints",
+                "debugging.view_breakpoints",
+                "Ctrl+Shift+F8",
+            ),
+            command("attach", "debugging.attach_to_process", "Ctrl+Alt+F5"),
         ];
         if self.last.is_some() {
             all.push(command("rerun", "debugging.rerun", ""));
@@ -348,6 +447,8 @@ impl BuiltinPlugin for DebuggingPlugin {
             "step_into" => self.go(Session::step_into),
             "step_out" => self.go(Session::step_out),
             "toggle_breakpoint" => self.toggle_at_caret(host),
+            "view_breakpoints" | "edit_breakpoint" => self.edit_at_caret(host),
+            "attach" => self.attach_dialog = Some(AttachDialog::open(&self.ctx)),
             _ => {}
         }
     }
@@ -358,6 +459,14 @@ impl BuiltinPlugin for DebuggingPlugin {
             "debugging.toggle_breakpoint",
             "Ctrl+F8",
         )];
+        // A right click on a breakpoint puts the caret on its line: this edits it.
+        if !self.breakpoints.get(&simplify(path)).is_empty() {
+            all.push(command(
+                "edit_breakpoint",
+                "debugging.edit_breakpoint",
+                "Ctrl+Shift+F8",
+            ));
+        }
         let file = Target {
             root: simplify(&self.root),
             config: None,
@@ -376,14 +485,15 @@ impl BuiltinPlugin for DebuggingPlugin {
             self.tell(path);
         }
         let session = self.session.as_ref().filter(|_| self.is_live());
-        (self.breakpoints.lines(path).iter())
-            .map(|&line| BreakMark {
-                line,
-                state: match session.and_then(|s| s.verified(path, line)) {
+        (self.breakpoints.get(path).iter())
+            .map(|breakpoint| BreakMark {
+                line: breakpoint.line,
+                state: match session.and_then(|s| s.verified(path, breakpoint.line)) {
                     Some(true) => BreakState::Verified,
                     Some(false) => BreakState::Unverified,
                     None => BreakState::Set,
                 },
+                kind: kind_of(breakpoint),
             })
             .collect()
     }
@@ -398,9 +508,34 @@ impl BuiltinPlugin for DebuggingPlugin {
         same_file(file, &simplify(path)).then_some(line)
     }
 
+    fn windows(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
+        if let Some(mut dialog) = self.breakpoints_dialog.take() {
+            let session = self.session.as_ref().filter(|s| *s.state() != State::Ended);
+            let supports = session.map(|s| move |capability: &str| s.supports(capability));
+            let supports = supports.as_ref().map(|f| f as &dyn Fn(&str) -> bool);
+            let (changes, close) = dialog.show(ctx, &self.breakpoints, &self.settings, supports);
+            for change in changes {
+                self.apply(change, host);
+            }
+            if !close {
+                self.breakpoints_dialog = Some(dialog);
+            }
+        }
+        if let Some(mut dialog) = self.attach_dialog.take() {
+            let (chosen, close) = dialog.show(ctx);
+            if let Some(what) = chosen {
+                self.start(Debuggee::Attach(what), host);
+            }
+            if !close {
+                self.attach_dialog = Some(dialog);
+            }
+        }
+    }
+
     fn tool_window(&mut self, _id: &str, ui: &mut egui::Ui, host: &mut dyn Host) {
         let again = self.last.is_some();
-        match self.view.show(ui, self.session.as_mut(), again) {
+        let watches = self.settings.watches().to_vec();
+        match self.view.show(ui, self.session.as_mut(), &watches, again) {
             Some(view::Action::Rerun) => self.rerun(host),
             Some(view::Action::Stop) => self.stop(),
             Some(view::Action::Resume) => self.go(Session::resume),
@@ -428,6 +563,23 @@ impl BuiltinPlugin for DebuggingPlugin {
                 if let Some(session) = self.live().filter(|s| *s.state() == State::Stopped) {
                     session.evaluate(&expression);
                 }
+            }
+            Some(view::Action::AddWatch(expression)) => self.settings.add_watch(&expression),
+            Some(view::Action::EditWatch(index, expression)) => {
+                self.settings.edit_watch(index, &expression);
+            }
+            Some(view::Action::RemoveWatch(index)) => self.settings.remove_watch(index),
+            Some(view::Action::SetVariable {
+                reference,
+                name,
+                value,
+            }) => {
+                if let Some(session) = self.live().filter(|s| *s.state() == State::Stopped) {
+                    session.set_variable(reference, &name, &value);
+                }
+            }
+            Some(view::Action::Breakpoints) => {
+                self.breakpoints_dialog = Some(BreakpointsDialog::open(&self.breakpoints, None));
             }
             None => {}
         }

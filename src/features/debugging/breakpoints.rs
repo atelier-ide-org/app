@@ -1,7 +1,9 @@
-//! The breakpoints of the project: the lines of each file the program stops at, kept for the
-//! project in the data folder of Atelier, as the bookmarks are. A breakpoint remembers the text
-//! of its line, so that it follows the line when code is added above it.
+//! The breakpoints of the project: the lines of each file the program stops at, with their
+//! condition, hit count or message, kept for the project in the data folder of Atelier, as the
+//! bookmarks are. A breakpoint remembers the text of its line, so that it follows the line when
+//! code is added above it.
 
+use super::model::Breakpoint;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -17,16 +19,17 @@ const SEARCH: usize = 300;
 #[derive(Serialize, Deserialize)]
 struct Saved {
     path: PathBuf,
-    /// 0-based.
-    line: usize,
+    /// The line (0-based) and what the breakpoint does there.
+    #[serde(flatten)]
+    breakpoint: Breakpoint,
     /// The line, trimmed.
     text: String,
 }
 
 #[derive(Default)]
 pub struct Breakpoints {
-    /// The 0-based lines of each file (simplified path), sorted. No file without a line.
-    files: HashMap<PathBuf, Vec<usize>>,
+    /// The breakpoints of each file (simplified path), sorted by line. No file without one.
+    files: HashMap<PathBuf, Vec<Breakpoint>>,
     /// The trimmed text of the line of each breakpoint, in the order of `files`; empty until the
     /// text of the document was seen.
     texts: HashMap<PathBuf, Vec<String>>,
@@ -36,32 +39,37 @@ pub struct Breakpoints {
     file: Option<PathBuf>,
 }
 
-fn file_of(base: &Path, root: &Path) -> PathBuf {
+/// The file of the project `root` in the folder `folder` of `base`, the data folder.
+pub fn file_of(base: &Path, folder: &str, root: &Path) -> PathBuf {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in root.to_string_lossy().bytes() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
-    base.join("breakpoints").join(format!("{hash:016x}.json"))
+    base.join(folder).join(format!("{hash:016x}.json"))
 }
 
 impl Breakpoints {
     /// The breakpoints of the project `root`, as they were left; `base` is the data folder.
     pub fn load(base: &Path, root: &Path) -> Self {
-        let file = file_of(base, root);
+        let file = file_of(base, "breakpoints", root);
         let mut saved: Vec<Saved> = fs::read_to_string(&file)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
-        saved.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
-        saved.dedup_by(|a, b| a.path == b.path && a.line == b.line);
+        let place = |s: &Saved| (s.path.clone(), s.breakpoint.line);
+        saved.sort_by_key(place);
+        saved.dedup_by(|a, b| place(a) == place(b));
         let mut all = Self {
             file: Some(file),
             ..Self::default()
         };
         for one in saved {
             let path = crate::project::simplify(&one.path);
-            all.files.entry(path.clone()).or_default().push(one.line);
+            all.files
+                .entry(path.clone())
+                .or_default()
+                .push(one.breakpoint);
             all.texts.entry(path).or_default().push(one.text);
         }
         all
@@ -72,16 +80,19 @@ impl Breakpoints {
             return;
         };
         let mut saved: Vec<Saved> = (self.files.iter())
-            .flat_map(|(path, lines)| {
+            .flat_map(|(path, breakpoints)| {
                 let texts = self.texts.get(path);
-                lines.iter().enumerate().map(move |(at, &line)| Saved {
-                    path: path.clone(),
-                    line,
-                    text: texts.and_then(|t| t.get(at)).cloned().unwrap_or_default(),
-                })
+                breakpoints
+                    .iter()
+                    .enumerate()
+                    .map(move |(at, breakpoint)| Saved {
+                        path: path.clone(),
+                        breakpoint: breakpoint.clone(),
+                        text: texts.and_then(|t| t.get(at)).cloned().unwrap_or_default(),
+                    })
             })
             .collect();
-        saved.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
+        saved.sort_by(|a, b| (&a.path, a.breakpoint.line).cmp(&(&b.path, b.breakpoint.line)));
         if let Some(dir) = file.parent() {
             let _ = fs::create_dir_all(dir);
         }
@@ -95,14 +106,14 @@ impl Breakpoints {
         let lines = self.files.entry(path.to_path_buf()).or_default();
         let texts = self.texts.entry(path.to_path_buf()).or_default();
         texts.resize(lines.len(), String::new());
-        let set = match lines.binary_search(&line) {
+        let set = match lines.binary_search_by_key(&line, |b| b.line) {
             Ok(at) => {
                 lines.remove(at);
                 texts.remove(at);
                 false
             }
             Err(at) => {
-                lines.insert(at, line);
+                lines.insert(at, Breakpoint::at(line));
                 texts.insert(at, String::new());
                 true
             }
@@ -118,12 +129,42 @@ impl Breakpoints {
     }
 
     /// The lines of `path` that have a breakpoint, sorted.
-    pub fn lines(&self, path: &Path) -> &[usize] {
+    #[cfg(test)]
+    pub fn lines(&self, path: &Path) -> Vec<usize> {
+        self.get(path).iter().map(|b| b.line).collect()
+    }
+
+    /// The breakpoints of `path`, sorted by line.
+    pub fn get(&self, path: &Path) -> &[Breakpoint] {
         self.files.get(path).map_or(&[], Vec::as_slice)
     }
 
-    pub fn all(&self) -> &HashMap<PathBuf, Vec<usize>> {
+    /// The breakpoint of a line of `path`.
+    pub fn at(&self, path: &Path, line: usize) -> Option<&Breakpoint> {
+        self.get(path).iter().find(|b| b.line == line)
+    }
+
+    pub fn all(&self) -> &HashMap<PathBuf, Vec<Breakpoint>> {
         &self.files
+    }
+
+    /// Gives the breakpoint of its line the condition, hit count and message of `breakpoint`;
+    /// it is set when the line had none. Whether anything changed.
+    pub fn update(&mut self, path: &Path, breakpoint: Breakpoint) -> bool {
+        if self.at(path, breakpoint.line) == Some(&breakpoint) {
+            return false;
+        }
+        if self.at(path, breakpoint.line).is_none() {
+            self.toggle(path, breakpoint.line);
+        }
+        let Some(found) = (self.files.get_mut(path))
+            .and_then(|all| all.iter_mut().find(|b| b.line == breakpoint.line))
+        else {
+            return false;
+        };
+        *found = breakpoint;
+        self.save();
+        true
     }
 
     /// Moves the breakpoints of `path` to the lines their text is on now, `text` being the
@@ -142,7 +183,8 @@ impl Breakpoints {
         texts.resize(lines.len(), String::new());
         let now: Vec<&str> = text.lines().map(str::trim).collect();
         let (mut moved, mut learnt) = (false, false);
-        for (line, known) in lines.iter_mut().zip(texts.iter_mut()) {
+        for (breakpoint, known) in lines.iter_mut().zip(texts.iter_mut()) {
+            let line = &mut breakpoint.line;
             let here = now.get(*line).copied();
             if here == Some(known.as_str()) {
                 continue;
@@ -171,10 +213,10 @@ impl Breakpoints {
             }
         }
         if moved {
-            let mut pairs: Vec<(usize, String)> =
+            let mut pairs: Vec<(Breakpoint, String)> =
                 lines.drain(..).zip(std::mem::take(texts)).collect();
-            pairs.sort_by_key(|(line, _)| *line);
-            pairs.dedup_by_key(|(line, _)| *line);
+            pairs.sort_by_key(|(breakpoint, _)| breakpoint.line);
+            pairs.dedup_by_key(|(breakpoint, _)| breakpoint.line);
             (*lines, *texts) = pairs.into_iter().unzip();
         }
         if moved || learnt {

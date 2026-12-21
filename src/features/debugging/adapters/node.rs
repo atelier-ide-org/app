@@ -194,8 +194,11 @@ pub fn launch(title: &str, plan: &Plan, cwd: &Path, root: &Path, node: &Path, en
         "runtimeArgs": plan.runtime_args,
         "args": plan.args,
         "env": env,
-        // Its output comes as events; no terminal is asked to the IDE.
-        "console": "internalConsole",
+        // The IDE starts the program (`runInTerminal`), without a terminal: what it writes is
+        // read from its streams, and how it ended from its process, which js-debug never
+        // tells (no `exited` event). Nothing comes as events, or it would be written twice.
+        "console": "integratedTerminal",
+        "outputCapture": "std",
         // TypeScript: the breakpoints of a `.ts` are placed through the source maps, those of
         // the compiled files of the project included.
         "sourceMaps": true,
@@ -261,7 +264,7 @@ pub(super) fn prepare(start: &Start, plan: Plan) -> Result<Adapter, String> {
 }
 
 /// The Node.js of the project: the one of its runtimes, else the one of the PATH.
-fn node_program(root: &Path) -> Result<PathBuf, String> {
+pub(super) fn node_program(root: &Path) -> Result<PathBuf, String> {
     runtime(root, Kind::Node)
         .or_else(|| super::on_path("node"))
         .ok_or_else(|| tr!("debugging.adapters.no_node").to_string())

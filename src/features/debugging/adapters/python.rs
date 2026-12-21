@@ -130,15 +130,7 @@ pub(super) fn prepare(start: &Start, plan: Plan) -> Result<Adapter, String> {
         Some(interpreter) => modules::normalize(&start.dir.join(interpreter)),
         None => project_python(&start.dir, start.root)?,
     };
-    let mut env = super::environment(start.root);
-    if let Some(folder) = debugpy(&python, start.progress)? {
-        let mut paths = vec![folder];
-        if let Some(current) = std::env::var_os("PYTHONPATH") {
-            paths.extend(std::env::split_paths(&current));
-        }
-        let joined = std::env::join_paths(paths).map_err(|e| e.to_string())?;
-        env.push(("PYTHONPATH".into(), joined.to_string_lossy().into_owned()));
-    }
+    let env = adapter_env(&python, start.root, start.progress)?;
     Ok(Adapter {
         id: "debugpy",
         arguments: launch(&start.title, &plan, &start.dir, &python, start.env()),
@@ -151,8 +143,27 @@ pub(super) fn prepare(start: &Start, plan: Plan) -> Result<Adapter, String> {
     })
 }
 
+/// The environment of debugpy run by `python`: the one of the project, with debugpy, installed
+/// the first time, importable.
+pub(super) fn adapter_env(
+    python: &Path,
+    root: &Path,
+    progress: &dyn Fn(String),
+) -> Result<Vec<(String, String)>, String> {
+    let mut env = super::environment(root);
+    if let Some(folder) = debugpy(python, progress)? {
+        let mut paths = vec![folder];
+        if let Some(current) = std::env::var_os("PYTHONPATH") {
+            paths.extend(std::env::split_paths(&current));
+        }
+        let joined = std::env::join_paths(paths).map_err(|e| e.to_string())?;
+        env.push(("PYTHONPATH".into(), joined.to_string_lossy().into_owned()));
+    }
+    Ok(env)
+}
+
 /// The Python of the project: its virtual environment, its runtime, else the one of the PATH.
-fn project_python(dir: &Path, root: &Path) -> Result<PathBuf, String> {
+pub(super) fn project_python(dir: &Path, root: &Path) -> Result<PathBuf, String> {
     let names: &[&str] = if cfg!(windows) {
         &["python", "python3"]
     } else {
