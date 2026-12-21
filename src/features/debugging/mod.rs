@@ -345,6 +345,26 @@ impl BuiltinPlugin for DebuggingPlugin {
         &TOOL_WINDOWS
     }
 
+    fn services(&self) -> Vec<crate::features::services::Item> {
+        use crate::features::services::{Item, State as Service};
+        let Some(session) = &self.session else {
+            return Vec::new();
+        };
+        let state = match session.state() {
+            State::Starting(_) | State::Running => Service::Running,
+            State::Stopped => Service::Paused,
+            State::Ended => Service::Stopped,
+        };
+        vec![Item {
+            group: tr!("debugging.debug"),
+            icon: "debug",
+            label: session.title().to_string(),
+            state,
+            run: None,
+            tool: Some(&TOOL_WINDOWS[0]),
+        }]
+    }
+
     fn update(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
         self.ctx = ctx.clone();
         if self.root != host.root() {

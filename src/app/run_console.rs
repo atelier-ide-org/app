@@ -66,6 +66,17 @@ impl RunState {
         self.icon().unwrap_or("run")
     }
 
+    /// The same state, as the Services window shows it.
+    pub fn service_state(self) -> crate::features::services::State {
+        use crate::features::services::State;
+        match self {
+            Self::Running => State::Running,
+            Self::Succeeded => State::Succeeded,
+            Self::Failed(code) => State::Failed(code),
+            Self::Stopped => State::Stopped,
+        }
+    }
+
     pub fn describe(self) -> String {
         match self {
             Self::Running => tr!("run_state_running").into(),
@@ -311,6 +322,22 @@ impl Ide {
         (session.state == RunState::Running).then_some(session.pane)
     }
 
+    /// Shows the console of the last run of `name` in the Terminal panel (the Services window).
+    pub(super) fn show_run_console(&mut self, name: &str) {
+        let Some(id) = self.run_panes.get(name).map(|s| s.pane) else {
+            return;
+        };
+        if let Some(index) = self
+            .terminals
+            .iter()
+            .position(|tab| tab.root.leaves().iter().any(|p| p.id == id))
+        {
+            self.set_terminal(true);
+            self.active_terminal = index;
+            self.terminals[index].active = id;
+        }
+    }
+
     /// The state of the last run of configuration `name`.
     pub(super) fn run_state(&self, name: &str) -> Option<RunState> {
         self.run_panes.get(name).map(|s| s.state)
@@ -360,7 +387,7 @@ impl Ide {
 
     /// Stops the run of `name`: Ctrl+C first, as IntelliJ asks the program to end, then the
     /// whole process tree when asked again.
-    fn stop_config(&mut self, name: &str) -> bool {
+    pub(super) fn stop_config(&mut self, name: &str) -> bool {
         let Some(session) = self.run_panes.get(name) else {
             return false;
         };

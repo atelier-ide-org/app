@@ -34,7 +34,7 @@ use crate::{
     ui::Theme,
 };
 use assist::AssistState;
-pub use assist::{Assist, FormatRequest};
+pub use assist::{Assist, FormatRequest, kind_style};
 use eframe::egui::{
     self, Color32, FontId, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui, pos2, text::CCursor,
     vec2,

@@ -206,6 +206,28 @@ pub struct EditorSnapshot {
     pub selection: Option<String>,
 }
 
+/// The active document, as the Structure window follows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outline {
+    /// Which document it is: another key, another document.
+    pub key: u64,
+    pub path: Option<PathBuf>,
+    /// Changes with each edit of its text.
+    pub revision: u64,
+    /// The byte offset of the caret.
+    pub cursor: usize,
+}
+
+/// What can be done to a run configuration from the Services window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunAction {
+    /// Runs it, ending the run still going first (Rerun).
+    Run,
+    Stop,
+    /// Shows its console.
+    Show,
+}
+
 /// What a built-in plugin may ask the IDE.
 pub trait Host {
     fn root(&self) -> &Path;
@@ -276,6 +298,25 @@ pub trait Host {
     }
     /// Shows a diff in a tab of the editor (the Git plugin, for a change or a commit).
     fn open_diff(&mut self, _request: crate::diff_tab::DiffRequest) {}
+    /// The active document, for the Structure window. None without a document of text.
+    fn outline(&self) -> Option<Outline> {
+        None
+    }
+    /// Asks for the structure of the active document, as File Structure (Ctrl+F12) does.
+    fn outline_symbols(&self) -> Option<crate::languages::Oneshot<Vec<crate::languages::Symbol>>> {
+        None
+    }
+    /// Selects a range of bytes of the active document and scrolls to it.
+    fn select_in_editor(&mut self, _range: std::ops::Range<usize>) {}
+    /// The run configurations of the project and how their last run went (none: not run).
+    fn run_configurations(&self) -> Vec<(String, Option<crate::features::services::State>)> {
+        Vec::new()
+    }
+    fn run_action(&mut self, _name: &str, _action: RunAction) {}
+    /// What the plugins list in the Services window ([`BuiltinPlugin::services`]).
+    fn plugin_services(&self) -> Vec<crate::features::services::Item> {
+        Vec::new()
+    }
 }
 
 #[allow(unused_variables)]
@@ -332,6 +373,11 @@ pub trait BuiltinPlugin {
     /// Widgets of the status bar, laid out right to left.
     fn status_bar(&mut self, ui: &mut egui::Ui, host: &mut dyn Host) {}
     fn tool_window(&mut self, id: &str, ui: &mut egui::Ui, host: &mut dyn Host) {}
+    /// What the plugin runs or connects to, for the Services window (Alt+8): a debug session,
+    /// the contexts of Kubernetes. Asked only while that window shows.
+    fn services(&self) -> Vec<crate::features::services::Item> {
+        Vec::new()
+    }
     /// Floating windows and dialogs.
     fn windows(&mut self, ctx: &egui::Context, host: &mut dyn Host) {}
     fn commands(&self) -> Vec<Command> {
@@ -493,6 +539,8 @@ pub fn all() -> Vec<Box<dyn BuiltinPlugin>> {
         Box::new(crate::features::search::SearchPlugin::default()),
         Box::new(crate::features::problems::ProblemsPlugin::default()),
         Box::new(crate::features::todo::TodoPlugin::default()),
+        Box::new(crate::features::structure::StructurePlugin::default()),
+        Box::new(crate::features::services::ServicesPlugin::default()),
         Box::new(crate::features::testing::TestingPlugin::default()),
         Box::new(crate::features::debugging::DebuggingPlugin::default()),
         Box::new(crate::plugins::builtins::image::ImagePlugin::default()),
