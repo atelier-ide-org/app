@@ -55,6 +55,8 @@ pub struct Document {
     pub view: crate::editor::EditorState,
     /// A diff shown in this tab instead of a file: never saved.
     pub diff: Option<Box<crate::diff_tab::DiffTab>>,
+    /// The title of a tab without a file that a plugin opened (Docker's Inspect): read-only.
+    pub caption: Option<String>,
 }
 
 impl Document {
@@ -63,6 +65,16 @@ impl Document {
         Self {
             read_only: true,
             diff: Some(Box::new(diff)),
+            ..Self::untitled()
+        }
+    }
+    /// A read-only tab without a file showing `text`, colored as a file of `extension`.
+    pub fn virtual_text(title: String, text: String, extension: &str) -> Self {
+        Self {
+            read_only: true,
+            language: language(Path::new(&format!("virtual.{extension}"))).into(),
+            text,
+            caption: Some(title),
             ..Self::untitled()
         }
     }
@@ -80,6 +92,7 @@ impl Document {
             language: "txt".into(),
             view: Default::default(),
             diff: None,
+            caption: None,
         }
     }
     pub fn open(path: PathBuf) -> Result<Self> {
@@ -104,6 +117,7 @@ impl Document {
             language,
             view: Default::default(),
             diff: None,
+            caption: None,
         })
     }
     /// A file displayed by a plugin: nothing is read, the text stays empty.
@@ -148,6 +162,7 @@ impl Document {
             saved_encoding: TextEncoding::default(),
             view: Default::default(),
             diff: None,
+            caption: None,
         })
     }
     /// Collects the result of the background read. Returns `Some(Err)` when it failed, in
@@ -266,6 +281,9 @@ impl Document {
     pub fn title(&self) -> String {
         if let Some(diff) = &self.diff {
             return diff.title();
+        }
+        if let Some(caption) = &self.caption {
+            return caption.clone();
         }
         self.path
             .as_ref()

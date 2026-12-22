@@ -49,4 +49,37 @@ Content-Type: application/json
 
 The **HTTP Client** window (at the bottom) keeps the last 50 responses: status, time, size, headers, and the body, JSON indented. **Open the response in the editor** writes it to a temporary file. Network errors (host not found, connection refused, time-out, TLS) are shown as a message.
 
-Response handlers (`> {% … %}`) are not run.
+## Scripts
+
+Scripts are JavaScript, run with Node.js (the one of the Runtimes plugin, else the one on the PATH); without Node.js the request still goes and the Tests tab says so.
+
+```http
+### Log in
+< {%
+  request.variables.set("user", "ann");
+%}
+POST {{base}}/login
+Content-Type: application/json
+
+{"user": "{{user}}"}
+
+> {%
+  client.test("logged in", () => client.assert(response.status === 200, "status"));
+  client.global.set("token", response.body.token);
+%}
+
+### Then
+GET {{base}}/me
+Authorization: Bearer {{token}}
+> ./check-me.js
+```
+
+- A **response handler** (`> {% … %}` after the request, or `> ./file.js`) gets `response` (`status`, `body` parsed when it is JSON, `headers.valueOf(name)`, `contentType.mimeType`) and `client`: `client.test(name, fn)`, `client.assert(condition, message)`, `client.log(…)`, and `client.global.set/get/clear`.
+- A **pre-request script** (`< {% … %}` before the request line) sets variables of its request with `request.variables.set(name, value)`.
+- The values of `client.global.set` are variables of the next requests (over the environment, under the `@variables` of the file), for the session of the IDE.
+- The tests, the logs and the errors of the scripts are in the **Tests** tab of the response, which says how many tests passed.
+
+## cURL
+
+- **Import from cURL** (Search Everywhere, gutter menu) takes a pasted `curl` command, written for bash, PowerShell or cmd (as a browser copies it), and inserts its request at the caret: `-X`, `-H`, `-d`/`--data`/`--data-raw`/`--data-binary` (`@file` becomes `< file`), `--json`, `-u`, `-G`, `-A`, `-b` and the address. Multipart forms (`-F`) are not imported.
+- **Copy as cURL** copies the request under the caret as a `curl` command, its variables filled when they are known.

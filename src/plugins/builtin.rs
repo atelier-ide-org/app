@@ -271,6 +271,12 @@ pub trait Host {
     fn run_configuration(&mut self, _name: String, command: String) {
         self.run_in_new_terminal(command);
     }
+    /// Runs a command in the run console named `name`, without a run configuration: the console
+    /// of the last run of that name is taken again (its run ended first), else a new one opens.
+    /// For what a tool window follows (the logs of a container), one console each.
+    fn run_console(&mut self, name: String, command: String) {
+        self.run_configuration(name, command);
+    }
     /// Runs the active file as the Run button does when there is no configuration.
     fn run_active_file(&mut self) {}
     /// The tabs of the editor.
@@ -329,6 +335,9 @@ pub trait Host {
     }
     /// Shows a diff in a tab of the editor (the Git plugin, for a change or a commit).
     fn open_diff(&mut self, _request: crate::diff_tab::DiffRequest) {}
+    /// Shows `text` in a read-only tab of the editor without a file, titled `title` and colored
+    /// as a file of `extension` (`json`, `yaml`…). The same title opened again replaces its tab.
+    fn open_text(&mut self, _title: String, _text: String, _extension: &str) {}
     /// The active document, for the Structure window. None without a document of text.
     fn outline(&self) -> Option<Outline> {
         None
@@ -339,6 +348,9 @@ pub trait Host {
     }
     /// Selects a range of bytes of the active document and scrolls to it.
     fn select_in_editor(&mut self, _range: std::ops::Range<usize>) {}
+    /// Puts `text` in place of the selection of the active editor (at its caret), as an edit
+    /// that can be undone.
+    fn insert_text(&mut self, _text: &str) {}
     /// The run configurations of the project and how their last run went (none: not run).
     fn run_configurations(&self) -> Vec<(String, Option<crate::features::services::State>)> {
         Vec::new()
@@ -426,6 +438,11 @@ pub trait BuiltinPlugin {
     }
     /// A folder this plugin shows differently in the project tree (a Git submodule).
     fn folder_mark(&self, path: &Path) -> Option<FolderMark> {
+        None
+    }
+    /// A short label after the name of a file or folder in the project tree, in its color (the
+    /// coverage of the last run). Asked for each row drawn: a lookup, nothing slower.
+    fn tree_label(&self, path: &Path) -> Option<(String, Color32)> {
         None
     }
     /// The ignore file that ignores `path` (`.gitignore`, `.dockerignore`…), when a plugin knows

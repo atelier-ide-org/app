@@ -3,7 +3,7 @@
 use crate::plugins::builtin::{CoverMark, CoverState};
 use crate::plugins::builtins::mcp::quality::lcov::{Coverage, FileCov};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -52,6 +52,56 @@ pub fn shown(percent: Option<f64>) -> String {
     match percent {
         Some(p) => format!("{}%", p.floor() as u64),
         None => "–".into(),
+    }
+}
+
+/// The color of a share of lines that ran, as the Coverage window shows it: green from 80%,
+/// yellow from 50%, red under; none without lines.
+pub fn percent_color(percent: Option<f64>) -> Option<eframe::egui::Color32> {
+    Some(match percent? {
+        p if p >= 80.0 => CoverState::Covered.color(),
+        p if p >= 50.0 => CoverState::Partial.color(),
+        _ => CoverState::Uncovered.color(),
+    })
+}
+
+/// The key of a path in [`Labels`]: as the IDE shows it, without case on Windows.
+pub fn label_key(path: &Path) -> String {
+    let path = crate::project::simplify(path)
+        .to_string_lossy()
+        .into_owned();
+    match cfg!(windows) {
+        true => path.to_lowercase().replace('/', "\\"),
+        false => path,
+    }
+}
+
+/// What the project tree shows after the names: the stats of each file of a report and of each
+/// folder above one, by [`label_key`], computed once per report so that a row is a lookup.
+#[derive(Default)]
+pub struct Labels(HashMap<String, Stats>);
+
+impl Labels {
+    pub fn new(report: &Report) -> Self {
+        let mut map: HashMap<String, Stats> = HashMap::new();
+        for (path, file) in &report.files {
+            let stats = Stats::of(file);
+            map.entry(label_key(path)).or_default().add(stats);
+            for folder in path.ancestors().skip(1) {
+                if folder.as_os_str().is_empty() {
+                    break;
+                }
+                map.entry(label_key(folder)).or_default().add(stats);
+            }
+        }
+        Self(map)
+    }
+
+    /// `87%` and its color, for a file or folder the report measured.
+    pub fn get(&self, path: &Path) -> Option<(String, eframe::egui::Color32)> {
+        let stats = self.0.get(&label_key(path))?;
+        let percent = stats.line_percent();
+        Some((shown(percent), percent_color(percent)?))
     }
 }
 

@@ -11,8 +11,9 @@ pub enum Output {
     CpuProfiles(PathBuf),
     /// A speedscope file (py-spy).
     Speedscope(PathBuf),
-    /// samply shows the profile itself, in the Firefox Profiler.
-    Browser,
+    /// A profile of the Firefox Profiler, gzipped, that samply saves (with the names of the
+    /// native functions next to it, see [`symbols_file`]); `samply load` shows it in the browser.
+    Samply(PathBuf),
 }
 
 fn quote(path: &Path) -> String {
@@ -83,7 +84,13 @@ pub fn command_line(command: &str, root: &Path) -> Result<(String, Output), Stri
             if installed("samply").is_none() {
                 return Err(tr!("profiler.no_samply").into());
             }
-            Ok((format!("samply record -- {command}"), Output::Browser))
+            let file = output(root, "samply.json.gz");
+            let _ = std::fs::remove_file(symbols_file(&file));
+            let line = format!(
+                "samply record --save-only --unstable-presymbolicate -o {} -- {command}",
+                quote(&file)
+            );
+            Ok((line, Output::Samply(file)))
         }
         _ => Err(tr!("profiler.unsupported_command").into()),
     }
@@ -97,6 +104,17 @@ fn is_program(program: &str, root: &Path) -> bool {
             || path
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("exe")))
+}
+
+/// The names of the native functions samply writes next to a profile with
+/// `--unstable-presymbolicate`: `profile.json.gz` has `profile.json.syms.json`.
+pub fn symbols_file(profile: &Path) -> PathBuf {
+    profile.with_extension("syms.json")
+}
+
+/// `samply load`, which serves a saved profile to the Firefox Profiler in the browser.
+pub fn browser_command(profile: &Path) -> String {
+    format!("samply load {}", quote(profile))
 }
 
 /// The profile Node.js wrote that holds the most: `npm` runs several processes of Node.js,

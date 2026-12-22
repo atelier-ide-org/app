@@ -38,3 +38,19 @@ fn the_largest_cpu_profile_is_the_program() {
     assert_eq!(largest_profile(&dir), Some(dir.join("b.cpuprofile")));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_symbols_of_samply_are_written_next_to_its_profile() {
+    assert_eq!(
+        symbols_file(Path::new("/t/profile.json.gz")),
+        PathBuf::from("/t/profile.json.syms.json")
+    );
+    assert_eq!(
+        browser_command(Path::new("/t/profile.json.gz")),
+        "samply load /t/profile.json.gz"
+    );
+    assert_eq!(
+        browser_command(Path::new("/t/my profile.json.gz")),
+        "samply load '/t/my profile.json.gz'"
+    );
+}

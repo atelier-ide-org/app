@@ -39,7 +39,8 @@ fn each_request_line_gets_a_run_icon() {
             .is_empty()
     );
     assert!(plugin.gutter_commands(Path::new("main.rs")).is_empty());
-    assert_eq!(plugin.gutter_commands(Path::new("api.http")).len(), 2);
+    // Run, Run All, Import from cURL and Copy as cURL.
+    assert_eq!(plugin.gutter_commands(Path::new("api.http")).len(), 4);
 }
 
 #[test]
@@ -68,6 +69,7 @@ fn the_state_of_the_last_run_shows_on_its_line() {
         url: String::new(),
         request: String::new(),
         outcome,
+        script: None,
     };
     let response = |status| {
         Box::new(Response {

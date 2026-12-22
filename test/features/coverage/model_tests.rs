@@ -106,3 +106,31 @@ fn a_file_of_the_editor_is_found_whatever_its_form() {
     assert!(report.find(&root.join("main.rs")).is_some());
     assert!(report.find(&root.join("other.rs")).is_none());
 }
+
+#[test]
+fn the_project_tree_labels_files_and_folders_with_their_share_of_lines_that_ran() {
+    let root = PathBuf::from("/p");
+    let labels = Labels::new(&report(&root));
+    // one.rs: 1 of 2; two.rs: 2 of 2; three.rs: 0 of 1; main.rs: 1 of 1.
+    let one = labels.get(&root.join("src/a/one.rs")).expect("a file");
+    assert_eq!(one, ("50%".into(), CoverState::Partial.color()));
+    let a = labels.get(&root.join("src/a")).expect("a folder");
+    assert_eq!(a, ("75%".into(), CoverState::Partial.color()));
+    let c = labels.get(&root.join("src/b/c")).expect("a folder");
+    assert_eq!(c, ("0%".into(), CoverState::Uncovered.color()));
+    assert_eq!(labels.get(&root).expect("the root").0, "66%");
+    assert_eq!(
+        labels.get(&root.join("main.rs")),
+        Some(("100%".into(), CoverState::Covered.color()))
+    );
+    assert_eq!(labels.get(&root.join("README.md")), None);
+    assert_eq!(labels.get(&root.join("src/b/other")), None);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_label_is_found_whatever_the_case_and_the_slashes_on_windows() {
+    let root = PathBuf::from(r"C:\p");
+    let labels = Labels::new(&report(&root));
+    assert!(labels.get(Path::new("c:/P/SRC/a/one.rs")).is_some());
+}

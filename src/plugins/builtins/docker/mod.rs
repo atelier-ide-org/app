@@ -79,12 +79,6 @@ struct Lists {
     compose_files: Vec<PathBuf>,
 }
 
-struct Detail {
-    title: String,
-    text: String,
-    error: bool,
-}
-
 /// A destructive action, asked first.
 struct Confirm {
     title: String,
@@ -135,7 +129,7 @@ pub struct DockerPlugin {
     loaded: bool,
     /// The key of the selected row of the tab: an id, or a name.
     selected: Option<String>,
-    detail: Option<Detail>,
+    /// What is being inspected: the title of the tab its JSON opens in.
     detail_job: Option<(String, Task<String>)>,
     confirm: Option<Confirm>,
     run_dialog: Option<RunOptions>,
@@ -230,21 +224,18 @@ impl DockerPlugin {
         self.action_job = Some((label, Task::spawn(move || cli::docker(&args))));
     }
 
+    /// Runs `docker inspect`: its JSON opens in a read-only tab of the editor once read.
     fn show(&mut self, title: String, args: Vec<String>) {
-        self.detail = Some(Detail {
-            title: title.clone(),
-            text: tr!("docker.loading").into(),
-            error: false,
-        });
         self.detail_job = Some((title, Task::spawn(move || cli::docker(&args))));
     }
 
-    /// A command of `docker` typed in a terminal of its own (logs, shell, build, compose up), in
-    /// `dir` of the project.
+    /// A command of `docker` in a run console of its own (logs, build, compose up), in `dir` of
+    /// the project: one console per container, service or image, which the next run of the same
+    /// takes again, without a run configuration.
     fn in_terminal(&self, host: &mut dyn Host, name: String, dir: &Path, args: &[String]) {
         let root = host.root().to_path_buf();
         let command = crate::plugins::command_in(dir, &root, "docker", args);
-        host.run_configuration(name, command);
+        host.run_console(console_name(&name), command);
     }
 
     fn compose_up(&self, host: &mut dyn Host, file: &Path, service: Option<&str>) {
@@ -342,15 +333,12 @@ impl DockerPlugin {
         if let Some((title, task)) = self.detail_job.take() {
             let mut slot = Some(task);
             match Task::poll(&mut slot) {
-                Some(result) => {
-                    if self.detail.as_ref().is_some_and(|d| d.title == title) {
-                        let (text, error) = match result {
-                            Ok(text) => (text, false),
-                            Err(e) => (format!("{e:#}"), true),
-                        };
-                        self.detail = Some(Detail { title, text, error });
-                    }
-                }
+                Some(Ok(text)) => host.open_text(format!("Docker {title}"), text, "json"),
+                Some(Err(e)) => host.balloon(
+                    &trf!("docker.failed", label = title),
+                    format!("{e:#}"),
+                    true,
+                ),
                 None => self.detail_job = slot.map(|t| (title, t)),
             }
         }
@@ -421,7 +409,7 @@ impl DockerPlugin {
                 self.reload();
                 self.compose_at = None;
             }
-            if self.list_job.is_some() || self.action_job.is_some() {
+            if self.list_job.is_some() || self.action_job.is_some() || self.detail_job.is_some() {
                 ui.spinner();
             }
         });
@@ -844,48 +832,6 @@ impl DockerPlugin {
         self.table_ui(ui, "docker_compose", &headers, rows);
     }
 
-    fn detail_ui(&mut self, ui: &mut egui::Ui) {
-        let t = ui::theme(ui.ctx());
-        let Some(detail) = &mut self.detail else {
-            return;
-        };
-        let mut close = false;
-        ui.horizontal(|ui| {
-            ui::section(ui, &detail.title);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui::icon_button(ui, "close", tr!("docker.close")).clicked() {
-                    close = true;
-                }
-                if ui::icon_button(ui, "copy", tr!("docker.copy")).clicked() {
-                    ui.ctx().copy_text(detail.text.clone());
-                }
-            });
-        });
-        let color = if detail.error {
-            t.deleted
-        } else {
-            ui.visuals().text_color()
-        };
-        egui::ScrollArea::both()
-            .id_salt("docker_detail")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                // Read only: a `&str` cannot be edited, only selected and copied.
-                ui.add(
-                    egui::TextEdit::multiline(&mut detail.text.as_str())
-                        .font(egui::TextStyle::Monospace)
-                        .text_color(color)
-                        .desired_width(f32::INFINITY)
-                        .frame(egui::Frame::NONE),
-                )
-                .on_hover_cursor(egui::CursorIcon::Text);
-            });
-        if close {
-            self.detail = None;
-            self.detail_job = None;
-        }
-    }
-
     fn confirm_window(&mut self, ctx: &egui::Context) {
         let Some(confirm) = &self.confirm else {
             return;
@@ -977,6 +923,11 @@ impl DockerPlugin {
     }
 }
 
+/// The run console of a command of the tool window: `Docker: logs web`.
+pub fn console_name(name: &str) -> String {
+    format!("Docker: {name}")
+}
+
 impl BuiltinPlugin for DockerPlugin {
     fn id(&self) -> &'static str {
         "docker"
@@ -1042,12 +993,6 @@ impl BuiltinPlugin for DockerPlugin {
         if let Some(reason) = self.unavailable.clone() {
             self.unavailable_ui(ui, &reason);
             return;
-        }
-        if self.detail.is_some() {
-            egui::Panel::right("docker_detail")
-                .resizable(true)
-                .default_size(ui.available_width() * 0.45)
-                .show(ui, |ui| self.detail_ui(ui));
         }
         match self.tab {
             Tab::Containers => self.containers_ui(ui, host),

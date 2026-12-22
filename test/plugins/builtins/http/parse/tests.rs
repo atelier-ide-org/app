@@ -244,3 +244,57 @@ fn iso_timestamps_are_utc_dates() {
     assert_eq!(iso_timestamp(951_782_400), "2000-02-29T00:00:00Z");
     assert_eq!(iso_timestamp(1_700_000_000), "2023-11-14T22:13:20Z");
 }
+
+#[test]
+fn the_scripts_of_a_request_are_read() {
+    let text = "\
+### Log in
+< {%
+  request.variables.set(\"user\", \"ann\");
+%}
+POST https://x.test/login
+Content-Type: application/json
+
+{\"user\": \"{{user}}\"}
+
+> {%
+  client.test(\"ok\", () => client.assert(response.status === 200));
+  client.global.set(\"token\", response.body.token);
+%}
+
+###
+GET https://x.test/me
+> ./check.js
+
+###
+< {% request.variables.set(\"a\", 1) %}
+GET https://x.test/a
+";
+    let file = parse(text);
+    let login = &file.requests[0];
+    assert_eq!(
+        login.pre_request,
+        Some(Script::Inline(
+            "request.variables.set(\"user\", \"ann\");".into()
+        ))
+    );
+    assert_eq!(
+        login.handler,
+        Some(Script::Inline(
+            "client.test(\"ok\", () => client.assert(response.status === 200));\n  client.global.set(\"token\", response.body.token);".into()
+        ))
+    );
+    assert_eq!(login.body, Body::Text("{\"user\": \"{{user}}\"}".into()));
+    assert_eq!(login.line, 4);
+    // Right after the request line, without a blank line, and from a file.
+    assert_eq!(
+        file.requests[1].handler,
+        Some(Script::File("./check.js".into()))
+    );
+    assert!(file.requests[1].headers.is_empty());
+    assert_eq!(
+        file.requests[2].pre_request,
+        Some(Script::Inline("request.variables.set(\"a\", 1)".into()))
+    );
+    assert_eq!(file.requests[2].handler, None);
+}
