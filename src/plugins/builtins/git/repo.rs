@@ -265,13 +265,14 @@ impl Repo {
     }
 
     pub fn init(path: &Path, console: &Console) -> Result<()> {
-        Self::logged(path, &["init"], None, console).map(drop)
+        Self::logged(path, &["init"], &[], None, console).map(drop)
     }
 
     pub fn clone_into(url: &str, parent: &Path, name: &str, console: &Console) -> Result<String> {
         Self::logged(
             parent,
             &["clone", "--progress", "--", url, name],
+            &[],
             None,
             console,
         )
@@ -280,10 +281,11 @@ impl Repo {
     fn logged(
         dir: &Path,
         args: &[&str],
+        env: &[(&str, &str)],
         input: Option<Vec<u8>>,
         console: &Console,
     ) -> Result<String> {
-        let mut cmd = command(&simplify(dir), &[]);
+        let mut cmd = command(&simplify(dir), env);
         cmd.args(args);
         let output = execute(cmd, input);
         let (text, ok) = match &output {
@@ -311,7 +313,23 @@ impl Repo {
 
     /// Runs a command on behalf of the user: it appears in the Git console.
     pub fn run(&self, args: &[&str]) -> Result<String> {
-        Self::logged(&self.dir, args, None, &self.console)
+        Self::logged(&self.dir, args, &[], None, &self.console)
+    }
+
+    /// Like [`Repo::run`], with environment variables of its own and an input: for a rebase
+    /// given its list of commits, or a patch applied from stdin.
+    pub fn run_env(
+        &self,
+        args: &[&str],
+        env: &[(&str, &str)],
+        input: Option<Vec<u8>>,
+    ) -> Result<String> {
+        Self::logged(&self.dir, args, env, input, &self.console)
+    }
+
+    /// The folder of the repository (`.git`, or the one of a worktree).
+    pub fn git_dir(&self) -> &Path {
+        &self.git_dir
     }
 
     /// Like [`Repo::run`], with paths passed on stdin: no command line length limit.
@@ -319,7 +337,7 @@ impl Repo {
         let mut full = args.to_vec();
         full.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
         let input = paths.join("\0").into_bytes();
-        Self::logged(&self.dir, &full, Some(input), &self.console)
+        Self::logged(&self.dir, &full, &[], Some(input), &self.console)
     }
 
     /// Runs a command with environment variables of its own (an author, a date) and an input,
