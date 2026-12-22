@@ -1,0 +1,14 @@
+{
+  "ai.inline.accept": "Accept AI Suggestion",
+  "ai.inline.accept_word": "Accept Next Word of AI Suggestion",
+  "ai.inline.dismiss": "Dismiss AI Suggestion",
+  "ai.inline.not_set_up": "No AI provider is set up for code completion",
+  "ai.inline.status_click": "Click to turn inline completion on or off",
+  "ai.inline.status_error": "AI inline completion: the last request failed: {error}",
+  "ai.inline.status_label": "AI",
+  "ai.inline.status_off": "AI inline completion is off",
+  "ai.inline.status_on": "AI inline completion is on",
+  "ai.inline.status_unavailable": "AI inline completion: no provider is set up for completion (Settings > Tools > AI Assistant)",
+  "ai.inline.status_working": "AI inline completion: asking for a suggestion…",
+  "ai.inline.toggle": "Toggle AI Inline Completion"
+}

@@ -246,6 +246,15 @@ pub const ACTIONS: &[Action] = &[
     ),
     ide("code.extract_method", "keymap.extract_method", "Ctrl+Alt+M"),
     ide("code.inline", "keymap.inline_variable", "Ctrl+Alt+N"),
+    // The suggestion of the AI after the caret: its keys work only while one is shown.
+    ide("ai.inline.accept", "ai.inline.accept", "Tab"),
+    ide(
+        "ai.inline.accept_word",
+        "ai.inline.accept_word",
+        "Ctrl+Right",
+    ),
+    ide("ai.inline.dismiss", "ai.inline.dismiss", "Escape"),
+    ide("ai.inline.toggle", "ai.inline.toggle", ""),
     // View > Appearance: no shortcut in IntelliJ either.
     ide(
         "view.presentation_mode",

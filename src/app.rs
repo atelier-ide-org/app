@@ -2502,6 +2502,9 @@ impl Ide {
         if action("find.next") {
             self.find_request = Some(crate::find::Action::Next);
         }
+        if action("ai.inline.toggle") {
+            crate::features::ai::inline::toggle();
+        }
         if action("bookmarks.show") {
             self.open_palette_as(PaletteMode::Bookmarks);
         }
@@ -5954,6 +5957,7 @@ impl Ide {
                 };
                 let options = gutter.apply(options, quiet);
                 let editor_id = egui::Id::unique(("source", doc.path.clone(), self.active));
+                doc.view.allow_inline_completion(doc.path.as_deref());
                 let output = doc.view.show(ui, editor_id, &mut doc.text, &options);
                 self.appearance.editor_escape |= doc.view.take_escape();
                 self.cursor = (output.line, output.column);
@@ -6623,6 +6627,7 @@ impl Ide {
                             let _ = self.persist_settings();
                         }
                         self.each_builtin(|plugin, ide| plugin.status_bar(ui, ide));
+                        crate::features::ai::inline::status_bar(ui);
                         if let Some(doc) = self.documents.get(self.active) {
                             // Sampled, on every frame: the first 2000 lines within the first
                             // 64 KB, borrowed. A minified file is one line of megabytes; copying

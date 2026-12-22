@@ -15,6 +15,7 @@ mod easing_editor;
 mod effects_editor;
 mod fold;
 mod gradient_editor;
+mod inline;
 mod intel;
 mod intentions;
 mod members;
@@ -184,6 +185,8 @@ pub struct EditorState {
     color_edit: Option<ColorEdit>,
     /// Rollback Lines: the popup of a change marker, the change chosen in a menu.
     rollback: rollback::RollbackState,
+    /// The suggestion of the AI assistant after the caret.
+    inline: crate::features::ai::inline::InlineState,
 }
 
 impl Default for EditorState {
@@ -239,6 +242,7 @@ impl Default for EditorState {
             swatch_press: false,
             rollback: Default::default(),
             color_edit: None,
+            inline: Default::default(),
         }
     }
 }
@@ -1850,6 +1854,7 @@ impl EditorState {
         let changed = changed || text.len() != before;
         if changed {
             self.assist_after_edit(text, typed_char, erased);
+            self.inline_after_edit(text);
         }
         changed
     }
@@ -1862,6 +1867,10 @@ impl EditorState {
         m: Modifiers,
         page: isize,
     ) -> bool {
+        // A suggestion of the AI shown: Tab, Ctrl+Right and Escape are for it.
+        if let Some(changed) = self.inline_key(text, key, m) {
+            return changed;
+        }
         if let Some(changed) = self.assist_key(text, key, m) {
             return changed;
         }
@@ -2749,6 +2758,8 @@ impl EditorState {
             // Leaving the editor closes the popup (not before it ever had the focus).
             self.assist.focus_changed(focused);
             if focused {
+                // Escape dismisses a suggestion of the AI: the editor keeps the keyboard then.
+                let escape = self.inline.shown().is_some();
                 ui.memory_mut(|m| {
                     m.set_focus_lock_filter(
                         response.id,
@@ -2756,6 +2767,7 @@ impl EditorState {
                             tab: true,
                             horizontal_arrows: true,
                             vertical_arrows: true,
+                            escape,
                             ..Default::default()
                         },
                     )
@@ -2770,6 +2782,7 @@ impl EditorState {
                 }
                 output.changed |= self.handle_events(ui, text, opt.language, page, opt.read_only);
             }
+            self.inline_frame(ui, text, opt, focused);
             // A press on a color swatch opens the picker, and nothing else.
             if !ui.input(|i| i.pointer.primary_down()) {
                 self.swatch_press = false;
@@ -3332,6 +3345,7 @@ impl EditorState {
                     }
                 }
             }
+            self.inline_paint(ui, &painter, text, opt, origin, text_left, row);
             if !opt.read_only && self.color_picker(ui, id, text, t) {
                 output.changed = true;
             }
