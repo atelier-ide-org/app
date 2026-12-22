@@ -195,7 +195,7 @@ pub fn complete(text: &str, offset: usize, explicit: bool) -> Option<Completion>
     }
     // A field of a dependency: `serde = { ver`.
     let dependencies = table.ends_with("dependencies");
-    if dependencies && before.contains('{') && before.matches('"').count() % 2 == 0 {
+    if dependencies && before.contains('{') && before.matches('"').count().is_multiple_of(2) {
         return Some(Completion {
             from,
             items: items(DEPENDENCY, ItemKind::Property),

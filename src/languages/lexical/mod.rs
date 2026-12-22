@@ -240,11 +240,7 @@ pub fn lex(text: &str, spec: &Spec) -> Lexed {
         // Strings.
         let prefixed = spec.csharp
             && matches!(b, b'@' | b'$')
-            && bytes[i..]
-                .iter()
-                .skip_while(|c| matches!(c, b'@' | b'$'))
-                .next()
-                == Some(&b'"');
+            && bytes[i..].iter().find(|c| !matches!(c, b'@' | b'$')) == Some(&b'"');
         if b == b'"' || prefixed {
             match string_end(text, i, spec) {
                 Ok(end) => {
@@ -277,17 +273,17 @@ pub fn lex(text: &str, spec: &Spec) -> Lexed {
         }
         let c = text[i..].chars().next().unwrap_or(' ');
         // Words: `name`, `` `a name` `` in Kotlin, `@class` in C#.
-        if b == b'`' && !spec.csharp {
-            if let Some(n) = text[i + 1..].find(['`', '\n'])
-                && bytes[i + 1 + n] == b'`'
-            {
-                out.tokens.push(Token {
-                    kind: Kind::Word,
-                    range: i..i + n + 2,
-                });
-                i += n + 2;
-                continue;
-            }
+        if b == b'`'
+            && !spec.csharp
+            && let Some(n) = text[i + 1..].find(['`', '\n'])
+            && bytes[i + 1 + n] == b'`'
+        {
+            out.tokens.push(Token {
+                kind: Kind::Word,
+                range: i..i + n + 2,
+            });
+            i += n + 2;
+            continue;
         }
         let verbatim_name =
             spec.csharp && b == b'@' && text[i + 1..].chars().next().is_some_and(is_word_start);

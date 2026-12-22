@@ -144,7 +144,7 @@ pub fn declarations(text: &str) -> Vec<Decl> {
     let mut i = 0;
     while i < tokens.len() {
         let token = &tokens[i];
-        let local = blocks.iter().any(|b| *b == Block::Code);
+        let local = blocks.contains(&Block::Code);
         match token.kind {
             Kind::Punct('{') => {
                 blocks.push(pending.take().unwrap_or(Block::Code));

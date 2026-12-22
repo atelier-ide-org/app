@@ -22,7 +22,7 @@ pub enum CurlBody {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shell {
     Posix,
-    PowerShell,
+    Pwsh,
     Cmd,
 }
 
@@ -33,7 +33,7 @@ fn shell_of(command: &str) -> Shell {
         || command.contains("`\r\n")
         || command.to_ascii_lowercase().contains("curl.exe")
     {
-        Shell::PowerShell
+        Shell::Pwsh
     } else {
         Shell::Posix
     }
@@ -81,7 +81,7 @@ pub fn words(command: &str) -> Vec<String> {
             (Shell::Posix, '\\') if matches!(chars.peek(), Some('\n' | '\r')) => {
                 skip_line_end(&mut chars);
             }
-            (Shell::PowerShell, '`') if matches!(chars.peek(), Some('\n' | '\r')) => {
+            (Shell::Pwsh, '`') if matches!(chars.peek(), Some('\n' | '\r')) => {
                 skip_line_end(&mut chars);
             }
             (Shell::Posix, '\\') => {
@@ -116,12 +116,12 @@ pub fn words(command: &str) -> Vec<String> {
                     }
                 }
             }
-            (Shell::Posix | Shell::PowerShell, '\'') => {
+            (Shell::Posix | Shell::Pwsh, '\'') => {
                 started = true;
                 while let Some(c) = chars.next() {
                     if c != '\'' {
                         word.push(c);
-                    } else if shell == Shell::PowerShell && chars.peek() == Some(&'\'') {
+                    } else if shell == Shell::Pwsh && chars.peek() == Some(&'\'') {
                         // PowerShell doubles a quote inside single quotes.
                         chars.next();
                         word.push('\'');
@@ -147,7 +147,7 @@ pub fn words(command: &str) -> Vec<String> {
                         (Shell::Cmd, '\\') if chars.peek() == Some(&'"') => {
                             word.extend(chars.next());
                         }
-                        (Shell::PowerShell, '`') => match chars.next() {
+                        (Shell::Pwsh, '`') => match chars.next() {
                             Some('n') => word.push('\n'),
                             Some('t') => word.push('\t'),
                             Some(next) => word.push(next),

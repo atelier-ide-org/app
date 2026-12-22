@@ -286,7 +286,7 @@ fn the_names_given_at_calls_are_found_after_the_edits() {
     // The declaration names the parameter too: it is left out.
     let ranges = placeholder_ranges(
         &edits,
-        &[declaration.list.clone()],
+        std::slice::from_ref(&declaration.list),
         &strings(&["unit"]),
         false,
     );

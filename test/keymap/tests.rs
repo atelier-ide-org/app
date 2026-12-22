@@ -278,10 +278,15 @@ fn the_tables_name_known_actions_with_valid_keys_and_no_conflict() {
         for action in ACTIONS {
             for combo in parse_list(default_in(keymap, action.id)) {
                 if let Some(other) = seen.insert(combo, action.id) {
-                    // F5 starts the debugger in VS Code, and resumes it once stopped.
+                    // F5 starts the debugger in VS Code, and resumes it once stopped; F6 moves in
+                    // the editor and in the Commit tool window; the keys of the Interactive Rebase
+                    // dialog are read only while it is open.
                     let both = [other, action.id];
+                    let shared = |a, b| both.contains(&a) && both.contains(&b);
                     assert!(
-                        both.contains(&"debug.debug") && both.contains(&"debug.resume"),
+                        shared("debug.debug", "debug.resume")
+                            || shared("refactor.move", "git.move_to_changelist")
+                            || both.iter().any(|id| id.starts_with("git.rebase_")),
                         "{keymap}: {combo} is both {other} and {}",
                         action.id
                     );

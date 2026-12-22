@@ -1003,6 +1003,9 @@ const ECLIPSE_TABLE: &[(&str, &str)] = &[
     ("run.test_at_caret", ""),
     ("debug.debug", "F11"),
     ("debug.toggle_breakpoint", "Ctrl+Shift+B"),
+    // Move is Alt+Shift+V in Eclipse, where F6 steps over.
+    ("refactor.move", "Alt+Shift+V"),
+    ("git.move_to_changelist", ""),
     ("debug.step_over", "F6"),
     ("debug.step_into", "F5"),
     ("debug.step_out", "F7"),

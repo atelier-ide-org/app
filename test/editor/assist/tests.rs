@@ -359,8 +359,9 @@ fn alt_enter_offers_actions_and_applies_the_chosen_one() {
         .as_ref()
         .expect("the actions are listed");
     assert_eq!(chooser.title, tr!("quick_fixes"));
-    // The two fixes, then the actions of the IDE (refactor, surround).
-    assert_eq!(chooser.entries.len(), 4);
+    // The two fixes, the intention that puts the call in a variable, then the actions of the IDE
+    // (refactor, surround).
+    assert_eq!(chooser.entries.len(), 5);
     assert_eq!(
         state.assist_key(&mut text, Key::Enter, Modifiers::NONE),
         Some(true)

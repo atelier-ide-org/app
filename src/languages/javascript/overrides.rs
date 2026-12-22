@@ -670,7 +670,7 @@ fn param(t: &Tokens, from: usize, to: usize) -> Param {
     if t.punct(i, b':') {
         i += 1;
         let start = i;
-        while i < to && !(t.punct(i, b'=') && !t.arrow(i + 1)) {
+        while i < to && (!t.punct(i, b'=') || t.arrow(i + 1)) {
             match t.toks[i].kind {
                 Kind::Punct(b'(' | b'[' | b'{') => i = t.after_match(i),
                 Kind::Punct(b'<') => i = t.after_angles(i).max(i + 1),
@@ -970,7 +970,7 @@ pub fn insertion(
             new_text.push_str(&indent);
             end += blanks;
         }
-        None if at == body && rest.trim_start().chars().next() != Some('}') => new_text.push('\n'),
+        None if at == body && !rest.trim_start().starts_with('}') => new_text.push('\n'),
         None => {}
     }
     (at..end, new_text)

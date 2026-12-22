@@ -139,11 +139,14 @@ fn unchecking_every_hunk_leaves_the_file_out() {
 
 #[test]
 fn a_renamed_file_is_committed_in_part() {
+    // Long enough that Git still sees a rename with two lines changed (half the lines alike).
+    const OLD: &str = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n";
+    const NEW: &str = "1\ntwo\n3\n4\n5\n6\n7\n8\n9\nten\n";
     let t = TempRepo::new("hunks-renamed");
-    t.write("old.txt", HEAD);
+    t.write("old.txt", OLD);
     t.commit_all("init");
     t.repo.run(&["mv", "old.txt", "new.txt"]).unwrap();
-    t.write("new.txt", NOW);
+    t.write("new.txt", NEW);
     t.repo.run(&["add", "new.txt"]).unwrap();
     let mut plugin = plugin(&t);
     let renamed = change(&plugin, "new.txt");
@@ -153,9 +156,12 @@ fn a_renamed_file_is_committed_in_part() {
     assert_eq!(hunks.len(), 2, "compared with the old name in HEAD");
     plugin.set_hunk(&renamed, &hunks, hunks[1].key(), false);
     commit(&mut plugin, &t, "renamed, first hunk");
-    assert_eq!(t.repo.show("HEAD", "new.txt").unwrap(), "1\ntwo\n3\n4\n5\n");
+    assert_eq!(
+        t.repo.show("HEAD", "new.txt").unwrap(),
+        "1\ntwo\n3\n4\n5\n6\n7\n8\n9\n10\n"
+    );
     assert!(t.repo.show("HEAD", "old.txt").is_none());
-    assert_eq!(std::fs::read_to_string(t.repo.abs("new.txt")).unwrap(), NOW);
+    assert_eq!(std::fs::read_to_string(t.repo.abs("new.txt")).unwrap(), NEW);
 }
 
 #[test]

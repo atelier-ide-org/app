@@ -323,7 +323,7 @@ pub fn declarations(text: &str) -> Vec<Decl> {
     let mut i = 0;
     while i < tokens.len() {
         let token = &tokens[i];
-        let local = reader.blocks.iter().any(|b| *b == Block::Code);
+        let local = reader.blocks.contains(&Block::Code);
         let in_type = matches!(reader.blocks.last(), Some(Block::Type(_)));
         match token.kind {
             Kind::Punct('{') => {
