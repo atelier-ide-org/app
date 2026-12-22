@@ -1,6 +1,7 @@
 //! A CPU profile as a call tree: each node a function called from the path of its parents, with
 //! the time spent in it (self) and under it (total). Read from the `.cpuprofile` of Node.js
-//! (`--cpu-prof`) and from the speedscope format (py-spy, and many other profilers).
+//! (`--cpu-prof`), from the speedscope format (py-spy, dotnet-trace, and many other profilers),
+//! from the text of `go tool pprof -raw` and from the samples of Java Flight Recorder.
 
 use serde_json::Value;
 use std::collections::HashMap;
@@ -173,9 +174,15 @@ pub fn read(text: &str) -> Result<Profile, String> {
     read_with(text, None)
 }
 
-/// Reads a profile: a `.cpuprofile` of V8, a speedscope file, or a processed profile of the
-/// Firefox Profiler (samply), its native functions named with `symbols`.
+/// Reads a profile: a `.cpuprofile` of V8, a speedscope file, a processed profile of the
+/// Firefox Profiler (samply), its native functions named with `symbols`, a profile of Go
+/// (`go tool pprof -raw`) or the samples of Java Flight Recorder (`jfr print --json`).
 pub fn read_with(text: &str, symbols: Option<&super::gecko::Symbols>) -> Result<Profile, String> {
+    if super::pprof::is_raw(text) {
+        let mut profile = super::pprof::read(text)?;
+        profile.sort();
+        return Ok(profile);
+    }
     let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let mut profile = if value.get("nodes").is_some_and(Value::is_array) {
         cpuprofile(&value)?
@@ -183,6 +190,8 @@ pub fn read_with(text: &str, symbols: Option<&super::gecko::Symbols>) -> Result<
         speedscope(&value)?
     } else if super::gecko::is_gecko(&value) {
         super::gecko::read(&value, symbols)?
+    } else if super::jfr::is_jfr(&value) {
+        super::jfr::read(&value)?
     } else {
         return Err(tr!("profiler.unknown_format").into());
     };

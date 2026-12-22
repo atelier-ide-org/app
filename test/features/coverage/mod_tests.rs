@@ -55,3 +55,39 @@ fn a_delivered_report_is_taken_by_the_plugin() {
     assert!(!INBOX.lock().unwrap().is_empty());
     INBOX.lock().unwrap().clear();
 }
+
+#[test]
+fn the_reports_of_coverlet_and_go_are_known_by_their_names() {
+    for name in [
+        "coverage.cobertura.xml",
+        "coverage.out",
+        "unit.coverprofile",
+    ] {
+        assert!(is_report(Path::new(name)), "{name}");
+    }
+}
+
+#[test]
+fn a_folder_stands_for_its_newest_report() {
+    let dir = std::env::temp_dir().join(format!("atelier-coverage-newest-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("1111")).unwrap();
+    std::fs::write(dir.join("results.trx"), "<TestRun/>").unwrap();
+    let report = dir.join("1111").join("coverage.cobertura.xml");
+    std::fs::write(&report, "<coverage/>").unwrap();
+    assert_eq!(newest_report(&dir), Some(report));
+    assert_eq!(newest_report(&dir.join("missing")), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_file_of_go_runs_with_its_package() {
+    let (name, command, folder) =
+        file_command(Path::new("/p/cmd/main.go"), Path::new("/p")).unwrap();
+    assert_eq!(name, "main.go");
+    assert_eq!(command, "go run .");
+    assert_eq!(PathBuf::from(folder), PathBuf::from("/p/cmd"));
+    let (_, command, folder) = file_command(Path::new("/p/a.py"), Path::new("/p")).unwrap();
+    assert!(command.starts_with("python "));
+    assert!(folder.is_empty());
+    assert!(file_command(Path::new("/p/a.rs"), Path::new("/p")).is_none());
+}

@@ -1,11 +1,14 @@
 //! Profile, as in IntelliJ: a run configuration runs under the sampling profiler of its
-//! language (Node.js `--cpu-prof`, py-spy, samply), then the Profiler window shows where the
+//! language (Node.js `--cpu-prof`, py-spy, `go test -cpuprofile`, dotnet-trace, Java Flight
+//! Recorder, samply for Rust, C, C++ and Go programs), then the Profiler window shows where the
 //! time went, as a flame graph and as a list of the functions with their own and total times.
 //! A `.cpuprofile` or speedscope file of the project opens there too, and so does a profile of
 //! the Firefox Profiler that samply saved, which can still be opened in the browser.
 
 pub mod gecko;
+pub mod jfr;
 pub mod launch;
+pub mod pprof;
 pub mod profile;
 
 use crate::features::coverage::watch::{End, RunWatch};
@@ -71,7 +74,9 @@ fn read_file(path: &Path) -> Result<Profile, String> {
     }
 }
 
-/// The text of a file, unzipped when it is gzipped (samply's `.json.gz`).
+/// The text of a file, unzipped when it is gzipped (samply's `.json.gz`). A file PowerShell
+/// wrote may be in UTF-16 (`>` of Windows PowerShell) or start with the mark of UTF-8
+/// (`Out-File -Encoding utf8`).
 pub fn text_of(bytes: &[u8]) -> Result<String, String> {
     if bytes.starts_with(&[0x1f, 0x8b]) {
         use std::io::Read;
@@ -81,6 +86,14 @@ pub fn text_of(bytes: &[u8]) -> Result<String, String> {
             .map_err(|e| e.to_string())?;
         return Ok(text);
     }
+    if let Some(rest) = bytes.strip_prefix(&[0xff, 0xfe]) {
+        let units: Vec<u16> = rest
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16(&units).map_err(|e| e.to_string());
+    }
+    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
     String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())
 }
 
@@ -125,8 +138,8 @@ impl ProfilerPlugin {
         let root = host.root().to_path_buf();
         let (name, command, folder) = match host.selected_run() {
             Some(selected) => selected,
-            None => match host.active_file().and_then(|f| file_command(&f)) {
-                Some((name, command)) => (name, command, String::new()),
+            None => match host.active_file().and_then(|f| file_command(&f, &root)) {
+                Some(found) => found,
                 None => {
                     let text = tr!("profiler.choose_config").to_string();
                     host.balloon(tr!("profiler.profiler"), text, true);
@@ -138,13 +151,15 @@ impl ProfilerPlugin {
             "" => root.clone(),
             folder => root.join(folder),
         };
-        match launch::command_line(&command, &root) {
+        match launch::command_line(&command, &dir, &root) {
             Ok((line, output)) => {
                 let name = trf!("profiler.profile_config", name = name);
                 let line = crate::plugins::line_in(&dir, &root, line);
                 let files = match &output {
                     Output::CpuProfiles(dir) => vec![dir.clone()],
-                    Output::Speedscope(file) | Output::Samply(file) => vec![file.clone()],
+                    Output::Speedscope(file) | Output::Samply(file) | Output::File(file) => {
+                        vec![file.clone()]
+                    }
                 };
                 self.error = None;
                 self.info = None;
@@ -169,7 +184,9 @@ impl ProfilerPlugin {
         let (watch, output) = self.watch.take().expect("watched");
         let file = match output {
             Output::CpuProfiles(dir) => launch::largest_profile(&dir),
-            Output::Speedscope(file) | Output::Samply(file) => Some(file).filter(|f| f.is_file()),
+            Output::Speedscope(file) | Output::Samply(file) | Output::File(file) => {
+                Some(file).filter(|f| f.is_file())
+            }
         };
         match (end, file) {
             (End::Written, Some(file)) => self.open(file, watch.name),
@@ -460,19 +477,10 @@ fn open_source(frame: &profile::Frame, host: &mut dyn Host) {
     }
 }
 
-/// The command that runs a file by itself, for Profile without a configuration.
-fn file_command(path: &Path) -> Option<(String, String)> {
-    let name = path.file_name()?.to_string_lossy().into_owned();
-    let extension = path.extension()?.to_string_lossy().to_lowercase();
-    let file = crate::project::simplify(path)
-        .to_string_lossy()
-        .into_owned();
-    let command = match extension.as_str() {
-        "py" => format!("python \"{file}\""),
-        "js" | "mjs" | "cjs" => format!("node \"{file}\""),
-        _ => return None,
-    };
-    Some((name, command))
+/// The command that runs a file by itself, for Profile without a configuration: its name, the
+/// command and the folder it runs in.
+fn file_command(path: &Path, root: &Path) -> Option<(String, String, String)> {
+    crate::features::coverage::file_command(path, root)
 }
 
 /// A profile file the window can open.

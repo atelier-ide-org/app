@@ -115,3 +115,95 @@ fn a_java_file_is_looked_for_in_the_source_folders_of_its_module() {
     assert_eq!(module_of(&report), dir);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+const GO_COVER: &str = "mode: atomic
+example.com/app/calc/calc.go:3.24,4.12 1 5
+example.com/app/calc/calc.go:4.12,6.3 1 0
+example.com/app/calc/calc.go:7.2,7.10 1 5
+example.com/app/calc/calc.go:3.24,4.12 1 2
+github.com/other/lib/x.go:1.1,2.2 1 1
+command-line-arguments/main.go:1.13,2.2 1 1
+";
+
+#[test]
+fn a_cover_profile_of_go_gives_the_lines_of_the_files_of_the_module() {
+    let module = Path::new("/m");
+    let files = go_cover(GO_COVER, &module.join("cmd"), module, "example.com/app");
+    // The package of another module is not in the project.
+    assert_eq!(files.len(), 2);
+    let (path, main) = &files[0];
+    assert_eq!(path, &module.join("cmd").join("main.go"));
+    assert_eq!(main.lines.get(&1), Some(&1));
+    let (path, calc) = &files[1];
+    assert_eq!(path, &module.join("calc/calc.go"));
+    // The block listed twice counts its runs once each; a line takes its most run block.
+    assert_eq!(
+        calc.lines.iter().map(|(l, h)| (*l, *h)).collect::<Vec<_>>(),
+        [(3, 7), (4, 7), (5, 0), (6, 0), (7, 5)]
+    );
+    // The line of the `if`, shared by two blocks, has a branch for each.
+    assert_eq!(calc.branches, [(4, true), (4, false)]);
+}
+
+#[test]
+fn a_cover_profile_names_windows_paths_with_their_colon() {
+    let text = "mode: set\nC:/src/app/a.go:2.1,3.2 1 1\n";
+    let files = go_cover(text, Path::new("/x"), Path::new("/x"), "");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].0, PathBuf::from("C:/src/app/a.go"));
+    assert_eq!(files[0].1.lines.get(&3), Some(&1));
+}
+
+#[test]
+fn a_cover_profile_is_known_by_its_mode_line() {
+    assert_eq!(
+        Format::of(Path::new("atelier.out"), GO_COVER),
+        Some(Format::GoCover)
+    );
+}
+
+#[test]
+fn coverlet_names_a_file_under_one_of_its_sources_and_says_true() {
+    let dir = std::env::temp_dir().join(format!("atelier-coverlet-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("a")).unwrap();
+    std::fs::create_dir_all(dir.join("b")).unwrap();
+    std::fs::write(dir.join("b/Calc.cs"), "class Calc {}").unwrap();
+    let text = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<coverage line-rate="0.5" branch-rate="0.5" version="1.9">
+  <sources>
+    <source>{a}</source>
+    <source>{b}</source>
+  </sources>
+  <packages><package name="Calc"><classes>
+    <class name="Calc" filename="Calc.cs">
+      <methods />
+      <lines>
+        <line number="3" hits="2" branch="True" condition-coverage="50% (1/2)" />
+        <line number="5" hits="0" branch="False" />
+      </lines>
+    </class>
+  </classes></package></packages>
+</coverage>"#,
+        a = dir.join("a").display(),
+        b = dir.join("b").display()
+    );
+    let files = cobertura(&text, Path::new("/elsewhere"));
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].0, dir.join("b").join("Calc.cs"));
+    assert_eq!(files[0].1.branches, [(3, true), (3, false)]);
+    assert_eq!(files[0].1.lines.get(&5), Some(&0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_kotlin_file_may_leave_out_the_first_folders_of_its_package() {
+    let dir = std::env::temp_dir().join(format!("atelier-kotlin-src-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("src/main/kotlin/util")).unwrap();
+    std::fs::write(dir.join("src/main/kotlin/util/Text.kt"), "fun x() = 1").unwrap();
+    assert_eq!(
+        java_source(&dir, "com/acme/util/Text.kt"),
+        dir.join("src/main/kotlin").join("util/Text.kt")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
