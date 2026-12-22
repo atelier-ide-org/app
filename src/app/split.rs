@@ -4,7 +4,6 @@
 use crate::{
     editor::{Assist, EditorState, Options},
     languages::{DocRef, Service},
-    plugins::builtin::BreakMark,
     project::Document,
     ui,
 };
@@ -33,10 +32,23 @@ impl SplitPane {
     }
 }
 
+/// What was clicked in a pane.
+#[derive(Default)]
+pub struct Clicked {
+    /// The pane asked to be closed.
+    pub close: bool,
+    /// The line (0-based) whose breakpoint is to set or remove.
+    pub breakpoint: Option<usize>,
+    /// The line (0-based) whose run icon was clicked.
+    pub run: Option<usize>,
+    /// The entry of the gutter menu chosen: plugin, command.
+    pub command: Option<(&'static str, &'static str)>,
+}
+
 /// Draws the pane in `ui`: a bar with the name of the file, then the editor. `service` is given
 /// when the file is not the one of the first editor (the language service follows one view of a
-/// file). `breakpoints` and `execution_line` are the debugger's, for this file. Whether the pane
-/// asked to be closed, and the line (0-based) whose breakpoint is to set or remove.
+/// file). `gutter` is the file's, as the first editor shows it; `quiet` hides it
+/// (distraction-free).
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut egui::Ui,
@@ -48,11 +60,10 @@ pub fn show(
     settings: &super::Settings,
     theme: ui::Theme,
     font: FontId,
-    breakpoints: &[BreakMark],
-    execution_line: Option<usize>,
-) -> (bool, Option<usize>) {
-    let mut close = false;
-    let mut breakpoint = None;
+    gutter: &super::Gutter,
+    quiet: bool,
+) -> Clicked {
+    let mut clicked = Clicked::default();
     // The bar, unless the caller draws tabs of its own.
     if bar {
         // The bar.
@@ -74,11 +85,11 @@ pub fn show(
             egui::Rect::from_min_size(pos2(bar.right() - 24.0, bar.top()), vec2(24.0, 24.0));
         let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(button));
         if ui::icon_button(&mut bar_ui, "closeSmall", tr!("close")).clicked() {
-            close = true;
+            clicked.close = true;
         }
     }
     if doc.loading.is_some() || doc.binary {
-        return (close, breakpoint);
+        return clicked;
     }
     // The text moved under this view: its index is read again.
     if pane.seen != doc.view.revision() {
@@ -102,9 +113,9 @@ pub fn show(
         theme,
         marks: &[],
         run_marks: &[],
-        breakpoints,
+        breakpoints: &[],
         breakable: true,
-        execution_line,
+        execution_line: None,
         annotations: None,
         gutter_commands: &[],
         assist,
@@ -117,8 +128,9 @@ pub fn show(
         spellcheck: !settings.spellcheck_off,
         line_colors: &[],
         coverage: &[],
-        line_numbers: true,
+        line_numbers: !quiet,
     };
+    let options = gutter.apply(options, quiet);
     let id = egui::Id::unique(("split_source", doc.path.clone()));
     egui::Frame::new()
         .inner_margin(Margin::ZERO)
@@ -128,8 +140,10 @@ pub fn show(
                 // The other editor reads the text again too.
                 doc.view.invalidate();
             }
-            breakpoint = output.breakpoint;
+            clicked.breakpoint = output.breakpoint;
+            clicked.run = output.run;
+            clicked.command = output.command;
         });
     pane.seen = doc.view.revision();
-    (close, breakpoint)
+    clicked
 }

@@ -1484,3 +1484,122 @@ fn the_debugger_is_given_the_selected_run_and_its_actions_are_listed_once() {
     assert!(!debug_action("debugging", "stop") && !debug_action("git", "debug"));
     let _ = fs::remove_dir_all(dir);
 }
+
+/// What [`Runs`] was asked and did, read by the test.
+#[derive(Default)]
+struct RunsLog {
+    /// The files whose run icons were asked for.
+    asked: Vec<PathBuf>,
+    /// The run icons clicked: file, line.
+    ran: Vec<(PathBuf, usize)>,
+    /// The gutter commands run, with the active file then.
+    commands: Vec<(&'static str, Option<PathBuf>)>,
+}
+
+/// A plugin with a run icon on the second line of `b.txt`, and an entry in its gutter menu.
+struct Runs(Arc<std::sync::Mutex<RunsLog>>);
+
+impl BuiltinPlugin for Runs {
+    fn id(&self) -> &'static str {
+        "runs"
+    }
+    fn core(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &'static str {
+        "Runs"
+    }
+    fn description(&self) -> &'static str {
+        ""
+    }
+    fn run_marks(&mut self, path: &Path, _language: &str, _text: &str) -> Vec<builtin::RunMark> {
+        self.0.lock().unwrap().asked.push(path.to_path_buf());
+        if !path.ends_with("b.txt") {
+            return Vec::new();
+        }
+        vec![builtin::RunMark {
+            line: 1,
+            label: "Run".into(),
+            state: builtin::RunState::New,
+        }]
+    }
+    fn run_mark(&mut self, path: &Path, line: usize, _host: &mut dyn Host) {
+        self.0.lock().unwrap().ran.push((path.to_path_buf(), line));
+    }
+    fn gutter_commands(&self, path: &Path) -> Vec<builtin::Command> {
+        if !path.ends_with("b.txt") {
+            return Vec::new();
+        }
+        vec![builtin::Command {
+            id: "runs.here",
+            label: "Here".into(),
+        }]
+    }
+    fn run_command(&mut self, id: &str, host: &mut dyn Host) {
+        let id = if id == "runs.here" {
+            "runs.here"
+        } else {
+            "other"
+        };
+        self.0
+            .lock()
+            .unwrap()
+            .commands
+            .push((id, host.active_file()));
+    }
+}
+
+/// A view of a file in another group shows the gutter of that file, as the first editor would:
+/// its run icons and menu entries, which act on that file, not on the active one.
+#[test]
+fn a_split_view_shows_and_runs_the_gutter_of_its_own_file() {
+    let dir = temp_project("split-gutter");
+    fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+    fs::write(dir.join("b.txt"), "one\ntwo\n").unwrap();
+    let log = Arc::new(std::sync::Mutex::new(RunsLog::default()));
+    let mut ide = ide_in(dir.clone());
+    ide.builtins.push(Box::new(Runs(log.clone())));
+    ide.open_file(dir.join("a.txt"));
+    ide.open_file(dir.join("b.txt"));
+    ide.wait_loaded();
+    // `b.txt` in a group of its own, `a.txt` in the first editor.
+    ide.active = 1;
+    ide.split_to(false);
+    ide.active = 0;
+    assert!(ide.gutter().runs.is_empty());
+    let gutter = ide.gutter_of(1);
+    assert_eq!(gutter.runs.iter().map(|m| m.line).collect::<Vec<_>>(), [1]);
+    assert_eq!(
+        gutter
+            .commands
+            .iter()
+            .map(|(plugin, c)| (*plugin, c.id))
+            .collect::<Vec<_>>(),
+        [("runs", "runs.here")]
+    );
+    // Drawn, the split asks for the marks of its own file.
+    log.lock().unwrap().asked.clear();
+    let ctx = egui::Context::default();
+    ide.apply_theme(&ctx);
+    ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 800.0))),
+            ..Default::default()
+        },
+        |ui| ide.editor(ui),
+    )
+    .drop_without_applying_deltas();
+    let b = dir.join("b.txt");
+    assert!(
+        log.lock().unwrap().asked.contains(&b),
+        "{:?}",
+        log.lock().unwrap().asked
+    );
+    // Its clicks act on its file; the first editor keeps its own.
+    ide.click_run_mark(1, 1);
+    assert_eq!(log.lock().unwrap().ran, [(b.clone(), 1)]);
+    ide.click_gutter_command(1, "runs", "runs.here");
+    assert_eq!(log.lock().unwrap().commands, [("runs.here", Some(b))]);
+    assert_eq!(ide.active, 0);
+    let _ = fs::remove_dir_all(dir);
+}
