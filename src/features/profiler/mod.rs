@@ -1,8 +1,10 @@
 //! Profile, as in IntelliJ: a run configuration runs under the sampling profiler of its
 //! language (Node.js `--cpu-prof`, py-spy, samply), then the Profiler window shows where the
 //! time went, as a flame graph and as a list of the functions with their own and total times.
-//! A `.cpuprofile` or speedscope file of the project opens there too.
+//! A `.cpuprofile` or speedscope file of the project opens there too, and so does a profile of
+//! the Firefox Profiler that samply saved, which can still be opened in the browser.
 
+pub mod gecko;
 pub mod launch;
 pub mod profile;
 
@@ -48,13 +50,43 @@ pub struct ProfilerPlugin {
     view: View,
     /// The node the flame graph is zoomed on.
     focus: usize,
+    /// The file of the profile shown, when it is one the Firefox Profiler opens (samply).
+    file: Option<PathBuf>,
+    /// The file being read.
+    reading: Option<PathBuf>,
     show: bool,
 }
 
-/// Reads a profile file, in the background.
+/// Reads a profile file, in the background: gzipped or not, with the names samply wrote next to
+/// it for its native functions.
 fn read_file(path: &Path) -> Result<Profile, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    profile::read(&text)
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = text_of(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let symbols = std::fs::read_to_string(launch::symbols_file(path))
+        .ok()
+        .and_then(|text| gecko::Symbols::read(&text).ok());
+    match symbols {
+        Some(symbols) => profile::read_with(&text, Some(&symbols)),
+        None => profile::read(&text),
+    }
+}
+
+/// The text of a file, unzipped when it is gzipped (samply's `.json.gz`).
+pub fn text_of(bytes: &[u8]) -> Result<String, String> {
+    if bytes.starts_with(&[0x1f, 0x8b]) {
+        use std::io::Read;
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(bytes)
+            .read_to_string(&mut text)
+            .map_err(|e| e.to_string())?;
+        return Ok(text);
+    }
+    String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())
+}
+
+/// Whether the Firefox Profiler opens this file (the profiles samply saves).
+fn opens_in_browser(path: &Path) -> bool {
+    path.to_string_lossy().to_lowercase().ends_with(".json.gz")
 }
 
 /// The color of a function in the flame graph: warm, the same for the same name.
@@ -76,6 +108,7 @@ impl ProfilerPlugin {
     fn open(&mut self, path: PathBuf, title: String) {
         let (tx, rx) = mpsc::channel();
         let ctx = self.ctx.clone();
+        self.reading = Some(path.clone());
         std::thread::spawn(move || {
             let _ = tx.send(read_file(&path));
             ctx.request_repaint();
@@ -111,17 +144,11 @@ impl ProfilerPlugin {
                 let line = crate::plugins::line_in(&dir, &root, line);
                 let files = match &output {
                     Output::CpuProfiles(dir) => vec![dir.clone()],
-                    Output::Speedscope(file) => vec![file.clone()],
-                    Output::Browser => Vec::new(),
+                    Output::Speedscope(file) | Output::Samply(file) => vec![file.clone()],
                 };
                 self.error = None;
                 self.info = None;
-                if output == Output::Browser {
-                    self.info = Some(tr!("profiler.opens_in_browser").into());
-                    self.show = true;
-                } else {
-                    self.watch = Some((RunWatch::new(name.clone(), files), output));
-                }
+                self.watch = Some((RunWatch::new(name.clone(), files), output));
                 host.run_configuration(name, line);
             }
             Err(error) => {
@@ -142,8 +169,7 @@ impl ProfilerPlugin {
         let (watch, output) = self.watch.take().expect("watched");
         let file = match output {
             Output::CpuProfiles(dir) => launch::largest_profile(&dir),
-            Output::Speedscope(file) => Some(file).filter(|f| f.is_file()),
-            Output::Browser => None,
+            Output::Speedscope(file) | Output::Samply(file) => Some(file).filter(|f| f.is_file()),
         };
         match (end, file) {
             (End::Written, Some(file)) => self.open(file, watch.name),
@@ -165,7 +191,16 @@ impl ProfilerPlugin {
             let some = self.profile.is_some();
             if crate::ui::icon_button_enabled(ui, "close", some, tr!("profiler.close")).clicked() {
                 self.profile = None;
+                self.file = None;
                 self.focus = 0;
+            }
+            if let Some(file) = &self.file
+                && ui
+                    .button(tr!("profiler.open_in_browser"))
+                    .on_hover_text(tr!("profiler.open_in_browser_tip"))
+                    .clicked()
+            {
+                host.run_in_new_terminal(launch::browser_command(file));
             }
             ui.add_space(8.0);
             for (view, label) in [
@@ -446,7 +481,9 @@ fn is_profile(path: &Path) -> bool {
         .file_name()
         .map(|n| n.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    name.ends_with(".cpuprofile") || name.ends_with(".speedscope.json")
+    name.ends_with(".cpuprofile")
+        || name.ends_with(".speedscope.json")
+        || opens_in_browser(path) && name.contains("profile")
 }
 
 impl BuiltinPlugin for ProfilerPlugin {
@@ -485,6 +522,7 @@ impl BuiltinPlugin for ProfilerPlugin {
             match result {
                 Ok(profile) => {
                     self.profile = Some((std::mem::take(&mut self.title), profile));
+                    self.file = self.reading.take().filter(|f| opens_in_browser(f));
                     self.focus = 0;
                 }
                 Err(error) => self.error = Some(error),

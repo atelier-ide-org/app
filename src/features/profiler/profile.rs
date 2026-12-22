@@ -170,11 +170,19 @@ pub struct Hot {
 
 /// Reads a profile: a `.cpuprofile` of V8, or a speedscope file.
 pub fn read(text: &str) -> Result<Profile, String> {
+    read_with(text, None)
+}
+
+/// Reads a profile: a `.cpuprofile` of V8, a speedscope file, or a processed profile of the
+/// Firefox Profiler (samply), its native functions named with `symbols`.
+pub fn read_with(text: &str, symbols: Option<&super::gecko::Symbols>) -> Result<Profile, String> {
     let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let mut profile = if value.get("nodes").is_some_and(Value::is_array) {
         cpuprofile(&value)?
     } else if value.get("profiles").is_some_and(Value::is_array) {
         speedscope(&value)?
+    } else if super::gecko::is_gecko(&value) {
+        super::gecko::read(&value, symbols)?
     } else {
         return Err(tr!("profiler.unknown_format").into());
     };
