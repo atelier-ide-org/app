@@ -138,6 +138,7 @@ fn theme(scheme: &Scheme) -> Theme {
 const PLUGIN_SYNTAXES: &[&str] = &[
     crate::plugins::builtins::yaml::TOML_SYNTAX,
     crate::plugins::builtins::docker::DOCKERFILE_SYNTAX,
+    crate::plugins::builtins::http::SYNTAX,
 ];
 
 /// Loads the syntaxes and themes in the background, so that the first file shown does not wait

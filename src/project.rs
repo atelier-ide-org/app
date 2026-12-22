@@ -451,6 +451,8 @@ pub fn language(path: &Path) -> &'static str {
         "rb" => "rb",
         "php" => "php",
         "sql" => "sql",
+        // The requests of the HTTP Client.
+        "http" | "rest" => "http",
         _ => "txt",
     }
 }

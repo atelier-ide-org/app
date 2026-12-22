@@ -5,6 +5,7 @@ pub mod csv;
 pub mod docker;
 pub mod git;
 pub mod gradle;
+pub mod http;
 pub mod image;
 pub mod jupyter;
 pub mod k8s;

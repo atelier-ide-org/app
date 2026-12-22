@@ -229,6 +229,34 @@ fn dockerfile_comes_from_its_plugin_syntax() {
 }
 
 #[test]
+fn http_requests_come_from_their_plugin_syntax() {
+    let lines = [
+        "@host = localhost:8080",
+        "### Users",
+        "GET http://{{host}}/users HTTP/1.1",
+        "Accept: application/json",
+        "",
+        "{\"name\": \"x\", \"n\": 1}",
+    ];
+    let mut h = Incremental::new("http", &DARK);
+    assert!(h.advance(
+        |i| lines.get(i).map(|l| l.to_string()),
+        lines.len(),
+        Duration::from_secs(5)
+    ));
+    assert_eq!(color_at(&mut h, 0, lines[0], "host"), DARK.key);
+    assert_eq!(color_at(&mut h, 1, lines[1], "Users"), DARK.comment);
+    assert_eq!(color_at(&mut h, 2, lines[2], "GET"), DARK.keyword);
+    assert_eq!(color_at(&mut h, 2, lines[2], "http:"), DARK.function);
+    assert_eq!(color_at(&mut h, 2, lines[2], "host"), DARK.constant);
+    assert_eq!(color_at(&mut h, 2, lines[2], "HTTP/1.1"), DARK.number);
+    assert_eq!(color_at(&mut h, 3, lines[3], "Accept"), DARK.key);
+    assert_eq!(color_at(&mut h, 5, lines[5], "\"name\""), DARK.key);
+    assert_eq!(color_at(&mut h, 5, lines[5], "\"x\""), DARK.string);
+    assert_eq!(color_at(&mut h, 5, lines[5], "1"), DARK.number);
+}
+
+#[test]
 fn cargo_lock_is_colored_as_toml() {
     let lines = ["[[package]]", "name = \"serde\""];
     let mut h = Incremental::new("cargo-lock", &DARK);

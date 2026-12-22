@@ -1,0 +1,128 @@
+%YAML 1.2
+---
+# The requests of the HTTP Client (`.http` and `.rest` files, as IntelliJ writes them), which the
+# syntaxes of syntect do not have. The scopes are the ones the IntelliJ theme of `highlight.rs`
+# colors: the method as a keyword, the address as a link, the headers as keys, the variables as
+# constants, and a JSON body as JSON.
+name: HTTP Request
+file_extensions: [http, rest]
+scope: source.http
+
+variables:
+  method: '(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE|CONNECT)'
+
+contexts:
+  main:
+    - include: separator
+    - include: comments
+    - include: definition
+    - match: '^\s*({{method}})(?=\s)'
+      captures:
+        1: keyword.other.method.http
+      push: [headers, request_line]
+    - match: '^\s*(?=https?://|\{\{)'
+      push: [headers, request_line]
+
+  separator:
+    - match: '^\s*###.*$\n?'
+      scope: comment.line.separator.http
+
+  comments:
+    # `# @name login`: the name of the request.
+    - match: '^\s*(?:#|//)\s*(@[A-Za-z][\w-]*)'
+      scope: comment.line.http
+      captures:
+        1: meta.annotation.http
+      push:
+        - meta_content_scope: entity.name.function.http
+        - match: '$\n?'
+          pop: true
+    - match: '^\s*(?:#|//)'
+      push:
+        - meta_scope: comment.line.http
+        - match: '$\n?'
+          pop: true
+
+  # `@host = localhost:8080`
+  definition:
+    - match: '^\s*(@)([\w.$-]+)\s*(=)'
+      captures:
+        1: punctuation.definition.variable.http
+        2: support.type.property-name.http
+        3: keyword.operator.assignment.http
+      push: value
+
+  value:
+    - include: variables
+    - match: '$\n?'
+      pop: true
+    - match: '[^{\n]+|\{'
+      scope: string.unquoted.http
+
+  variables:
+    - match: '\{\{'
+      scope: punctuation.definition.variable.begin.http
+      push:
+        - meta_scope: variable.other.constant.http
+        - match: '\}\}'
+          scope: punctuation.definition.variable.end.http
+          pop: true
+        - match: '$\n?'
+          pop: true
+
+  request_line:
+    - include: variables
+    - match: '\s(HTTP/[0-9.]+)\s*$\n?'
+      captures:
+        1: constant.numeric.version.http
+      pop: true
+    - match: '$\n?'
+      pop: true
+    - match: '[^\s{]+|\{'
+      scope: markup.underline.link.http
+
+  headers:
+    - match: '^(?=\s*###)'
+      pop: true
+    - match: '^\s*$\n?'
+      set: body
+    - include: comments
+    # The query string continued on the next lines.
+    - match: '^\s+(?=[?&])'
+      push: request_line
+    - match: '^\s*([^:\s]+)\s*(:)'
+      captures:
+        1: support.type.property-name.http
+        2: punctuation.separator.key-value.http
+      push: value
+
+  body:
+    - match: '^(?=\s*###)'
+      pop: true
+    - include: variables
+    # The body read from a file: `< ./body.json`.
+    - match: '^\s*(<@?)\s+(.*)$\n?'
+      captures:
+        1: keyword.operator.http
+        2: markup.underline.link.http
+    # Response handlers and references, which the client does not run.
+    - match: '^\s*(?:>|<>)\s.*$\n?'
+      scope: comment.line.http
+    - match: '"(?:[^"\\]|\\.)*"(?=\s*:)'
+      scope: support.type.property-name.json
+    - match: '"'
+      scope: punctuation.definition.string.begin.json
+      push: string
+    - match: '(?<![\w.])-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\w.])'
+      scope: constant.numeric.json
+    - match: '\b(?:true|false|null)\b'
+      scope: constant.language.json
+
+  string:
+    - meta_scope: string.quoted.double.json
+    - include: variables
+    - match: '\\.'
+      scope: constant.character.escape.json
+    - match: '"|$\n?'
+      scope: punctuation.definition.string.end.json
+      pop: true
