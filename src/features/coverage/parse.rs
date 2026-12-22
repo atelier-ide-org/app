@@ -92,11 +92,7 @@ pub fn cobertura(text: &str, base: &Path) -> Vec<(PathBuf, FileCov)> {
     let mut files: Vec<(String, FileCov)> = Vec::new();
     // The lines of a `<method>` repeat those of its class.
     let mut in_method = 0usize;
-    loop {
-        let event = match reader.read_event() {
-            Ok(event) => event,
-            Err(_) => break,
-        };
+    while let Ok(event) = reader.read_event() {
         match event {
             Event::Start(start) => match start.name().as_ref() {
                 "source" => in_source = true,
@@ -177,11 +173,7 @@ pub fn jacoco(text: &str, resolve: impl Fn(&str) -> PathBuf) -> Vec<(PathBuf, Fi
     let mut package = String::new();
     let mut out: Vec<(PathBuf, FileCov)> = Vec::new();
     let mut current: Option<(String, FileCov)> = None;
-    loop {
-        let event = match reader.read_event() {
-            Ok(event) => event,
-            Err(_) => break,
-        };
+    while let Ok(event) = reader.read_event() {
         match event {
             Event::Start(start) => match start.name().as_ref() {
                 "package" => package = attribute(&start, "name").unwrap_or_default(),

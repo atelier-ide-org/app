@@ -18,7 +18,7 @@ fn open(ide: &Ide) -> [Option<&'static str>; 3] {
 /// One frame in which Escape is pressed, `before` run first.
 fn press_escape(ctx: &egui::Context, ide: &mut Ide, before: impl FnOnce(&mut Ide)) {
     before(ide);
-    let _ = ctx.run_ui(
+    let mut output = ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -39,6 +39,13 @@ fn press_escape(ctx: &egui::Context, ide: &mut Ide, before: impl FnOnce(&mut Ide
             ide.leave_mode_on_escape(ctx);
         },
     );
+    output.textures_delta.clear();
+}
+
+/// An empty frame: egui applies a new zoom at the start of the next one.
+fn next_frame(ctx: &egui::Context) {
+    let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
+    output.textures_delta.clear();
 }
 
 #[test]
@@ -100,6 +107,7 @@ fn presentation_mode_enlarges_the_code_and_gives_its_size_back() {
     ide.toggle_appearance(&ctx, Toggle::Mode(Mode::Presentation));
     assert!(ide.appearance.full_screen && ide.chrome_hidden() && !ide.distraction_free());
     assert_eq!(open(&ide), [None; 3]);
+    next_frame(&ctx);
     assert!((ctx.zoom_factor() - zoom * PRESENTATION_ZOOM).abs() < 1e-4);
     // As large as chosen once zoomed.
     assert!((ide.editor_font_size() * PRESENTATION_ZOOM - 30.0).abs() < 1e-4);
@@ -107,6 +115,7 @@ fn presentation_mode_enlarges_the_code_and_gives_its_size_back() {
 
     // From one mode to another: the first one is left whole.
     ide.toggle_appearance(&ctx, Toggle::Mode(Mode::DistractionFree));
+    next_frame(&ctx);
     assert!((ctx.zoom_factor() - zoom).abs() < 1e-4);
     assert_eq!(ide.editor_font_size(), font);
     assert!(!ide.appearance.full_screen);

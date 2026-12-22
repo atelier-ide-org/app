@@ -151,8 +151,15 @@ pub struct DockerPlugin {
     stale: bool,
     /// The run icons of the gutter of the last document asked: its path, and each line with
     /// the service it starts (none: all of them, or the build of a Dockerfile).
-    marks: Option<(PathBuf, Vec<(usize, Option<String>)>)>,
+    marks: Option<(PathBuf, Vec<ServiceMark>)>,
 }
+
+/// A run icon of the gutter: its line, and the service it starts (none: all of them, or the
+/// build of a Dockerfile).
+type ServiceMark = (usize, Option<String>);
+
+/// A row of a table: its key, and each cell with its color.
+type Row = (String, Vec<(String, Option<Color32>)>);
 
 impl DockerPlugin {
     fn visible(&self) -> bool {
@@ -448,13 +455,7 @@ impl DockerPlugin {
     }
 
     /// A table: headers, then rows of a key and cells; the first cell is the one to select.
-    fn table_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        id: &str,
-        headers: &[&str],
-        rows: Vec<(String, Vec<(String, Option<Color32>)>)>,
-    ) {
+    fn table_ui(&mut self, ui: &mut egui::Ui, id: &str, headers: &[&str], rows: Vec<Row>) {
         let t = ui::theme(ui.ctx());
         if rows.is_empty() {
             let text = if self.loaded {
