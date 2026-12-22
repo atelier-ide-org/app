@@ -1,6 +1,8 @@
 //! The web view of the system, placed over the editor as a child of the main window: WebView2
-//! on Windows, WKWebView on macOS. egui cannot draw it: it is a native window of its own, on
-//! top of what egui paints, which the plugin moves, sizes and hides with the pane it fills.
+//! on Windows, WKWebView on macOS, WebKitGTK on Linux (X11 only: a child window needs an X11
+//! parent, and GTK runs alongside the loop of eframe). egui cannot draw it: it is a native
+//! window of its own, on top of what egui paints, which the plugin moves, sizes and hides with
+//! the pane it fills.
 
 use super::Shared;
 use eframe::egui;
@@ -8,7 +10,7 @@ use std::{cell::RefCell, rc::Rc};
 
 /// Tells the IDE of a double Shift (two Shifts alone within 450 ms), which it reads itself
 /// elsewhere.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 const DOUBLE_SHIFT: &str = r#"(() => {
   let last = 0, alone = false;
   addEventListener('keydown', e => {
@@ -25,17 +27,23 @@ const DOUBLE_SHIFT: &str = r#"(() => {
 /// The browser engine: its profile (cookies, cache, storage) is the IDE's, in its data folder.
 #[derive(Default)]
 pub struct Engine {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     context: Option<wry::WebContext>,
+    /// GTK was started, on the thread of the interface, for the first page.
+    #[cfg(target_os = "linux")]
+    gtk: bool,
 }
 
 /// One page: a web view of its own, with its history.
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+#[cfg_attr(
+    not(any(windows, target_os = "macos", target_os = "linux")),
+    allow(dead_code)
+)]
 pub struct View {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     web: wry::WebView,
     /// Where it was last put, in pixels of the window, and whether it shows.
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     placed: Option<[i32; 4]>,
 }
 
@@ -48,9 +56,11 @@ impl Engine {
         shared: Rc<RefCell<Shared>>,
         ctx: &egui::Context,
     ) -> Result<View, String> {
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         {
             let parent = crate::window::main_window().ok_or_else(|| tr!("web.unsupported"))?;
+            #[cfg(target_os = "linux")]
+            self.start_gtk(&parent)?;
             let context = self.context.get_or_insert_with(|| {
                 wry::WebContext::new(Some(crate::cli::data_dir().join("web").join("profile")))
             });
@@ -99,7 +109,7 @@ impl Engine {
                 .map_err(|e| e.to_string())?;
             Ok(View { web, placed: None })
         }
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         {
             let _ = (url, shared, ctx);
             Err(tr!("web.unsupported").into())
@@ -107,7 +117,48 @@ impl Engine {
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+impl Engine {
+    /// Lets GTK handle what happened to the pages (loads, titles, input) since the last frame,
+    /// and asks for the next frame while `pages`: GTK only runs when egui draws. Nothing to do
+    /// elsewhere, where the system runs the web views itself.
+    pub fn pump(&mut self, ctx: &egui::Context, pages: bool) {
+        #[cfg(target_os = "linux")]
+        if self.gtk {
+            // Bounded: a page that keeps GTK busy does not hold the interface.
+            for _ in 0..64 {
+                if !gtk::events_pending() {
+                    break;
+                }
+                gtk::main_iteration_do(false);
+            }
+            if pages {
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            }
+        }
+        let _ = (ctx, pages);
+    }
+
+    /// Starts GTK on the thread of the interface, once: WebKitGTK lives in it. The main window
+    /// must be an X11 one, a child window of which the web view is; under Wayland, says how to
+    /// run the IDE with X11.
+    #[cfg(target_os = "linux")]
+    fn start_gtk(&mut self, parent: &crate::window::MainWindow) -> Result<(), String> {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let raw = parent.window_handle().map_err(|e| e.to_string())?.as_raw();
+        if !matches!(raw, RawWindowHandle::Xlib(_)) {
+            return Err(tr!("web.needs_x11").into());
+        }
+        if !self.gtk {
+            // The X11 display of the window, even when a Wayland one is around too.
+            gtk::gdk::set_allowed_backends("x11");
+            gtk::init().map_err(|e| format!("{}: {e}", tr!("web.unsupported")))?;
+            self.gtk = true;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 impl View {
     /// Shows the page over `rect`, in pixels of the window.
     pub fn place(&mut self, rect: [i32; 4]) {
@@ -168,7 +219,7 @@ impl View {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 #[allow(dead_code)]
 impl View {
     pub fn place(&mut self, _rect: [i32; 4]) {}

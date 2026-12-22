@@ -5890,7 +5890,6 @@ impl Ide {
                     &self.appearance,
                     self.settings.font_size,
                 ));
-                let annotations = gutter.annotations.as_deref();
                 let assist = self.languages.assists(&doc.path, &doc.language).then(|| {
                     crate::editor::Assist {
                         service: &self.languages,
@@ -5915,13 +5914,13 @@ impl Ide {
                     highlight: !uncolored.contains(&doc.language.as_str()),
                     font,
                     theme: t,
-                    marks: if quiet { &[] } else { &gutter.marks },
-                    run_marks: if quiet { &[] } else { &gutter.runs },
-                    breakpoints: &gutter.breakpoints,
+                    marks: &[],
+                    run_marks: &[],
+                    breakpoints: &[],
                     breakable: doc.path.is_some(),
-                    execution_line: gutter.execution_line,
-                    annotations: annotations.filter(|_| !quiet),
-                    gutter_commands: if quiet { &[] } else { &gutter.commands },
+                    execution_line: None,
+                    annotations: None,
+                    gutter_commands: &[],
                     assist,
                     search: if self.find.open {
                         self.find.matches()
@@ -5935,13 +5934,10 @@ impl Ide {
                     breadcrumbs: !self.settings.breadcrumbs_off && !chrome_hidden,
                     spellcheck: !self.settings.spellcheck_off,
                     line_colors: &[],
-                    coverage: if quiet {
-                        &[]
-                    } else {
-                        gutter.coverage.as_deref().unwrap_or(&[])
-                    },
+                    coverage: &[],
                     line_numbers: !quiet,
                 };
+                let options = gutter.apply(options, quiet);
                 let editor_id = egui::Id::unique(("source", doc.path.clone(), self.active));
                 let output = doc.view.show(ui, editor_id, &mut doc.text, &options);
                 self.appearance.editor_escape |= doc.view.take_escape();
@@ -6028,10 +6024,8 @@ impl Ide {
         if let Some((plugin, path, layout)) = new_layout {
             self.builtins[plugin].set_editor_layout(&path, layout);
         }
-        if let Some(line) = run_line
-            && let Some(path) = self.documents.get(self.active).and_then(|d| d.path.clone())
-        {
-            self.each_builtin(|plugin, ide| plugin.run_mark(&path, line, ide));
+        if let Some(line) = run_line {
+            self.click_run_mark(self.active, line);
         }
         if let Some(line) = break_line
             && let Some(path) = self.documents.get(self.active).and_then(|d| d.path.clone())
@@ -8031,10 +8025,16 @@ impl Ide {
 
     /// Change markers, annotations and menu entries of the active document's gutter.
     fn gutter(&mut self) -> Gutter {
+        self.gutter_of(self.active)
+    }
+
+    /// Change markers, run icons, coverage, breakpoints, annotations and menu entries of the
+    /// gutter of a document: the same in every editor that shows it.
+    fn gutter_of(&mut self, document: usize) -> Gutter {
         let mut gutter = Gutter::default();
         let Some(path) = self
             .documents
-            .get(self.active)
+            .get(document)
             .filter(|d| d.loading.is_none() && !d.binary)
             .and_then(|d| d.path.clone())
         else {
@@ -8049,7 +8049,7 @@ impl Ide {
             if !enabled {
                 continue;
             }
-            let doc = &self.documents[self.active];
+            let doc = &self.documents[document];
             let text = &doc.text;
             gutter.marks.extend(plugin.line_marks(&path, text));
             gutter
@@ -8066,8 +8066,44 @@ impl Ide {
                 .commands
                 .extend(plugin.gutter_commands(&path).into_iter().map(|c| (id, c)));
         }
-        (gutter.breakpoints, gutter.execution_line) = self.debug_marks(self.active);
+        (gutter.breakpoints, gutter.execution_line) = self.debug_marks(document);
         gutter
+    }
+
+    /// The run icon of `line` (0-based) of a document was clicked, in any of its editors.
+    fn click_run_mark(&mut self, document: usize, line: usize) {
+        let Some(doc) = self.documents.get(document) else {
+            return;
+        };
+        let Some(path) = doc.path.clone() else {
+            return;
+        };
+        let (language, text) = (doc.language.clone(), doc.text.clone());
+        self.each_builtin(|plugin, ide| {
+            // A plugin may keep the marks of the last document drawn, maybe another editor's:
+            // this one's first.
+            plugin.run_marks(&path, &language, &text);
+            plugin.run_mark(&path, line, ide);
+        });
+    }
+
+    /// An entry of the gutter menu of a document was chosen, in any of its editors: the command
+    /// acts on the active document, so the document is the active one while it runs.
+    fn click_gutter_command(&mut self, document: usize, plugin: &str, command: &str) {
+        self.with_active(document, |ide| ide.run_builtin_command(plugin, command));
+    }
+
+    /// Runs `f` with `document` as the active document, then makes the previous one active
+    /// again, unless `f` opened or chose another.
+    fn with_active(&mut self, document: usize, f: impl FnOnce(&mut Self)) {
+        if document >= self.documents.len() {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.active, document);
+        f(self);
+        if self.active == document && previous < self.documents.len() {
+            self.active = previous;
+        }
     }
 
     /// The breakpoints of a document, and the line the debugged program is stopped at in it.
@@ -8299,6 +8335,31 @@ struct Gutter {
     annotations: Option<String>,
     commands: Vec<(&'static str, builtin::Command)>,
     coverage: Option<std::sync::Arc<[builtin::CoverMark]>>,
+}
+
+impl Gutter {
+    /// `options` with this gutter, or without it while `quiet` (distraction-free): what every
+    /// editor of the document shows, the main one and those of the other groups.
+    fn apply<'a>(
+        &'a self,
+        options: crate::editor::Options<'a>,
+        quiet: bool,
+    ) -> crate::editor::Options<'a> {
+        crate::editor::Options {
+            marks: if quiet { &[] } else { &self.marks },
+            run_marks: if quiet { &[] } else { &self.runs },
+            breakpoints: &self.breakpoints,
+            execution_line: self.execution_line,
+            annotations: self.annotations.as_deref().filter(|_| !quiet),
+            gutter_commands: if quiet { &[] } else { &self.commands },
+            coverage: if quiet {
+                &[]
+            } else {
+                self.coverage.as_deref().unwrap_or(&[])
+            },
+            ..options
+        }
+    }
 }
 
 impl Host for Ide {
