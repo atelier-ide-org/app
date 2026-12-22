@@ -3,10 +3,14 @@
 //! (`bin/Debug/<framework>/<name>.dll`) launched under the debugger. netcoredbg is the one of the
 //! PATH, else downloaded the first time.
 //!
-//! The tests are not debugged: `dotnet test` starts them in a host of its own, which would have
-//! to be waited for and attached to.
+//! The tests run in a host `dotnet test` starts: with `VSTEST_HOST_DEBUG=1` the host waits for a
+//! debugger and `dotnet test` writes its number (`Process Id: 4242, Name: testhost`), which
+//! netcoredbg attaches to. The host goes on by itself once a debugger is attached
+//! (`VSTEST_DEBUG_NOBP=1`: without stopping in the code of vstest first). `dotnet test` runs for
+//! the whole session, which shows what it writes and ends with it.
 
-use super::{Adapter, Connection, Start, install, text};
+use super::{Adapter, Connection, Start, companion, install, text};
+use crate::features::testing::command::{Request, plan as test_plan};
 use crate::languages::csharp;
 use serde_json::{Value, json};
 use std::{
@@ -131,6 +135,65 @@ pub fn launch(title: &str, assembly: &Path, args: &[String], cwd: &Path, env: Va
     })
 }
 
+/// The `attach` request of netcoredbg for the host of the tests.
+pub fn attach(title: &str, pid: u32) -> Value {
+    json!({
+        "type": "coreclr",
+        "request": "attach",
+        "name": title,
+        "processId": pid,
+        "justMyCode": true,
+    })
+}
+
+/// Whether a command is a `dotnet test`.
+pub fn is_test(words: &[String]) -> bool {
+    words.first().is_some_and(|w| is_program(w)) && words.get(1).map(String::as_str) == Some("test")
+}
+
+/// The number of the host of the tests, from the line where `dotnet test` writes it:
+/// `Process Id: 4242, Name: testhost` (its words translated in some languages).
+pub fn test_host(line: &str) -> Option<u32> {
+    if !line.to_lowercase().contains("testhost") {
+        return None;
+    }
+    let (_, after) = line.split_once(':')?;
+    let digits: String = (after.trim_start().chars())
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok().filter(|pid| *pid != 0)
+}
+
+/// The variables that make the host of the tests wait for a debugger, and go on without
+/// stopping once it came.
+pub const TEST_HOST_ENV: [(&str, &str); 2] =
+    [("VSTEST_HOST_DEBUG", "1"), ("VSTEST_DEBUG_NOBP", "1")];
+
+/// The arguments of `dotnet test` to debug: those of the run, the results of each test written
+/// in the output, and the first framework of a project made for several, whose host is the one
+/// attached to (the others would wait for a debugger).
+pub fn test_args(args: &[String], frameworks: Option<&str>) -> Vec<String> {
+    let mut all = args.to_vec();
+    all.extend(["--logger".into(), "console;verbosity=normal".into()]);
+    let chosen = all.iter().any(|a| a == "-f" || a == "--framework");
+    if let Some(first) = frameworks
+        .and_then(|list| list.split(';').map(str::trim).find(|f| !f.is_empty()))
+        .filter(|_| !chosen)
+    {
+        all.extend(["--framework".into(), first.to_string()]);
+    }
+    all
+}
+
+/// The frameworks of a project made for several (`<TargetFrameworks>`).
+fn frameworks(project: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(project).ok()?;
+    let open = "<TargetFrameworks>";
+    let start = text.find(open)? + open.len();
+    let end = start + text[start..].find('<')?;
+    Some(text[start..end].to_string())
+}
+
 /// netcoredbg: the one of the PATH, else the one of the IDE, downloaded the first time.
 fn netcoredbg(progress: &dyn Fn(String)) -> Result<PathBuf, String> {
     match super::on_path("netcoredbg") {
@@ -140,16 +203,91 @@ fn netcoredbg(progress: &dyn Fn(String)) -> Result<PathBuf, String> {
 }
 
 /// The project of a file of C#: the nearest one that makes a program.
-pub(super) fn prepare_file(mut start: Start, file: &Path) -> Result<Adapter, String> {
+/// A test is debugged when the project holds tests: the one of `line`, the 0-based line of the
+/// caret.
+pub(super) fn prepare_file(
+    mut start: Start,
+    file: &Path,
+    line: Option<usize>,
+) -> Result<Adapter, String> {
     let project = csharp::project_of(file, start.root)
         .ok_or_else(|| tr!("debugging.adapters.no_dotnet_project").to_string())?;
     if !csharp::runnable(&project) {
-        return Err(tr!("debugging.adapters.dotnet_tests").into());
+        return prepare_tests(&start, file, &project, line);
     }
     if let Some(dir) = project.parent() {
         start.dir = dir.to_path_buf();
     }
     prepare(&start, project, &[])
+}
+
+/// The test of the caret in a file of a project of tests, else the tests of the file.
+fn prepare_tests(
+    start: &Start,
+    file: &Path,
+    project: &Path,
+    line: Option<usize>,
+) -> Result<Adapter, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+    let picks = super::test_picks(file, "cs", &text, line);
+    if picks.is_empty() {
+        return Err(tr!("debugging.adapters.dotnet_tests").into());
+    }
+    let request = Request {
+        root: start.root.to_path_buf(),
+        near: Some(file.to_path_buf()),
+        picks,
+        title: start.title.clone(),
+        coverage: false,
+    };
+    let plan = test_plan(&request)?;
+    let args = test_args(&plan.args, frameworks(project).as_deref());
+    let env = super::test_env(&plan, start.root);
+    debug_tests(start, &plan.program, &args, &plan.places.dir, env)
+}
+
+/// A `dotnet test` of a run configuration, as it is typed.
+pub(super) fn prepare_test_command(start: &Start, words: &[String]) -> Result<Adapter, String> {
+    let mut env = super::environment(start.root);
+    env.extend(start.env.iter().cloned());
+    let args = test_args(&words[1..], None);
+    debug_tests(start, &words[0], &args, &start.dir, env)
+}
+
+/// Starts `dotnet test` with a host that waits for a debugger, and attaches netcoredbg to it.
+fn debug_tests(
+    start: &Start,
+    program: &str,
+    args: &[String],
+    dir: &Path,
+    mut env: Vec<(String, String)>,
+) -> Result<Adapter, String> {
+    let adapter = netcoredbg(start.progress)?;
+    env.extend(TEST_HOST_ENV.map(|(name, value)| (name.to_string(), value.to_string())));
+    (start.progress)(trf!(
+        "debugging.adapters.starting_tests",
+        command = format!("{program} {}", args.join(" "))
+    ));
+    let (pid, companion) = companion::start(
+        Path::new(program),
+        args,
+        dir,
+        &env,
+        start.progress,
+        test_host,
+        |output| trf!("debugging.adapters.no_test_process", output = output),
+    )?;
+    Ok(Adapter {
+        id: "coreclr",
+        program: Some(adapter),
+        args: vec!["--interpreter=vscode".into()],
+        cwd: dir.to_path_buf(),
+        env: super::environment(start.root),
+        connection: Connection::Stdio,
+        attach: true,
+        arguments: attach(&start.title, pid),
+        companion: Some(companion),
+    })
 }
 
 /// The project of a `dotnet run`: its `--project`, else the one of its folder.
@@ -178,6 +316,7 @@ fn prepare(start: &Start, project: PathBuf, args: &[String]) -> Result<Adapter, 
         connection: Connection::Stdio,
         attach: false,
         arguments: launch(&start.title, &assembly, args, &start.dir, start.env()),
+        companion: None,
     })
 }
 

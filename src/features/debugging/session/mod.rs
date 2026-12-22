@@ -6,7 +6,7 @@
 mod dap;
 mod engine;
 mod link;
-mod process;
+pub(crate) mod process;
 
 use super::{
     adapters::Adapter,

@@ -5,6 +5,7 @@
 
 pub mod attach;
 mod command;
+pub mod companion;
 mod csharp;
 mod go;
 pub(crate) mod install;
@@ -48,6 +49,8 @@ pub struct Adapter {
     pub attach: bool,
     /// The arguments of the `launch` (or `attach`) request, as the adapter wants them.
     pub arguments: Value,
+    /// What runs beside the program for the session (the `dotnet test` of a test host).
+    pub companion: Option<companion::Companion>,
 }
 
 /// A run configuration, as the run widget keeps it.
@@ -126,7 +129,9 @@ pub fn supports(target: &Target) -> bool {
                 Some(Language::Node) => node::parse(&line.words).is_ok(),
                 Some(Language::Python) => python::parse(&line.words).is_ok(),
                 Some(Language::Go) => go::parse(&line.words).is_ok(),
-                Some(Language::CSharp) => csharp::parse(&line.words).is_ok(),
+                Some(Language::CSharp) => {
+                    csharp::parse(&line.words).is_ok() || csharp::is_test(&line.words)
+                }
                 Some(Language::Native | Language::Kotlin) => false,
                 None => native_program(target, config, &line).is_some(),
             }
@@ -200,6 +205,9 @@ pub fn prepare(target: &Target, progress: &dyn Fn(String)) -> Result<Adapter, St
                 Language::Node => node::prepare(&start, node::parse(&line.words)?),
                 Language::Python => python::prepare(&start, python::parse(&line.words)?),
                 Language::Go => go::prepare(&start, go::parse(&line.words)?),
+                Language::CSharp if csharp::is_test(&line.words) => {
+                    csharp::prepare_test_command(&start, &line.words)
+                }
                 Language::CSharp => csharp::prepare_command(start, csharp::parse(&line.words)?),
                 Language::Native | Language::Kotlin => Err(unsupported(&line.words)),
             }
@@ -227,12 +235,81 @@ pub fn prepare(target: &Target, progress: &dyn Fn(String)) -> Result<Adapter, St
                 Language::Python => python::prepare_file(start, file),
                 Language::Go => go::prepare_file(start, file),
                 Language::Native => native::prepare_file(start, file),
-                Language::CSharp => csharp::prepare_file(start, file),
+                Language::CSharp => csharp::prepare_file(start, file, target.line),
                 Language::Kotlin => kotlin::prepare_file(target, file, progress),
             }
         }
         (None, None) => Err(tr!("debugging.adapters.nothing").into()),
     }
+}
+
+/// The tests of a file to debug: the one at the 0-based `line` of the caret, else the classes
+/// of the file (its tests when they are in none). `language` as `project::language` names it.
+fn test_picks(
+    file: &Path,
+    language: &str,
+    text: &str,
+    line: Option<usize>,
+) -> Vec<crate::features::testing::command::Pick> {
+    use crate::features::testing::{
+        command::Pick,
+        targets::{self, Kind},
+    };
+    let found = targets::find(file, language, text);
+    let pick = |target: &targets::Target| Pick {
+        file: file.to_path_buf(),
+        path: target.path.clone(),
+        suite: target.kind == Kind::Suite,
+        many: target.many,
+        id: None,
+    };
+    let at_caret = line
+        .and_then(|line| found.iter().rfind(|t| t.line <= line))
+        .filter(|t| t.kind != Kind::Main);
+    if let Some(target) = at_caret {
+        return vec![pick(target)];
+    }
+    let classes: Vec<_> = (found.iter())
+        .filter(|t| t.kind == Kind::Suite && t.path.len() == 1)
+        .map(pick)
+        .collect();
+    if !classes.is_empty() {
+        return classes;
+    }
+    (found.iter())
+        .filter(|t| t.kind == Kind::Test)
+        .map(pick)
+        .collect()
+}
+
+/// The command a test plan runs, with the variables of the project for the program.
+fn test_env(plan: &crate::features::testing::command::Plan, root: &Path) -> Vec<(String, String)> {
+    let mut env = environment(root);
+    for (name, value) in &plan.env {
+        env.retain(|(known, _)| !known.eq_ignore_ascii_case(name));
+        env.push((name.clone(), value.to_string_lossy().into_owned()));
+    }
+    env
+}
+
+/// The sources the adapter is given the breakpoints of `path` as, each with the indices of the
+/// breakpoints of `lines` (0-based) it holds. java-debug finds the class of a line by reading
+/// the file as Java: the breakpoints of a Kotlin file go to Java files the IDE writes, where
+/// each line is in a class of the name the Kotlin compiler gives the code of that line
+/// (see [`kotlin::breakpoint_sources`]). The others are given as they are.
+pub fn breakpoint_sources(
+    adapter: &str,
+    path: &Path,
+    lines: &[usize],
+) -> Vec<(PathBuf, Vec<usize>)> {
+    let kotlin = (path.extension()).is_some_and(|e| e.eq_ignore_ascii_case("kt"));
+    if adapter == "java"
+        && kotlin
+        && let Some(sources) = kotlin::breakpoint_sources(path, lines)
+    {
+        return sources;
+    }
+    vec![(path.to_path_buf(), (0..lines.len()).collect())]
 }
 
 /// The folder a command of a configuration runs in.

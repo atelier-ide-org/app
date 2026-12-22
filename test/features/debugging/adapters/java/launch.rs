@@ -225,3 +225,12 @@ fn a_command_line_too_long_for_windows_is_shortened() {
     shortened(&mut modular, 9000);
     assert_eq!(modular["shortenCommandLine"], "argfile");
 }
+
+#[test]
+fn java_debug_attaches_to_a_jvm_that_waits_on_a_port() {
+    let arguments = attach_arguments("ShopTest.kt", 5005);
+    assert_eq!(arguments["type"], "java");
+    assert_eq!(arguments["request"], "attach");
+    assert_eq!(arguments["hostName"], "localhost");
+    assert_eq!(arguments["port"], 5005);
+}

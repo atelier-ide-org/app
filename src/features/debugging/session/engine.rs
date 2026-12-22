@@ -8,7 +8,7 @@ use super::{
     process::{self, Process},
 };
 use crate::features::debugging::{
-    adapters::{Adapter, Connection},
+    adapters::{self, Adapter, Connection, companion::Parts},
     model::{
         Breakpoint, Filter, Frame, Output, Scope, State, Stop, Stream, Thread, Variable, Watched,
     },
@@ -113,6 +113,8 @@ pub enum Msg {
     Output(Stream, String),
     /// A line the adapter wrote beside the protocol.
     Log(String),
+    /// The program that runs beside the debugged one ended (see `adapters::companion`).
+    CompanionEnded,
 }
 
 /// Starts the threads of a session: one prepares and reaches the adapter, the other speaks to
@@ -173,6 +175,8 @@ enum Pending {
     Launch,
     Breakpoints {
         key: String,
+        /// The source the adapter was given them as (see `adapters::breakpoint_sources`).
+        source: String,
         lines: Vec<usize>,
         /// Part of the configuration `configurationDone` ends.
         config: bool,
@@ -222,6 +226,8 @@ impl Pending {
 
 /// A breakpoint as an adapter placed it.
 struct Placed {
+    /// The source it was given as: a file may be given as several.
+    source: String,
     line: usize,
     id: Option<i64>,
     verified: bool,
@@ -314,6 +320,8 @@ struct Engine {
     log: Vec<String>,
     /// The files found for the sources of the frames.
     paths: HashMap<String, Option<PathBuf>>,
+    /// The sources each file was given to the adapter as, to take back what one no longer has.
+    sources: HashMap<String, Vec<PathBuf>>,
     done: bool,
 }
 
@@ -362,6 +370,7 @@ impl Engine {
             dropped: false,
             log: Vec::new(),
             paths: HashMap::new(),
+            sources: HashMap::new(),
             done: false,
         }
     }
@@ -400,6 +409,9 @@ impl Engine {
                 } = *started;
                 let request = if adapter.attach { "attach" } else { "launch" };
                 let arguments = adapter.arguments.clone();
+                if let Some(parts) = adapter.companion.as_ref().and_then(|c| c.take()) {
+                    self.accompany(parts);
+                }
                 self.adapter = Some(adapter);
                 self.process = process;
                 self.set_state(State::Starting(
@@ -415,7 +427,29 @@ impl Engine {
             Msg::Closed(id) => self.closed(id),
             Msg::Output(stream, text) => self.tell(Event::Output(Output { stream, text })),
             Msg::Log(line) => self.logged(line),
+            Msg::CompanionEnded => self.stop(),
         }
+    }
+
+    /// Keeps the program that runs beside the debugged one, to end it with the session, and
+    /// shows what it writes; the session ends with it.
+    fn accompany(&mut self, parts: Parts) {
+        let Parts {
+            process,
+            earlier,
+            lines,
+        } = parts;
+        self.programs.push(process);
+        let inbox = self.inbox.clone();
+        thread::spawn(move || {
+            for line in earlier.into_iter().chain(lines.iter()) {
+                let text = format!("{line}\n");
+                if inbox.send(Msg::Output(Stream::Stdout, text)).is_err() {
+                    return;
+                }
+            }
+            let _ = inbox.send(Msg::CompanionEnded);
+        });
     }
 
     fn tell(&self, event: Event) {
@@ -624,20 +658,27 @@ impl Engine {
                     self.sync();
                 }
             }
-            Pending::Breakpoints { key, lines, config } => {
+            Pending::Breakpoints {
+                key,
+                source,
+                lines,
+                config,
+            } => {
                 let told = dap::list(&body["breakpoints"]);
                 let placed: Vec<Placed> = (lines.iter().enumerate())
                     .map(|(index, line)| Placed {
+                        source: source.clone(),
                         line: *line,
                         id: told.get(index).and_then(|b| b["id"].as_i64()),
                         verified: ok && told.get(index).is_some_and(|b| b["verified"] == true),
                     })
                     .collect();
                 if let Some(conn) = self.conns.get_mut(&id) {
-                    if placed.is_empty() {
+                    let all = conn.placed.entry(key.clone()).or_default();
+                    all.retain(|p| p.source != source);
+                    all.extend(placed);
+                    if all.is_empty() {
                         conn.placed.remove(&key);
-                    } else {
-                        conn.placed.insert(key.clone(), placed);
                     }
                 }
                 self.tell_verified(&key);
@@ -983,26 +1024,49 @@ impl Engine {
         let Some(file) = self.files.get(key) else {
             return;
         };
-        let lines: Vec<usize> = file.breakpoints.iter().map(|b| b.line).collect();
-        let wire: Vec<usize> = lines.iter().map(|line| line + 1).collect();
+        let all: Vec<usize> = file.breakpoints.iter().map(|b| b.line).collect();
         let name = (file.path.file_name()).map(|n| n.to_string_lossy().into_owned());
         let capabilities = (self.conns.get(&id)).map_or(Value::Null, |c| c.capabilities.clone());
         let supports = |capability: &str| capabilities[capability] == true;
-        let breakpoints: Vec<Value> = (file.breakpoints.iter())
-            .map(|b| dap::source_breakpoint(b, &supports))
-            .collect();
-        let arguments = json!({
-            "source": {"name": name, "path": file.path.to_string_lossy()},
-            "breakpoints": breakpoints,
-            "lines": wire,
-            "sourceModified": false,
-        });
-        let pending = Pending::Breakpoints {
-            key: key.to_string(),
-            lines,
-            config,
-        };
-        self.request(id, "setBreakpoints", arguments, pending);
+        let adapter = self.adapter.as_ref().map_or("", |a| a.id);
+        let mut parts = adapters::breakpoint_sources(adapter, &file.path, &all);
+        // A source given before and not now is told it has no breakpoint left.
+        let used = self.sources.entry(key.to_string()).or_default();
+        for old in used.iter() {
+            if !parts.iter().any(|(source, _)| source == old) {
+                parts.push((old.clone(), Vec::new()));
+            }
+        }
+        for (source, _) in &parts {
+            if !used.contains(source) {
+                used.push(source.clone());
+            }
+        }
+        let mut requests = Vec::new();
+        for (source, indices) in parts {
+            let lines: Vec<usize> = indices.iter().map(|&i| all[i]).collect();
+            let wire: Vec<usize> = lines.iter().map(|line| line + 1).collect();
+            let breakpoints: Vec<Value> = (indices.iter())
+                .map(|&i| dap::source_breakpoint(&file.breakpoints[i], &supports))
+                .collect();
+            let source = source.to_string_lossy().into_owned();
+            let arguments = json!({
+                "source": {"name": name, "path": source},
+                "breakpoints": breakpoints,
+                "lines": wire,
+                "sourceModified": false,
+            });
+            let pending = Pending::Breakpoints {
+                key: key.to_string(),
+                source,
+                lines,
+                config,
+            };
+            requests.push((arguments, pending));
+        }
+        for (arguments, pending) in requests {
+            self.request(id, "setBreakpoints", arguments, pending);
+        }
     }
 
     /// An answer of the configuration came: once all did, the adapter is told it is done.

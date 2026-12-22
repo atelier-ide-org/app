@@ -88,3 +88,47 @@ fn the_errors_of_dotnet_build_are_kept() {
     );
     assert_eq!(build_errors("a\n\nb\n"), "a\nb");
 }
+
+#[test]
+fn the_host_of_the_tests_is_found_in_what_dotnet_test_writes() {
+    assert_eq!(test_host("Process Id: 16112, Name: testhost"), Some(16112));
+    assert_eq!(test_host("  Process Id: 42, Name: testhost.x86"), Some(42));
+    assert_eq!(test_host("ID de processus : 7, Nom : testhost"), Some(7));
+    assert_eq!(
+        test_host(
+            "Host debugging is enabled. Please attach debugger to testhost process to continue."
+        ),
+        None
+    );
+    assert_eq!(test_host("Process Id: 99, Name: dotnet"), None);
+}
+
+#[test]
+fn netcoredbg_attaches_to_the_host_of_the_tests() {
+    let arguments = attach("CartTests", 42);
+    assert_eq!(arguments["type"], "coreclr");
+    assert_eq!(arguments["request"], "attach");
+    assert_eq!(arguments["processId"], 42);
+    assert_eq!(TEST_HOST_ENV[0], ("VSTEST_HOST_DEBUG", "1"));
+    assert!(is_test(&words("dotnet test Shop.Tests")));
+    assert!(!is_test(&words("dotnet run")));
+}
+
+#[test]
+fn dotnet_test_debugged_writes_each_test_and_runs_one_framework() {
+    let args = words("test Shop.Tests/Shop.Tests.csproj");
+    assert_eq!(
+        test_args(&args, Some("net8.0; net6.0")),
+        words(
+            "test Shop.Tests/Shop.Tests.csproj --logger console;verbosity=normal --framework net8.0"
+        )
+    );
+    assert_eq!(
+        test_args(&words("test -f net6.0"), Some("net8.0;net6.0")),
+        words("test -f net6.0 --logger console;verbosity=normal")
+    );
+    assert_eq!(
+        test_args(&words("test"), None),
+        words("test --logger console;verbosity=normal")
+    );
+}

@@ -200,6 +200,7 @@ fn native(
         },
         attach: true,
         arguments: native_arguments(title, pid),
+        companion: None,
     })
 }
 
@@ -227,6 +228,7 @@ fn python(
         env,
         connection: Connection::Stdio,
         attach: true,
+        companion: None,
     })
 }
 
@@ -252,6 +254,7 @@ fn js_debug(
             port: listen,
         },
         attach: true,
+        companion: None,
     })
 }
 

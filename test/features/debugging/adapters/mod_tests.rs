@@ -163,6 +163,7 @@ fn only_codelldb_on_windows_writes_the_output_of_the_program_on_its_own() {
         connection: Connection::Stdio,
         attach: false,
         arguments: Value::Null,
+        companion: None,
     };
     assert_eq!(output_on_stdio(&adapter("codelldb")), cfg!(windows));
     assert!(!output_on_stdio(&adapter("pwa-node")));
@@ -172,4 +173,18 @@ fn only_codelldb_on_windows_writes_the_output_of_the_program_on_its_own() {
 #[test]
 fn a_free_port_is_given() {
     assert_ne!(free_port().expect("port"), 0);
+}
+
+#[test]
+fn only_the_kotlin_breakpoints_of_java_debug_are_given_as_other_files() {
+    let rust = Path::new("/p/src/main.rs");
+    assert_eq!(
+        breakpoint_sources("codelldb", rust, &[1, 5]),
+        vec![(rust.to_path_buf(), vec![0, 1])]
+    );
+    let missing = Path::new("/p/nowhere/App.kt");
+    assert_eq!(
+        breakpoint_sources("java", missing, &[2]),
+        vec![(missing.to_path_buf(), vec![0])]
+    );
 }
