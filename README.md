@@ -26,6 +26,7 @@
 - **Code intelligence** for JavaScript, TypeScript, Rust and Java: tree-sitter right away, then tsserver, rust-analyzer or jdtls (completion, navigation, rename, quick actions, reformat).
 - **Git**: commit window, log with branch graph, branch widget, diff, conflict resolution, blame.
 - **Tests**: run a test, a group or a file from the editor gutter, with the results as a tree (Cargo, Vitest, Jest, Node.js, Bun, pytest, Maven, Gradle).
+- **Coverage and profiler**: Run with Coverage for tests and run configurations (cargo-llvm-cov, Vitest, Jest, Node.js, Bun, c8, pytest-cov, coverage.py, JaCoCo), with green, yellow and red bars in the gutter and a Coverage window of files and folders; Profile a run configuration (Node.js `--cpu-prof`, py-spy, samply) and see a flame graph and the hot functions.
 - **Debugger**: breakpoints in the gutter, stepping, frames, variables and a console, through the Debug Adapter Protocol (codelldb for Rust, js-debug for Node.js, debugpy for Python, java-debug for Java).
 - **Project tools**: terminal, run configurations, npm, Maven, Gradle, translations, Kubernetes, and viewers for Markdown, Mermaid, SVG, CSV and images.
 - **Native plugins** to install from **Plugins › Marketplace**: a database viewer (MongoDB, PostgreSQL, MySQL), a Microsoft Office viewer, a media player and a 3D model viewer. They keep their dependencies out of the IDE; `atelier-cli` (in `api/`) creates and compiles new ones.

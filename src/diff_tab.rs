@@ -308,6 +308,7 @@ impl DiffTab {
             bookmarks: &[],
             spellcheck: false,
             line_colors,
+            coverage: &[],
             line_numbers: annotations.is_none(),
         };
         if !self.side_by_side {

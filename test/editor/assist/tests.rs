@@ -142,6 +142,7 @@ fn frame(state: &mut EditorState, service: &Service, doc: &DocRef, text: &str) {
         bookmarks: &[],
         spellcheck: false,
         line_colors: &[],
+        coverage: &[],
         line_numbers: true,
     };
     ctx.run_ui(Default::default(), |ui| {
@@ -677,6 +678,7 @@ fn click_frame(
         bookmarks: &[],
         spellcheck: false,
         line_colors: &[],
+        coverage: &[],
         line_numbers: true,
     };
     ctx.run_ui(Default::default(), |ui| {

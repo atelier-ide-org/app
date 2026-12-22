@@ -29,7 +29,8 @@ use crate::{
     highlight::Incremental,
     languages::lsp::extras::{HintKind, InlayHint},
     plugins::builtin::{
-        BreakKind, BreakMark, BreakState, Command, LineMark, MarkKind, RunMark, RunState,
+        BreakKind, BreakMark, BreakState, Command, CoverMark, CoverState, LineMark, MarkKind,
+        RunMark, RunState,
     },
     ui::Theme,
 };
@@ -665,6 +666,9 @@ pub struct Options<'a> {
     pub spellcheck: bool,
     /// A background for whole lines (0-based), sorted by line: the changes of a diff.
     pub line_colors: &'a [(usize, Color32)],
+    /// The lines (0-based) a coverage run measured, sorted by line: a green, yellow or red bar
+    /// next to the change markers.
+    pub coverage: &'a [CoverMark],
     /// The numbers of the lines in the gutter: off where the annotations number them (the two
     /// files of a unified diff).
     pub line_numbers: bool,
@@ -3344,6 +3348,8 @@ impl EditorState {
             let marks_at = |index: usize| opt.marks.iter().filter(move |m| m.line == index);
             // The change under the mouse, to show what its lines were.
             let mut change_tip: Option<(MarkKind, std::sync::Arc<str>)> = None;
+            // The coverage bar under the mouse, to say how many times its line ran.
+            let mut cover_tip: Option<CoverMark> = None;
             let gutter_hot = hover_pos.is_some_and(|p| visible.contains(p));
             let bulb = opt.assist.as_ref().and_then(|_| self.bulb());
             // The line whose number is under the mouse: a click there is for its breakpoint.
@@ -3475,6 +3481,15 @@ impl EditorState {
                         );
                     }
                 }
+                if let Ok(i) = opt.coverage.binary_search_by_key(&index, |m| m.line) {
+                    let mark = opt.coverage[i];
+                    let x = left + marks_x + 6.0;
+                    let bar = Rect::from_min_max(pos2(x, y), pos2(x + 4.0, y + row));
+                    painter.rect_filled(bar, 0.0, mark.state.color());
+                    if hover_pos.is_some_and(|p| bar.expand2(vec2(1.0, 0.0)).contains(p)) {
+                        cover_tip = Some(mark);
+                    }
+                }
                 for mark in marks_at(index) {
                     let x = left + marks_x + 2.0;
                     let zone = if mark.kind == MarkKind::Deleted {
@@ -3550,6 +3565,8 @@ impl EditorState {
                 && !self.change_popup_open()
             {
                 change_tooltip(ui, kind, &before, opt.font.clone());
+            } else if let Some(mark) = cover_tip {
+                coverage_tooltip(ui, mark);
             }
             if self.change_popup(ui, id, text, opt.font.clone(), !opt.read_only) {
                 output.changed = true;
@@ -3633,6 +3650,23 @@ fn paint_bulb(painter: &egui::Painter, center: Pos2, color: Color32) {
 #[cfg(test)]
 #[path = "../test/editor/context_tests.rs"]
 mod context_tests;
+
+/// How many times the line of a coverage bar ran, under the mouse in the gutter.
+fn coverage_tooltip(ui: &egui::Ui, mark: CoverMark) {
+    let text = match mark.state {
+        CoverState::Uncovered => tr!("coverage_line_not_covered").to_string(),
+        CoverState::Partial => trf!("coverage_line_partly_covered", hits = mark.hits),
+        CoverState::Covered => trf!("coverage_line_covered", hits = mark.hits),
+    };
+    let pointer = ui.ctx().pointer_hover_pos().unwrap_or_default();
+    egui::Tooltip::always_open(
+        ui.ctx().clone(),
+        ui.layer_id(),
+        ui.scope_id().with("coverage_tip"),
+        pointer,
+    )
+    .show(|ui| ui.label(text));
+}
 
 /// What the lines of a change were, or the lines deleted, under the mouse in the gutter.
 fn change_tooltip(ui: &egui::Ui, kind: MarkKind, before: &str, font: FontId) {

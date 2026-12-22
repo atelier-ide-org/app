@@ -34,6 +34,8 @@ pub struct Request {
     pub near: Option<PathBuf>,
     pub picks: Vec<Pick>,
     pub title: String,
+    /// Run with Coverage: the runner measures which lines ran (see `features::coverage`).
+    pub coverage: bool,
 }
 
 /// How the output is read while it comes.
@@ -68,6 +70,8 @@ pub struct Plan {
     pub places: Places,
     /// The one file of the run.
     pub only: Option<PathBuf>,
+    /// The coverage report the run writes, when run with coverage.
+    pub coverage: Option<crate::features::coverage::Spec>,
 }
 
 impl Plan {
@@ -83,6 +87,7 @@ impl Plan {
                 root: root.to_path_buf(),
             },
             only: None,
+            coverage: None,
         }
     }
 
@@ -147,6 +152,12 @@ pub fn plan(request: &Request) -> Result<Plan, String> {
         .first()
         .map(|p| p.file.clone())
         .filter(|file| request.picks.iter().all(|p| p.file == *file));
+    if request.coverage {
+        plan.coverage = Some(crate::features::coverage::wrap::test_plan(
+            &mut plan,
+            &request.root,
+        )?);
+    }
     Ok(plan)
 }
 
@@ -188,7 +199,7 @@ fn whole_project(request: &Request) -> Result<Plan, String> {
 
 /// A file for the report of a run, in the temporary folder: its name for the runner and the
 /// one for the IDE, which differ for a project of WSL.
-fn report_file(root: &Path, extension: &str) -> (String, PathBuf) {
+pub fn report_file(root: &Path, extension: &str) -> (String, PathBuf) {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = format!(
         "atelier-tests-{}-{}.{extension}",

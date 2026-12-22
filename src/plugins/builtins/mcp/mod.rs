@@ -10,7 +10,7 @@
 pub mod agents;
 mod commits;
 mod pr;
-mod quality;
+pub(crate) mod quality;
 mod rework;
 mod server;
 mod sessions;

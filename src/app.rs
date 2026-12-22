@@ -3058,6 +3058,23 @@ impl Ide {
                 self.run_file();
                 ui.close();
             }
+            if item(
+                ui,
+                "coverage",
+                tr!("run_with_coverage"),
+                &keys("run.with_coverage"),
+            ) {
+                self.run_builtin_command("coverage", "run");
+                ui.close();
+            }
+            if item(ui, "", tr!("run_all_tests_with_coverage"), "") {
+                self.run_builtin_command("testing", "all_coverage");
+                ui.close();
+            }
+            if item(ui, "profiler", tr!("profile_run"), &keys("run.profile")) {
+                self.run_builtin_command("profiler", "profile");
+                ui.close();
+            }
             for (index, (label, shortcut, command)) in DEBUG_ACTIONS.iter().enumerate() {
                 // Debug goes with Run, then the breakpoint and the steps.
                 if index == 1 {
@@ -3366,6 +3383,26 @@ impl Ide {
                     .clicked()
                 {
                     self.run_builtin_command(DEBUGGER, "debug");
+                    ui.close();
+                }
+                if ui
+                    .add(
+                        egui::Button::new(trf!("run_label_with_coverage", label = label))
+                            .shortcut_text(crate::keymap::shortcut("run.with_coverage")),
+                    )
+                    .clicked()
+                {
+                    self.run_builtin_command("coverage", "run");
+                    ui.close();
+                }
+                if ui
+                    .add(
+                        egui::Button::new(trf!("profile_label", label = label))
+                            .shortcut_text(crate::keymap::shortcut("run.profile")),
+                    )
+                    .clicked()
+                {
+                    self.run_builtin_command("profiler", "profile");
                     ui.close();
                 }
                 if self.run_pane().is_some()
@@ -5781,6 +5818,7 @@ impl Ide {
                     breadcrumbs: !self.settings.breadcrumbs_off,
                     spellcheck: !self.settings.spellcheck_off,
                     line_colors: &[],
+                    coverage: gutter.coverage.as_deref().unwrap_or(&[]),
                     line_numbers: true,
                 };
                 let editor_id = egui::Id::unique(("source", doc.path.clone(), self.active));
@@ -7882,6 +7920,9 @@ impl Ide {
             if gutter.annotations.is_none() {
                 gutter.annotations = plugin.annotations(&path);
             }
+            if gutter.coverage.is_none() {
+                gutter.coverage = plugin.coverage_marks(&path);
+            }
             let id = plugin.id();
             gutter
                 .commands
@@ -8119,6 +8160,7 @@ struct Gutter {
     execution_line: Option<usize>,
     annotations: Option<String>,
     commands: Vec<(&'static str, builtin::Command)>,
+    coverage: Option<std::sync::Arc<[builtin::CoverMark]>>,
 }
 
 impl Host for Ide {

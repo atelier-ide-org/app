@@ -51,6 +51,7 @@ impl Shown {
             bookmarks: &[],
             spellcheck: true,
             line_colors: &[],
+            coverage: &[],
             line_numbers: true,
         };
         let size = vec2(800.0, 600.0);

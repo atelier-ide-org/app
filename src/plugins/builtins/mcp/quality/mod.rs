@@ -8,13 +8,13 @@
 //! snapshots are written under `.metrics/` in the project.
 
 mod args;
-mod coverage;
+pub(crate) mod coverage;
 mod crapper;
 mod discover;
 mod dryer;
 mod funcs;
 mod lang;
-mod lcov;
+pub(crate) mod lcov;
 mod metrics;
 mod mutator;
 mod par;

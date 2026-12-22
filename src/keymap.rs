@@ -120,6 +120,14 @@ pub const ACTIONS: &[Action] = &[
         "testing",
         "caret",
     ),
+    plugin(
+        "run.with_coverage",
+        "coverage.run_with_coverage",
+        "",
+        "coverage",
+        "run",
+    ),
+    plugin("run.profile", "profiler.profile", "", "profiler", "profile"),
     plugin("debug.debug", "debug", "Shift+F9", "debugging", "debug"),
     plugin(
         "debug.toggle_breakpoint",
