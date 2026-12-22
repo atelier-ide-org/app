@@ -2,7 +2,12 @@
 //! project (the Maven modules of the `pom.xml` tree, the Gradle projects of `settings.gradle`,
 //! the members of a Cargo workspace, the packages of an npm or pnpm workspace), each with its SDK
 //! and language level when the build says them, its source and test folders and its libraries.
-//! Read only: the build file of a module opens in the editor, to change it there.
+//! What maps to the build file can be changed here: the language level and the SDK, the
+//! dependencies, the source and test folders. Each change is a small edit of the build file,
+//! shown before it is made, then made in the editor, where it can be undone. The libraries of
+//! a Gradle version catalog (`libs.…`) are shown as what they resolve to.
+
+pub mod edit;
 
 use super::Ide;
 use crate::plugins::builtins::{cargo, gradle, maven, node};
@@ -76,6 +81,9 @@ pub struct Library {
     pub version: String,
     /// `compile`, `test`, `implementation`, `dev`…: the build's own word.
     pub scope: String,
+    /// What the build file writes when it is not the name: the reference to the version
+    /// catalog (`libs.guava`, `libs.bundles.groovy`).
+    pub declared: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -212,6 +220,7 @@ fn maven_module(dir: &Path, text: &str, project: &maven::Project, level: Option<
                 name: format!("{}:{}", d.group, d.artifact),
                 version: d.version.clone(),
                 scope: d.scope.clone(),
+                ..Default::default()
             })
             .collect(),
     }
@@ -308,11 +317,13 @@ pub fn gradle_libraries(text: &str) -> Vec<Library> {
                         name: format!("{group}:{artifact}"),
                         version: version.unwrap_or("").to_string(),
                         scope,
+                        ..Default::default()
                     },
                     _ => Library {
                         name: coordinates.as_str().to_string(),
                         version: String::new(),
                         scope,
+                        ..Default::default()
                     },
                 }
             } else {
@@ -325,16 +336,71 @@ pub fn gradle_libraries(text: &str) -> Vec<Library> {
                     name,
                     version: String::new(),
                     scope,
+                    ..Default::default()
                 }
             }
         })
         .collect()
 }
 
+/// The libraries of a build file with their references to the version catalog resolved:
+/// `libs.guava` is the library it names, `libs.bundles.x` the libraries of the bundle. A
+/// reference the catalog does not know stays as it is.
+pub fn resolve_catalog(
+    libraries: Vec<Library>,
+    catalog: Option<&gradle::catalog::Catalog>,
+) -> Vec<Library> {
+    use gradle::catalog::Resolved;
+    let Some(catalog) = catalog else {
+        return libraries;
+    };
+    let mut out = Vec::new();
+    for library in libraries {
+        let entries = match catalog.resolve(&library.name) {
+            Some(Resolved::Library(entry)) => vec![entry],
+            Some(Resolved::Bundle(entries)) => entries,
+            _ => {
+                out.push(library);
+                continue;
+            }
+        };
+        for entry in entries {
+            out.push(Library {
+                name: entry.module.clone(),
+                version: entry.version.clone(),
+                scope: library.scope.clone(),
+                declared: library.name.clone(),
+            });
+        }
+    }
+    out
+}
+
+/// A build file with its `libs.versions.x` (`.get()`, `.toInt()`) replaced by the versions of
+/// the catalog, so that `JavaLanguageVersion.of(libs.versions.java.get().toInt())` says its Java.
+pub fn with_catalog_versions(text: &str, catalog: Option<&gradle::catalog::Catalog>) -> String {
+    static VERSION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"libs\.versions\.([\w.]+)(?:\(\))?(?:\.toInt\(\)|\.toString\(\))?")
+            .expect("regex")
+    });
+    let Some(catalog) = catalog else {
+        return text.to_string();
+    };
+    VERSION
+        .replace_all(text, |caps: &regex::Captures| {
+            let name = caps[1].trim_end_matches('.');
+            catalog
+                .version(name.strip_suffix(".get").unwrap_or(name))
+                .map_or_else(|| caps[0].to_string(), str::to_string)
+        })
+        .into_owned()
+}
+
 /// The Gradle projects of `settings.gradle(.kts)`. A subproject that says nothing of its Java
 /// takes the one of the root build (`allprojects`, `subprojects`).
 pub fn gradle_modules(root: &Path) -> Vec<Module> {
     let mut inherited = (None, None);
+    let catalog = gradle::catalog::Catalog::load(root);
     gradle::scan(root)
         .into_iter()
         .map(|project| {
@@ -343,7 +409,7 @@ pub fn gradle_modules(root: &Path) -> Vec<Module> {
                 .as_ref()
                 .and_then(|f| std::fs::read_to_string(f).ok())
                 .unwrap_or_default();
-            let (sdk, level) = gradle_java(&text);
+            let (sdk, level) = gradle_java(&with_catalog_versions(&text, catalog.as_ref()));
             if project.path == ":" {
                 inherited = (sdk.clone(), level.clone());
             }
@@ -354,7 +420,7 @@ pub fn gradle_modules(root: &Path) -> Vec<Module> {
                 sdk: sdk.or_else(|| inherited.0.clone()),
                 level: level.or_else(|| inherited.1.clone()),
                 folders: folders(&project.dir, &JVM_FOLDERS),
-                libraries: gradle_libraries(&text),
+                libraries: resolve_catalog(gradle_libraries(&text), catalog.as_ref()),
                 dir: project.dir,
             }
         })
@@ -523,6 +589,7 @@ pub fn cargo_libraries(
                 name: name.to_string(),
                 version: cargo_version(name, item, workspace),
                 scope: scope.to_string(),
+                ..Default::default()
             });
         }
     };
@@ -715,6 +782,7 @@ pub fn node_module(dir: &Path, root: &Path) -> Option<Module> {
                     name: name.clone(),
                     version: version.as_str().unwrap_or("").to_string(),
                     scope: scope.to_string(),
+                    ..Default::default()
                 });
             }
         }
@@ -783,23 +851,71 @@ pub fn modules(root: &Path) -> Vec<Module> {
 
 // ---- The dialog ----------------------------------------------------------------------------
 
+/// The fields of the page of a module, as the user types them.
+#[derive(Default)]
+struct Drafts {
+    /// The module they are for.
+    module: Option<usize>,
+    level: String,
+    sdk: String,
+    folder: String,
+    folder_test: bool,
+    notation: String,
+    version: String,
+    scope: String,
+}
+
+impl Drafts {
+    fn of(index: usize, module: &Module) -> Self {
+        Self {
+            module: Some(index),
+            level: module.level.clone().unwrap_or_default(),
+            sdk: edit::sdk_draft(module),
+            scope: edit::scopes(module.system)[0].to_string(),
+            ..Self::default()
+        }
+    }
+}
+
+/// A change to a build file, shown before it is made; or the command that makes it.
+struct Pending {
+    file: PathBuf,
+    lines: Vec<(char, String)>,
+    after: String,
+    command: Option<String>,
+}
+
+type Loaded = (Vec<Module>, Option<gradle::catalog::Catalog>);
+
 #[derive(Default)]
 pub(super) struct Dialog {
-    loading: Option<JoinHandle<Vec<Module>>>,
+    loading: Option<JoinHandle<Loaded>>,
     modules: Vec<Module>,
+    /// The version catalog of the Gradle build.
+    catalog: Option<gradle::catalog::Catalog>,
     selected: usize,
     /// The filter of the libraries.
     filter: String,
+    drafts: Drafts,
+    pending: Option<Pending>,
+    /// Why the last change was not made.
+    error: Option<&'static str>,
 }
 
 const LIST_WIDTH: f32 = 250.0;
 const HEIGHT: f32 = 460.0;
 
+fn load(root: PathBuf) -> JoinHandle<Loaded> {
+    thread::spawn(move || {
+        let catalog = gradle::catalog::Catalog::load(&root).filter(|c| !c.is_empty());
+        (modules(&root), catalog)
+    })
+}
+
 impl Ide {
     pub(super) fn open_project_structure(&mut self) {
-        let root = self.root.clone();
         self.project_structure = Some(Dialog {
-            loading: Some(thread::spawn(move || modules(&root))),
+            loading: Some(load(self.root.clone())),
             ..Dialog::default()
         });
     }
@@ -809,12 +925,16 @@ impl Ide {
             return;
         };
         if let Some(handle) = dialog.loading.take_if(|h| h.is_finished()) {
-            dialog.modules = handle.join().unwrap_or_default();
+            (dialog.modules, dialog.catalog) = handle.join().unwrap_or_default();
+            dialog.selected = dialog.selected.min(dialog.modules.len().saturating_sub(1));
+            dialog.drafts.module = None;
         } else if dialog.loading.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         let root = self.root.clone();
         let mut open: Option<PathBuf> = None;
+        let mut ask: Option<edit::Ask> = None;
+        let mut apply = false;
         let modal = crate::ui::modal(ctx, "project_structure").show(ctx, |ui| {
             ui.set_width(LIST_WIDTH + 600.0);
             ui::dialog_title(ui, tr!("project_structure"));
@@ -828,13 +948,32 @@ impl Ide {
                 ui.separator();
                 ui.vertical(|ui| {
                     ui.set_height(HEIGHT);
-                    if let Some(module) = dialog.modules.get(dialog.selected).cloned() {
-                        module_page(ui, &module, &root, &mut dialog.filter, &mut open);
+                    if let Some(pending) = &dialog.pending {
+                        let (ok, cancel) = preview(ui, pending, &root);
+                        apply = ok;
+                        if cancel {
+                            dialog.pending = None;
+                        }
+                    } else if let Some(module) = dialog.modules.get(dialog.selected).cloned() {
+                        if dialog.drafts.module != Some(dialog.selected) {
+                            dialog.drafts = Drafts::of(dialog.selected, &module);
+                        }
+                        let page = Page {
+                            filter: &mut dialog.filter,
+                            drafts: &mut dialog.drafts,
+                            catalog: dialog.catalog.as_ref(),
+                            error: dialog.error,
+                        };
+                        ask = module_page(ui, &module, &root, page, &mut open);
                     }
                 });
             });
             ui.add_space(10.0);
             let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            if close && dialog.pending.is_some() {
+                dialog.pending = None;
+                close = false;
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 close |= ui::primary_button(ui, tr!("close")).clicked();
             });
@@ -846,12 +985,116 @@ impl Ide {
         if let Some(path) = open {
             self.open_file(path);
         }
+        if let Some(ask) = ask {
+            self.structure_ask(&ask);
+        }
+        if apply {
+            self.structure_apply();
+        }
+    }
+
+    /// The text of a build file: that of its editor when it is open, else that on disk.
+    fn structure_text(&self, file: &Path) -> Option<String> {
+        let canonical = file.canonicalize().ok();
+        self.documents
+            .iter()
+            .find(|d| d.path.is_some() && d.path == canonical)
+            .map(|d| d.text.clone())
+            .or_else(|| std::fs::read_to_string(file).ok())
+    }
+
+    /// Works out a change of the dialog: its preview, or why it is not made.
+    fn structure_ask(&mut self, ask: &edit::Ask) {
+        let Some(module) =
+            (self.project_structure.as_ref()).and_then(|d| d.modules.get(d.selected).cloned())
+        else {
+            return;
+        };
+        let before = self.structure_text(&module.build_file);
+        let result = match &before {
+            Some(text) => edit::change(&module, &self.root, text, ask),
+            None => Err(edit::Refusal::Unsupported),
+        };
+        let Some(dialog) = self.project_structure.as_mut() else {
+            return;
+        };
+        dialog.error = None;
+        match result {
+            Ok(edit::Outcome::Text(after)) => {
+                dialog.pending = Some(Pending {
+                    lines: edit::preview(before.as_deref().unwrap_or(""), &after),
+                    file: module.build_file,
+                    after,
+                    command: None,
+                });
+            }
+            Ok(edit::Outcome::Command(command)) => {
+                dialog.pending = Some(Pending {
+                    lines: Vec::new(),
+                    file: module.build_file,
+                    after: String::new(),
+                    command: Some(command),
+                });
+            }
+            Err(refusal) => {
+                dialog.error = Some(match refusal {
+                    edit::Refusal::Unchanged => tr!("structure.unchanged"),
+                    edit::Refusal::Inherited => tr!("structure.inherited"),
+                    edit::Refusal::Unsupported => tr!("structure.unsupported"),
+                });
+            }
+        }
+    }
+
+    /// Makes the change of the preview: in the editor of the build file, where it can be
+    /// undone, then saved; or runs its command in a new terminal.
+    fn structure_apply(&mut self) {
+        let Some(pending) = self
+            .project_structure
+            .as_mut()
+            .and_then(|d| d.pending.take())
+        else {
+            return;
+        };
+        if let Some(command) = pending.command {
+            self.project_structure = None;
+            crate::plugins::builtin::Host::run_in_new_terminal(self, command);
+            return;
+        }
+        self.open_file(pending.file.clone());
+        let canonical = pending.file.canonicalize().unwrap_or(pending.file.clone());
+        let index = self
+            .documents
+            .iter()
+            .position(|d| d.path.as_ref() == Some(&canonical));
+        let saved = match index {
+            Some(index) => {
+                let doc = &mut self.documents[index];
+                doc.view.replace_text(&mut doc.text, &pending.after);
+                self.save_document(index, false)
+            }
+            None => std::fs::write(&pending.file, &pending.after).is_ok(),
+        };
+        let name = pending
+            .file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.status = if saved {
+            trf!("structure.changed", file = name)
+        } else {
+            trf!("structure.not_saved", file = name)
+        };
+        let root = self.root.clone();
+        if let Some(dialog) = self.project_structure.as_mut() {
+            dialog.loading = Some(load(root));
+        }
     }
 }
 
 fn module_list(ui: &mut egui::Ui, dialog: &mut Dialog, root: &Path) {
     let t = ui::theme(ui.ctx());
-    if dialog.loading.is_some() {
+    if dialog.loading.is_some() && dialog.modules.is_empty() {
         ui.horizontal(|ui| {
             ui.add(egui::Spinner::new().size(12.0));
             ui.label(RichText::new(tr!("structure.loading")).color(t.text_secondary));
@@ -903,22 +1146,106 @@ fn module_list(ui: &mut egui::Ui, dialog: &mut Dialog, root: &Path) {
                 if response
                     .on_hover_text(format!("{} · {}", module.system.name(), rel))
                     .clicked()
+                    && dialog.pending.is_none()
                 {
                     dialog.selected = index;
                     dialog.filter.clear();
+                    dialog.error = None;
                 }
             }
         });
+}
+
+/// The preview of a change: the lines of the build file that change, or the command.
+fn preview(ui: &mut egui::Ui, pending: &Pending, root: &Path) -> (bool, bool) {
+    let t = ui::theme(ui.ctx());
+    let rel = pending
+        .file
+        .strip_prefix(root)
+        .unwrap_or(&pending.file)
+        .to_string_lossy()
+        .replace('\\', "/");
+    match &pending.command {
+        Some(_) => ui::section(ui, tr!("structure.command_preview")),
+        None => ui::section(ui, &trf!("structure.changes_to", file = rel)),
+    }
+    egui::ScrollArea::both()
+        .id_salt("structure_preview")
+        .max_height(HEIGHT - 70.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if let Some(command) = &pending.command {
+                ui.label(RichText::new(command).monospace());
+            }
+            for (kind, line) in &pending.lines {
+                let color = match kind {
+                    '+' => t.added,
+                    '-' => t.deleted,
+                    _ => t.text_secondary,
+                };
+                let text = match kind {
+                    '…' => "⋯".to_string(),
+                    _ => format!("{kind} {line}"),
+                };
+                ui.label(RichText::new(text).monospace().color(color));
+            }
+        });
+    ui.add_space(8.0);
+    let mut ok = false;
+    let mut cancel = false;
+    ui.horizontal(|ui| {
+        let label = match pending.command {
+            Some(_) => tr!("structure.run_command"),
+            None => tr!("apply"),
+        };
+        ok = ui::primary_button(ui, label).clicked();
+        cancel = ui::button(ui, tr!("cancel")).clicked();
+    });
+    (ok, cancel)
+}
+
+/// What the page of a module edits.
+struct Page<'a> {
+    filter: &'a mut String,
+    drafts: &'a mut Drafts,
+    catalog: Option<&'a gradle::catalog::Catalog>,
+    error: Option<&'static str>,
+}
+
+/// A field of the page with the button that asks for its change.
+fn field_with_button(
+    ui: &mut egui::Ui,
+    value: &mut String,
+    hint: &str,
+    width: f32,
+    button: &str,
+) -> bool {
+    let response = ui.add(
+        egui::TextEdit::singleline(value)
+            .hint_text(hint)
+            .desired_width(width),
+    );
+    let entered = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    ui::button(ui, button).clicked() || entered
 }
 
 fn module_page(
     ui: &mut egui::Ui,
     module: &Module,
     root: &Path,
-    filter: &mut String,
+    page: Page,
     open: &mut Option<PathBuf>,
-) {
+) -> Option<edit::Ask> {
+    let Page {
+        filter,
+        drafts,
+        catalog,
+        error,
+    } = page;
     let t = ui::theme(ui.ctx());
+    let system = module.system;
+    let mut ask = None;
     let unknown = || RichText::new(tr!("structure.not_set")).color(t.text_secondary);
     egui::Grid::new("structure_module")
         .num_columns(2)
@@ -928,7 +1255,7 @@ fn module_page(
             ui.label(RichText::new(&module.name).font(ui::semibold(13.0)));
             ui.end_row();
             ui.label(RichText::new(tr!("structure.build_system")).color(t.text_secondary));
-            ui.label(module.system.name());
+            ui.label(system.name());
             ui.end_row();
             ui.label(RichText::new(tr!("structure.folder")).color(t.text_secondary));
             ui.label(module.rel(root));
@@ -949,23 +1276,59 @@ fn module_page(
             });
             ui.end_row();
             ui.label(RichText::new(tr!("structure.sdk")).color(t.text_secondary));
-            match &module.sdk {
-                Some(sdk) => ui.label(sdk),
-                None => ui.label(unknown()),
-            };
+            if edit::sdk_editable(system) {
+                ui.horizontal(|ui| {
+                    let (hint, tip) = match system {
+                        System::Cargo => ("1.85", "rust-version"),
+                        _ => (">=20", "engines.node"),
+                    };
+                    if field_with_button(ui, &mut drafts.sdk, hint, 140.0, tr!("apply")) {
+                        ask = Some(edit::Ask::Sdk(drafts.sdk.clone()));
+                    }
+                    if let Some(sdk) = &module.sdk {
+                        ui.label(RichText::new(sdk).color(t.text_secondary));
+                    }
+                    ui.label(RichText::new(tip).small().color(t.text_secondary));
+                });
+            } else {
+                match &module.sdk {
+                    Some(sdk) => ui.label(sdk),
+                    None => ui.label(unknown()),
+                };
+            }
             ui.end_row();
-            let level = if module.system == System::Cargo {
+            let level = if system == System::Cargo {
                 tr!("structure.edition")
             } else {
                 tr!("structure.language_level")
             };
             ui.label(RichText::new(level).color(t.text_secondary));
-            match &module.level {
-                Some(level) => ui.label(level),
-                None => ui.label(unknown()),
-            };
+            if edit::level_editable(system) {
+                ui.horizontal(|ui| {
+                    let hint = if system == System::Cargo {
+                        "2024"
+                    } else {
+                        "21"
+                    };
+                    if field_with_button(ui, &mut drafts.level, hint, 140.0, tr!("apply")) {
+                        ask = Some(edit::Ask::Level(drafts.level.clone()));
+                    }
+                    if module.level.is_none() {
+                        ui.label(unknown());
+                    }
+                });
+            } else {
+                match &module.level {
+                    Some(level) => ui.label(level),
+                    None => ui.label(unknown()),
+                };
+            }
             ui.end_row();
         });
+    if let Some(error) = error {
+        ui.add_space(4.0);
+        ui.label(RichText::new(error).color(t.error));
+    }
     ui.add_space(10.0);
     ui::section(ui, tr!("structure.folders"));
     if module.folders.is_empty() {
@@ -978,6 +1341,28 @@ fn module_page(
             ui.label(RichText::new(kind.label()).color(t.text_secondary));
         });
     }
+    if edit::folders_editable(system) {
+        ui.horizontal(|ui| {
+            let button = if system == System::Maven {
+                tr!("structure.set_folder")
+            } else {
+                tr!("structure.add_folder")
+            };
+            let hint = if drafts.folder_test {
+                "src/test/java"
+            } else {
+                "src/main/java"
+            };
+            let asked = field_with_button(ui, &mut drafts.folder, hint, 200.0, button);
+            ui::checkbox(ui, &mut drafts.folder_test, tr!("structure.tests"));
+            if asked {
+                ask = Some(edit::Ask::Folder {
+                    test: drafts.folder_test,
+                    rel: drafts.folder.clone(),
+                });
+            }
+        });
+    }
     ui.add_space(10.0);
     ui.horizontal(|ui| {
         ui::section(ui, tr!("structure.libraries"));
@@ -987,9 +1372,45 @@ fn module_page(
                 .color(t.text_secondary),
         );
     });
+    ui.horizontal(|ui| {
+        let hint = match system {
+            System::Maven | System::Gradle => tr!("structure.coordinates_hint"),
+            System::Cargo | System::Node => tr!("structure.package_hint"),
+        };
+        ui.add(
+            egui::TextEdit::singleline(&mut drafts.notation)
+                .hint_text(hint)
+                .desired_width(230.0),
+        );
+        ui.add(
+            egui::TextEdit::singleline(&mut drafts.version)
+                .hint_text(tr!("structure.version"))
+                .desired_width(80.0),
+        );
+        egui::ComboBox::from_id_salt("structure_scope")
+            .selected_text(drafts.scope.as_str())
+            .width(140.0)
+            .show_ui(ui, |ui| {
+                for scope in edit::scopes(system) {
+                    ui.selectable_value(&mut drafts.scope, scope.to_string(), *scope);
+                }
+            });
+        if ui::button(ui, tr!("structure.add_dependency")).clicked() {
+            ask = Some(edit::Ask::Add {
+                notation: drafts.notation.clone(),
+                version: drafts.version.clone(),
+                scope: drafts.scope.clone(),
+            });
+        }
+    });
+    if system == System::Gradle
+        && let Some(catalog) = catalog
+    {
+        catalog_section(ui, catalog);
+    }
     if module.libraries.is_empty() {
         ui.label(RichText::new(tr!("structure.no_libraries")).color(t.text_secondary));
-        return;
+        return ask;
     }
     ui::search_field(
         ui,
@@ -1007,10 +1428,11 @@ fn module_page(
                 if !query.is_empty()
                     && !library.name.to_lowercase().contains(&query)
                     && !library.version.to_lowercase().contains(&query)
+                    && !library.declared.to_lowercase().contains(&query)
                 {
                     continue;
                 }
-                let (rect, _) = ui::row(ui, false);
+                let (rect, response) = ui::row(ui, false);
                 let end = ui::paint_text(
                     ui,
                     rect,
@@ -1019,11 +1441,12 @@ fn module_page(
                     t.text,
                     FontId::proportional(13.0),
                 );
-                let detail = match (library.version.is_empty(), library.scope.is_empty()) {
-                    (true, _) => library.scope.clone(),
-                    (false, true) => library.version.clone(),
-                    (false, false) => format!("{} · {}", library.version, library.scope),
-                };
+                let detail = [&library.version, &library.scope, &library.declared]
+                    .iter()
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
                 ui::paint_text(
                     ui,
                     rect,
@@ -1032,7 +1455,60 @@ fn module_page(
                     t.text_secondary,
                     FontId::proportional(12.0),
                 );
+                response.context_menu(|ui| {
+                    ui::menu_begin(ui);
+                    if ui::menu_item(ui, None, tr!("structure.remove_dependency"), None, true)
+                        .clicked()
+                    {
+                        ask = Some(edit::Ask::Remove(library.clone()));
+                        ui.close();
+                    }
+                });
             }
+        });
+    ask
+}
+
+/// The version catalog of the build, folded: its libraries, bundles, plugins and versions.
+fn catalog_section(ui: &mut egui::Ui, catalog: &gradle::catalog::Catalog) {
+    use gradle::catalog::accessor;
+    let t = ui::theme(ui.ctx());
+    egui::CollapsingHeader::new(tr!("structure.version_catalog"))
+        .id_salt("structure_catalog")
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("structure_catalog_rows")
+                .max_height(120.0)
+                .show(ui, |ui| {
+                    let row = |ui: &mut egui::Ui, name: String, detail: String| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(name).monospace());
+                            ui.label(RichText::new(detail).color(t.text_secondary));
+                        });
+                    };
+                    for entry in &catalog.libraries {
+                        let name = format!("libs.{}", accessor(&entry.alias));
+                        row(ui, name, format!("{} {}", entry.module, entry.version));
+                    }
+                    for (alias, members) in &catalog.bundles {
+                        row(
+                            ui,
+                            format!("libs.bundles.{}", accessor(alias)),
+                            members.join(", "),
+                        );
+                    }
+                    for entry in &catalog.plugins {
+                        let name = format!("libs.plugins.{}", accessor(&entry.alias));
+                        row(ui, name, format!("{} {}", entry.module, entry.version));
+                    }
+                    for (alias, version) in &catalog.versions {
+                        row(
+                            ui,
+                            format!("libs.versions.{}", accessor(alias)),
+                            version.clone(),
+                        );
+                    }
+                });
         });
 }
 

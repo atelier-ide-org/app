@@ -78,7 +78,8 @@ fn maven_modules_follow_the_pom_tree() {
         [Library {
             name: "org.junit:junit".into(),
             version: "5".into(),
-            scope: "test".into()
+            scope: "test".into(),
+            declared: String::new()
         }]
     );
     assert_eq!(modules[2].build_file, root.join("web/pom.xml"));
@@ -298,4 +299,69 @@ fn every_build_of_the_demo_project() {
     let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("test/fixtures/demo");
     let systems: HashSet<&str> = modules(&demo).iter().map(|m| m.system.name()).collect();
     assert!(!systems.is_empty());
+}
+
+#[test]
+fn the_libraries_of_the_version_catalog_are_resolved() {
+    let root = scratch("catalog");
+    write(
+        &root,
+        "settings.gradle.kts",
+        "rootProject.name = \"shop\"\n",
+    );
+    write(
+        &root,
+        "gradle/libs.versions.toml",
+        "[versions]\njava = \"21\"\ngroovy = \"3.0.5\"\n\n[libraries]\n\
+         groovy-core = { module = \"org.codehaus.groovy:groovy\", version.ref = \"groovy\" }\n\
+         groovy-json = { module = \"org.codehaus.groovy:groovy-json\", version.ref = \"groovy\" }\n\
+         guava = \"com.google.guava:guava:33.0.0-jre\"\n\n\
+         [bundles]\ngroovy = [\"groovy-core\", \"groovy-json\"]\n",
+    );
+    write(
+        &root,
+        "build.gradle.kts",
+        "java { toolchain { languageVersion = JavaLanguageVersion.of(libs.versions.java.get()) } }\n\
+         dependencies {\n    implementation(libs.guava)\n    testImplementation(libs.bundles.groovy)\n    \
+         runtimeOnly(libs.unknown)\n}\n",
+    );
+    let modules = gradle_modules(&root);
+    assert_eq!(modules[0].sdk.as_deref(), Some("Java 21"));
+    let shown: Vec<(&str, &str, &str, &str)> = modules[0]
+        .libraries
+        .iter()
+        .map(|l| {
+            (
+                l.name.as_str(),
+                l.version.as_str(),
+                l.scope.as_str(),
+                l.declared.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                "com.google.guava:guava",
+                "33.0.0-jre",
+                "implementation",
+                "libs.guava"
+            ),
+            (
+                "org.codehaus.groovy:groovy",
+                "3.0.5",
+                "testImplementation",
+                "libs.bundles.groovy"
+            ),
+            (
+                "org.codehaus.groovy:groovy-json",
+                "3.0.5",
+                "testImplementation",
+                "libs.bundles.groovy"
+            ),
+            ("libs.unknown", "", "runtimeOnly", ""),
+        ]
+    );
+    let _ = fs::remove_dir_all(&root);
 }

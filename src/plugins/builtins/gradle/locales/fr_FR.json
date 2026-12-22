@@ -1,6 +1,10 @@
 {
   "gradle.cannot_load_dependencies": "Les dépendances n'ont pas pu être chargées : {e}",
   "gradle.cannot_load_tasks": "Les tâches n'ont pas pu être chargées : {e}",
+  "gradle.catalog_bundles": "Groupes (bundles)",
+  "gradle.catalog_libraries": "Bibliothèques",
+  "gradle.catalog_plugins": "Plugins",
+  "gradle.catalog_versions": "Versions",
   "gradle.command_reload": "Gradle : recharger le projet",
   "gradle.command_window": "Gradle : fenêtre Gradle",
   "gradle.copy_coordinates": "Copier les coordonnées",
@@ -28,5 +32,6 @@
   "gradle.show_dependencies": "Afficher les dépendances",
   "gradle.task_hint": "clean build, :app:run… puis Entrée",
   "gradle.tasks": "Tâches",
-  "gradle.title": "Gradle"
+  "gradle.title": "Gradle",
+  "gradle.version_catalog": "Catalogue de versions"
 }
