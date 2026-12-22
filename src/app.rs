@@ -267,6 +267,9 @@ struct Settings {
     stripes: stripe::Layout,
     /// The shortcuts the user changed in Settings > Keymap.
     keymap: crate::keymap::Overrides,
+    /// The AI assistant: its providers and the model of each use (Settings > Tools > AI
+    /// Assistant). Their API keys are in the credential store of the system, not here.
+    ai: crate::features::ai::settings::Settings,
 }
 
 impl Settings {
@@ -8954,6 +8957,7 @@ impl eframe::App for Ide {
         // Read by the checks in the background; cheap to set at each frame.
         crate::spelling::set_check_names(!self.settings.spellcheck_names_off);
         crate::languages::json::store::set_enabled(!self.settings.remote_schemas_off);
+        crate::features::ai::settings::publish(&self.settings.ai);
         self.track_recent_files();
         self.update_window_title(ctx);
         self.follow_themes(ctx);

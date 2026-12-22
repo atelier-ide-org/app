@@ -9,6 +9,14 @@
 
 use std::sync::mpsc::Receiver;
 
+pub mod keys;
+pub mod providers;
+pub mod settings;
+
+// Conveniences for the chat, the completion and the actions, which may not all use them.
+#[allow(unused_imports)]
+pub use settings::models_for;
+
 /// What a provider speaks: its HTTP API.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -84,7 +92,11 @@ pub enum Event {
     /// A piece of the answer's text.
     Text(String),
     /// The answer is complete. `stop` is the provider's reason, as it gave it.
-    Done { stop: Option<String>, input_tokens: u64, output_tokens: u64 },
+    Done {
+        stop: Option<String>,
+        input_tokens: u64,
+        output_tokens: u64,
+    },
     /// The request failed; the text is shown to the user.
     Error(String),
 }
@@ -106,31 +118,82 @@ pub trait Provider: Send + Sync {
 
     /// Completes the code between `prefix` and `suffix` (fill in the middle), for the inline
     /// completion. Providers without a fill-in-the-middle API answer through a chat prompt.
-    fn complete(&self, model: &str, prefix: &str, suffix: &str, language: &str)
-    -> Result<String, String>;
+    fn complete(
+        &self,
+        model: &str,
+        prefix: &str,
+        suffix: &str,
+        language: &str,
+    ) -> Result<String, String>;
 }
 
 /// The provider for `config`, with its API key when it needs one.
 pub fn provider(config: &ProviderConfig, key: Option<String>) -> Box<dyn Provider> {
-    let _ = (config, key);
-    todo!("the providers")
+    use providers::openai::{Dialect, OpenAi};
+    let base = providers::base_url(config);
+    let key = key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+    match config.kind {
+        ProviderKind::Anthropic => Box::new(providers::anthropic::Anthropic { base, key }),
+        ProviderKind::OpenAi => Box::new(OpenAi {
+            base,
+            key,
+            dialect: Dialect::OPENAI,
+        }),
+        ProviderKind::OpenAiCompatible => Box::new(OpenAi {
+            base,
+            key,
+            dialect: Dialect::COMPATIBLE,
+        }),
+        ProviderKind::Gemini => Box::new(providers::gemini::Gemini { base, key }),
+        ProviderKind::Mistral => Box::new(providers::mistral::Mistral::new(base, key)),
+        ProviderKind::Ollama => Box::new(providers::ollama::Ollama { base }),
+    }
 }
 
 /// The providers the user set up, in their order.
 pub fn providers() -> Vec<ProviderConfig> {
-    todo!("the AI settings")
+    settings::current().providers.clone()
 }
 
-/// The provider and model chosen for `what`, when the assistant is set up for it.
+/// The provider and model chosen for `what`, when the assistant is set up for it. The commit
+/// messages and the actions without a choice of their own take the chat's; the completion
+/// without one takes the chat's provider with the completion model of its kind. None when the
+/// assistant is off, or for [`Use::Completion`] when the inline completion is off.
 pub fn for_use(what: Use) -> Option<(ProviderConfig, String)> {
-    let _ = what;
-    todo!("the AI settings")
+    settings::current().resolve(what)
 }
 
-/// The API key of the provider `id`, from the system's credential store.
+/// Whether the assistant is on (its master switch) and has a provider.
+#[allow(dead_code)]
+pub fn enabled() -> bool {
+    settings::current().enabled()
+}
+
+/// Whether the inline completion is on (and the assistant set up for it).
+#[allow(dead_code)]
+pub fn inline_completion() -> bool {
+    for_use(Use::Completion).is_some()
+}
+
+/// How long typing pauses before the inline completion asks for a suggestion.
+#[allow(dead_code)]
+pub fn completion_delay() -> std::time::Duration {
+    std::time::Duration::from_millis(settings::current().completion_delay_ms.clamp(50, 3000))
+}
+
+/// The API key of the provider `id`, from the system's credential store; else, when none is
+/// saved, from the environment variable of its kind (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+/// `GEMINI_API_KEY`, `MISTRAL_API_KEY`).
 pub fn api_key(id: &str) -> Option<String> {
-    let _ = id;
-    todo!("the credential store")
+    let kind = settings::current().provider(id).map(|p| p.kind);
+    keys::resolve(kind, keys::stored(id), &keys::env)
+}
+
+/// Saves the API key of the provider `id` in the system's credential store, or removes it with
+/// None. The error is the store's, without the key.
+#[allow(dead_code)]
+pub fn set_api_key(id: &str, key: Option<&str>) -> Result<(), String> {
+    keys::set(id, key)
 }
 
 /// Runs `request` with the provider of `config` on a thread of its own. The receiver gets its
@@ -138,7 +201,10 @@ pub fn api_key(id: &str) -> Option<String> {
 pub fn spawn_chat(
     config: &ProviderConfig,
     request: ChatRequest,
-) -> (Receiver<Event>, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+) -> (
+    Receiver<Event>,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
     let (tx, rx) = std::sync::mpsc::channel();
     let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flag = cancelled.clone();

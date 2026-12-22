@@ -80,3 +80,24 @@ fn the_themes_of_the_user_travel_with_the_settings() {
 fn another_file_is_refused() {
     assert!(apply(&json!({"theme": 1}), &mut json!({})).is_err());
 }
+
+#[test]
+fn a_bundle_has_the_ai_providers_but_never_a_key() {
+    use crate::features::ai::{ProviderKind, settings};
+    let mut ai = settings::Settings::default();
+    ai.add(ProviderKind::Anthropic);
+    let mut draft = settings::Draft::of(&ai);
+    draft
+        .keys
+        .0
+        .insert("anthropic".into(), "sk-ant-never-exported".into());
+    let mut ide = super::super::Settings::default();
+    ide.ai = draft.settings.clone();
+    let bundle = bundle(&serde_json::to_value(&ide).unwrap(), "[]", "");
+    assert_eq!(
+        bundle["settings"]["ai"]["providers"][0]["kind"],
+        "anthropic"
+    );
+    assert_eq!(bundle["settings"]["ai"]["chat"]["provider"], "anthropic");
+    assert!(!bundle.to_string().contains("sk-ant-never-exported"));
+}
