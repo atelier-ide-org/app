@@ -4987,7 +4987,23 @@ impl Ide {
             vcs.unwrap_or(if library { t.text_secondary } else { t.text })
         };
         let font = FontId::proportional(13.0);
-        let end = ui::paint_text(ui, rect, x, &name, color, font);
+        let mut end = ui::paint_text(ui, rect, x, &name, color, font);
+        // A word of a plugin after the name (the coverage of a file or a folder).
+        if let Some((label, color)) = self
+            .builtins
+            .iter()
+            .filter(|p| self.builtin_enabled(p.id()))
+            .find_map(|p| p.tree_label(path))
+        {
+            end = ui::paint_text(
+                ui,
+                rect,
+                end + 8.0,
+                &label,
+                color,
+                FontId::proportional(12.0),
+            );
+        }
         if let Some(mark) = &folder_mark {
             ui::paint_text(
                 ui,
@@ -8342,8 +8358,29 @@ impl Host for Ide {
         self.documents.push(project::Document::diff(tab));
         self.active = self.documents.len() - 1;
     }
+    fn open_text(&mut self, title: String, text: String, extension: &str) {
+        let doc = project::Document::virtual_text(title, text, extension);
+        // The same title comes back to its tab, with the new text.
+        match self
+            .documents
+            .iter()
+            .position(|d| d.path.is_none() && d.caption.is_some() && d.caption == doc.caption)
+        {
+            Some(i) => {
+                self.documents[i] = doc;
+                self.active = i;
+            }
+            None => {
+                self.documents.push(doc);
+                self.active = self.documents.len() - 1;
+            }
+        }
+    }
     fn run_configuration(&mut self, name: String, command: String) {
         self.run_temporary(&name, &command);
+    }
+    fn run_console(&mut self, name: String, command: String) {
+        self.run_config(&run_configs::RunConfig::new(name, command));
     }
     fn run_in_new_terminal(&mut self, command: String) {
         self.set_terminal(true);
@@ -8507,6 +8544,15 @@ impl Host for Ide {
             language: doc.language.clone(),
         };
         Some(self.languages.symbols(&reference, &doc.text))
+    }
+    fn insert_text(&mut self, text: &str) {
+        if let Some(doc) = self.documents.get_mut(self.active)
+            && !doc.read_only
+            && doc.diff.is_none()
+        {
+            let range = doc.view.selection();
+            doc.view.replace_range(&mut doc.text, range, text);
+        }
     }
     fn select_in_editor(&mut self, range: std::ops::Range<usize>) {
         if let Some(doc) = self.documents.get_mut(self.active) {
