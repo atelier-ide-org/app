@@ -30,12 +30,14 @@ pub(super) enum Page {
     Rust,
     Build,
     RunTools,
+    Tools,
+    AiAssistant,
     Sync,
 }
 
 impl Page {
     /// The tree, in the order it is shown: each page and the group it belongs to.
-    pub(super) const TREE: [(Page, Option<Page>); 16] = [
+    pub(super) const TREE: [(Page, Option<Page>); 18] = [
         (Page::AppearanceBehavior, None),
         (Page::Appearance, Some(Page::AppearanceBehavior)),
         (Page::Fonts, Some(Page::AppearanceBehavior)),
@@ -51,6 +53,8 @@ impl Page {
         (Page::Rust, Some(Page::Languages)),
         (Page::Build, None),
         (Page::RunTools, Some(Page::Build)),
+        (Page::Tools, None),
+        (Page::AiAssistant, Some(Page::Tools)),
         (Page::Sync, None),
     ];
 
@@ -71,6 +75,8 @@ impl Page {
             Page::Rust => tr!("rust"),
             Page::Build => tr!("build_execution_deployment"),
             Page::RunTools => tr!("run_tools"),
+            Page::Tools => tr!("ai.tools"),
+            Page::AiAssistant => tr!("ai.assistant"),
             Page::Sync => tr!("settings_sync"),
         }
     }
@@ -142,6 +148,18 @@ impl Page {
             Page::Rust => vec!["rust-analyzer", "cargo", tr!("language_server")],
             Page::RunTools => vec!["cargo", "python", "java", "node", "tsx", "F5"],
             Page::Todo => vec!["FIXME", tr!("todo.patterns")],
+            Page::AiAssistant => vec![
+                "AI",
+                "Anthropic",
+                "Claude",
+                "OpenAI",
+                "Gemini",
+                "Mistral",
+                "Ollama",
+                "OpenRouter",
+                tr!("ai.inline_completion"),
+                tr!("ai.api_key"),
+            ],
             Page::LiveTemplates => vec![
                 tr!("live_templates"),
                 tr!("postfix_templates"),
@@ -192,6 +210,8 @@ pub(super) struct Draft {
     pub disabled_builtins: BTreeSet<String>,
     pub enabled_plugins: BTreeSet<String>,
     pub keymap: keymap::Overrides,
+    /// The AI assistant, and the API keys typed and not applied yet.
+    pub ai: crate::features::ai::settings::Draft,
 }
 
 impl Draft {
@@ -218,6 +238,7 @@ impl Draft {
             disabled_builtins: settings.disabled_builtins.clone(),
             enabled_plugins: settings.enabled_plugins.clone(),
             keymap: settings.keymap.clone(),
+            ai: crate::features::ai::settings::Draft::of(&settings.ai),
         }
     }
 
@@ -242,6 +263,7 @@ impl Draft {
             }
             Page::LiveTemplates => self.templates != other.templates,
             Page::Todo => self.todo_patterns != other.todo_patterns,
+            Page::AiAssistant => self.ai != other.ai,
             Page::Fonts => self.font_size != other.font_size || self.fonts != other.fonts,
             Page::Plugins => {
                 self.disabled_builtins != other.disabled_builtins
@@ -272,6 +294,7 @@ impl Draft {
             }
             Page::LiveTemplates => self.templates = other.templates.clone(),
             Page::Todo => self.todo_patterns = other.todo_patterns.clone(),
+            Page::AiAssistant => self.ai = other.ai.clone(),
             Page::Fonts => {
                 self.font_size = other.font_size;
                 self.fonts = other.fonts.clone();
@@ -392,6 +415,13 @@ impl Ide {
 
     /// Makes the draft the settings.
     pub(super) fn apply_settings(&mut self, ctx: &egui::Context) {
+        // The keys typed go to the credential store, never to the settings.
+        if let Err(e) = crate::features::ai::settings::apply_keys(
+            &mut self.settings_draft.ai,
+            &self.settings_original.ai.settings,
+        ) {
+            self.status = trf!("error_detail", e = e);
+        }
         let draft = self.settings_draft.clone();
         let original = self.settings_original.clone();
         if draft.theme != original.theme
@@ -414,6 +444,8 @@ impl Ide {
         self.settings.remote_schemas_off = draft.remote_schemas_off;
         self.settings.keymap = draft.keymap.clone();
         keymap::set(&draft.keymap);
+        self.settings.ai = draft.ai.settings.clone();
+        crate::features::ai::settings::publish(&self.settings.ai);
         if draft.templates != original.templates
             && let Err(e) = crate::languages::templates::save(&draft.templates)
         {
@@ -1005,7 +1037,11 @@ impl Ide {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 match page {
-                    Page::AppearanceBehavior | Page::Editor | Page::Languages | Page::Build => {
+                    Page::AppearanceBehavior
+                    | Page::Editor
+                    | Page::Languages
+                    | Page::Build
+                    | Page::Tools => {
                         // A group lists its pages, as links.
                         for sub in page.children() {
                             if ui.link(sub.title()).clicked() {
@@ -1150,6 +1186,9 @@ impl Ide {
                     }
                     Page::Fonts => self.fonts_page(ui, t),
                     Page::Sync => self.sync_page(ui, t),
+                    Page::AiAssistant => {
+                        crate::features::ai::settings::page::show(ui, &mut self.settings_draft.ai)
+                    }
                     Page::LiveTemplates => self.templates_page(ui, t),
                     Page::Todo => crate::features::todo::patterns::settings_page(
                         ui,

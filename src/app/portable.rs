@@ -15,7 +15,7 @@ use std::{fs, path::Path, time::SystemTime};
 
 /// The options that go in a bundle. Which plugins are on is not one of them: each project keeps
 /// it, in `.atelier/config.json`.
-pub const KEYS: [&str; 19] = [
+pub const KEYS: [&str; 20] = [
     "theme",
     "theme_name",
     "theme_follow_system",
@@ -35,6 +35,9 @@ pub const KEYS: [&str; 19] = [
     "fonts",
     "language",
     "keymap",
+    // The providers of the AI assistant and the model of each use; never their keys, which
+    // are in the credential store of the system and not in the settings.
+    "ai",
 ];
 
 /// The name of the bundle in the sync folder.
