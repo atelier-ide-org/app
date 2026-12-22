@@ -15,6 +15,9 @@ Le plugin intégré Git utilise la commande `git` installée (2.26 ou plus réce
 - Options **Modifier le dernier commit** (amend) et **Sign-off**, **Commit** et **Commit et pousser…**.
 - Menu contextuel : diff, ouvrir, historique, annuler les modifications, ajouter à Git ou au `.gitignore`, copier le chemin.
 - Onglet **Stash** : mettre de côté, appliquer, restaurer, supprimer, et voir les fichiers d'un stash.
+- **Listes de modifications** : les modifications sont rangées dans des listes nommées ; une nouvelle modification va dans la liste active, et seuls ses fichiers sont cochés au départ. Un fichier change de liste par glisser-déposer ou avec **Déplacer vers une autre liste de modifications…** (**F6**) ; le menu d'une liste la crée, la renomme, la supprime ou la rend active. Les listes sont gardées dans `.atelier/changelists.json`.
+- **Remiser les modifications…** les met de côté dans un patch de `.atelier/shelf` et les retire de la copie de travail ; l'onglet **Remise** les liste, **Reprendre de la remise** les applique à nouveau par une fusion à trois voies qui signale les conflits.
+- **Commit partiel** : les modifications du fichier sélectionné ont leurs cases sous la liste, et chaque modification du diff du fichier aussi ; les deux restent synchronisées.
 
 ## Fenêtre Git
 

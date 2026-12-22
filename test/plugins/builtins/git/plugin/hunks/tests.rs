@@ -63,7 +63,7 @@ fn only_the_hunks_checked_are_committed() {
     t.repo.run(&["add", "staged.txt"]).unwrap();
     let mut plugin = plugin(&t);
     plugin.set_included(&change(&plugin, "staged.txt"), false);
-    let hunks = read_hunks(&t.repo, "a.txt");
+    let hunks = read_hunks_from(&t.repo, "a.txt", "a.txt");
     assert_eq!(hunks.len(), 2);
     let a = change(&plugin, "a.txt");
     plugin.set_hunk(&a, &hunks, hunks[1].key(), false);
@@ -104,7 +104,7 @@ fn a_file_deleted_and_a_partial_file_go_in_one_commit() {
     t.write("a.txt", NOW);
     std::fs::remove_file(t.repo.abs("gone.txt")).unwrap();
     let mut plugin = plugin(&t);
-    let hunks = read_hunks(&t.repo, "a.txt");
+    let hunks = read_hunks_from(&t.repo, "a.txt", "a.txt");
     let a = change(&plugin, "a.txt");
     plugin.set_hunk(&a, &hunks, hunks[0].key(), false);
     commit(&mut plugin, &t, "gone and part of a");
@@ -122,7 +122,7 @@ fn unchecking_every_hunk_leaves_the_file_out() {
     t.commit_all("init");
     t.write("a.txt", NOW);
     let mut plugin = plugin(&t);
-    let hunks = read_hunks(&t.repo, "a.txt");
+    let hunks = read_hunks_from(&t.repo, "a.txt", "a.txt");
     let a = change(&plugin, "a.txt");
     for hunk in &hunks {
         plugin.set_hunk(&a, &hunks, hunk.key(), false);
@@ -135,4 +135,55 @@ fn unchecking_every_hunk_leaves_the_file_out() {
     assert!(plugin.partial("a.txt"));
     commit(&mut plugin, &t, "the second hunk");
     assert_eq!(t.repo.show("HEAD", "a.txt").unwrap(), "1\n2\n3\n4\nfive\n");
+}
+
+#[test]
+fn a_renamed_file_is_committed_in_part() {
+    let t = TempRepo::new("hunks-renamed");
+    t.write("old.txt", HEAD);
+    t.commit_all("init");
+    t.repo.run(&["mv", "old.txt", "new.txt"]).unwrap();
+    t.write("new.txt", NOW);
+    t.repo.run(&["add", "new.txt"]).unwrap();
+    let mut plugin = plugin(&t);
+    let renamed = change(&plugin, "new.txt");
+    assert_eq!(renamed.kind, Kind::Renamed);
+    assert!(hunked(&renamed));
+    let hunks = read_hunks_from(&t.repo, base_of(&renamed), "new.txt");
+    assert_eq!(hunks.len(), 2, "compared with the old name in HEAD");
+    plugin.set_hunk(&renamed, &hunks, hunks[1].key(), false);
+    commit(&mut plugin, &t, "renamed, first hunk");
+    assert_eq!(t.repo.show("HEAD", "new.txt").unwrap(), "1\ntwo\n3\n4\n5\n");
+    assert!(t.repo.show("HEAD", "old.txt").is_none());
+    assert_eq!(std::fs::read_to_string(t.repo.abs("new.txt")).unwrap(), NOW);
+}
+
+#[test]
+fn hunks_clicked_in_a_diff_tab_are_the_ones_of_the_commit_window() {
+    let t = TempRepo::new("hunks-diff-tab");
+    t.write("a.txt", HEAD);
+    t.commit_all("init");
+    t.write("a.txt", NOW);
+    let mut plugin = plugin(&t);
+    let tab = plugin.checks.clone();
+    let hunks = read_hunks_from(&t.repo, "a.txt", "a.txt");
+    let keys: Vec<String> = hunks.iter().map(Hunk::key).collect();
+    plugin.sync_checks();
+    assert_eq!(tab.checked("a.txt", &keys[0]), Some(true));
+    tab.toggle(Toggle {
+        path: "a.txt".into(),
+        key: keys[1].clone(),
+        on: false,
+        keys: keys.clone(),
+    });
+    plugin.sync_checks();
+    assert!(plugin.partial("a.txt"), "the Commit tool window sees it");
+    assert_eq!(tab.checked("a.txt", &keys[1]), Some(false));
+    assert_eq!(tab.checked("a.txt", &keys[0]), Some(true));
+    // Unchecked in the Commit tool window: the tab sees it.
+    let a = change(&plugin, "a.txt");
+    plugin.set_included(&a, false);
+    plugin.sync_checks();
+    assert_eq!(tab.checked("a.txt", &keys[0]), Some(false));
+    assert_eq!(tab.checked("b.txt", &keys[0]), None);
 }

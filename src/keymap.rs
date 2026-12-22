@@ -219,6 +219,13 @@ pub const ACTIONS: &[Action] = &[
         "git",
         "git.update",
     ),
+    plugin(
+        "git.move_to_changelist",
+        "git.move_to_another_changelist",
+        "F6",
+        "git",
+        "git.move_to_changelist",
+    ),
 ];
 
 /// Other commands of plugins that run an action already listed: `(plugin, command, action)`.

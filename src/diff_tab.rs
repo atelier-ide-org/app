@@ -5,7 +5,7 @@
 
 use crate::{
     editor::{EditorState, Options},
-    plugins::builtins::git::diff::{self, Row, RowKind},
+    plugins::builtins::git::diff::{self, Hunk, HunkChecks, Row, RowKind, Toggle},
     ui,
 };
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, pos2, vec2};
@@ -33,6 +33,9 @@ pub struct DiffRequest {
     pub right_title: String,
     pub old: String,
     pub new: String,
+    /// The hunks checked for the commit, for a diff of the working copy: a checkbox by each
+    /// change, as in the Commit tool window.
+    pub checks: Option<HunkChecks>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -74,6 +77,8 @@ pub struct DiffTab {
     current: usize,
     /// The side the pointer was last over: the other one follows its scroll.
     leader: Option<bool>,
+    /// The hunks of the file and what is checked for the commit, for a diff of the working copy.
+    checks: Option<(HunkChecks, Vec<Hunk>)>,
 }
 
 /// The unified view: one text of both files, its colors, and the line numbers of each line in
@@ -86,6 +91,8 @@ struct Unified {
     numbers: String,
     /// The lines where a change begins.
     starts: Vec<usize>,
+    /// The number of each line in the old and the new file (1-based), None where it has none.
+    lines: Vec<(Option<usize>, Option<usize>)>,
 }
 
 impl DiffTab {
@@ -93,6 +100,11 @@ impl DiffTab {
         let normalize = |t: &str| t.replace("\r\n", "\n");
         let (old, new) = (normalize(&request.old), normalize(&request.new));
         let binary = old.contains('\0') || new.contains('\0');
+        // The keys of the hunks are the ones the Git plugin reads from the same texts.
+        let checks = request
+            .checks
+            .filter(|_| !binary)
+            .map(|c| (c, diff::hunks(&request.old, &request.new)));
         let language = crate::project::language(std::path::Path::new(&request.path)).to_string();
         let rows = diff::side_by_side(&old, &new, None);
         let side = |text: String| Side {
@@ -117,6 +129,7 @@ impl DiffTab {
             unified: Unified::default(),
             current: 0,
             leader: None,
+            checks,
         };
         let (mut next_old, mut next_new) = (0, 0);
         for (r, row) in rows.iter().enumerate() {
@@ -205,6 +218,11 @@ impl DiffTab {
             unified
                 .numbers
                 .push_str(&format!("{} {}", number(&row.old), number(&row.new)));
+            let at = |side: &Option<(usize, String)>| side.as_ref().map(|(n, _)| *n);
+            unified.lines.push(match row.kind {
+                RowKind::Fold => (None, None),
+                _ => (at(&row.old), at(&row.new)),
+            });
             if let Some(kind) = kind {
                 unified.kinds.push((i, kind));
             }
@@ -322,6 +340,7 @@ impl DiffTab {
             self.unified
                 .view
                 .show(ui, id, &mut self.unified.text, &options);
+            self.unified_checks(ui, t);
             return;
         }
         let area = ui.available_rect_before_wrap();
@@ -371,6 +390,7 @@ impl DiffTab {
             scrolled[i] = output.scrolled;
         }
         self.paint_links(ui, t, band);
+        self.band_checks(ui, t, band);
         // The side under the pointer leads; the other one keeps the same lines across.
         match self.leader {
             Some(true) if scrolled[0] => {
@@ -425,6 +445,76 @@ impl DiffTab {
                         .with_clip_rect(rect)
                         .line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], stroke);
                 }
+            }
+        }
+    }
+
+    /// The checkboxes of the hunks in the band between the two editors, by the first line of
+    /// each change on the right.
+    fn band_checks(&self, ui: &egui::Ui, t: &ui::Theme, band: Rect) {
+        let (Some((_, hunks)), Some(right)) = (&self.checks, self.new.view.text_rect()) else {
+            return;
+        };
+        let places = hunks
+            .iter()
+            .map(|h| {
+                let y = self.new.view.line_y(h.new.start)?;
+                Some(pos2(band.right() - CHECK - 4.0, y + 2.0))
+            })
+            .collect();
+        let clip = Rect::from_min_max(
+            pos2(band.left(), right.top()),
+            pos2(band.right(), right.bottom()),
+        );
+        self.hunk_checks(ui, t, places, clip);
+    }
+
+    /// The checkboxes of the hunks in the unified view, left of the first line of each change.
+    fn unified_checks(&self, ui: &egui::Ui, t: &ui::Theme) {
+        let (Some((_, hunks)), Some(text)) = (&self.checks, self.unified.view.text_rect()) else {
+            return;
+        };
+        let places = hunks
+            .iter()
+            .map(|h| {
+                let line = unified_line(&self.unified, h)?;
+                let y = self.unified.view.line_y(line)?;
+                Some(pos2(text.left() - CHECK - 4.0, y + 2.0))
+            })
+            .collect();
+        let clip = Rect::from_min_max(pos2(text.left() - CHECK - 8.0, text.top()), text.max);
+        self.hunk_checks(ui, t, places, clip);
+    }
+
+    /// A checkbox at the place of each hunk that has one, checked when the hunk goes into the
+    /// commit; a click says so to the Commit tool window.
+    fn hunk_checks(&self, ui: &egui::Ui, t: &ui::Theme, places: Vec<Option<Pos2>>, clip: Rect) {
+        let Some((checks, hunks)) = &self.checks else {
+            return;
+        };
+        let keys: Vec<String> = hunks.iter().map(Hunk::key).collect();
+        let painter = ui.painter().with_clip_rect(clip);
+        for (i, place) in places.into_iter().enumerate() {
+            let Some(place) = place else { continue };
+            let boxed = Rect::from_min_size(place, vec2(CHECK, CHECK));
+            if !clip.contains_rect(boxed) {
+                continue;
+            }
+            let Some(on) = checks.checked(&self.path, &keys[i]) else {
+                return;
+            };
+            let id = egui::Id::unique(("diff_hunk", &self.path, &self.left_title, &keys[i]));
+            let response = ui
+                .interact(boxed.expand(2.0), id, Sense::click())
+                .on_hover_text(tr!("git.hunk_in_commit"));
+            paint_check(&painter, t, boxed, on, response.hovered());
+            if response.clicked() {
+                checks.toggle(Toggle {
+                    path: self.path.clone(),
+                    key: keys[i].clone(),
+                    on: !on,
+                    keys: keys.clone(),
+                });
             }
         }
     }
@@ -563,6 +653,45 @@ fn blocks(rows: &[Row], at: &[(usize, usize)], old_len: usize, new_len: usize) -
     }
     out
 }
+
+/// The line of the unified view where `hunk` begins: its first removed line, or its first added
+/// one.
+fn unified_line(unified: &Unified, hunk: &Hunk) -> Option<usize> {
+    unified.kinds.iter().find_map(|&(line, kind)| {
+        let (old, new) = *unified.lines.get(line)?;
+        let first = match kind {
+            Kind::Deleted => !hunk.old.is_empty() && old == Some(hunk.old.start + 1),
+            Kind::Inserted => hunk.old.is_empty() && new == Some(hunk.new.start + 1),
+            Kind::Changed => false,
+        };
+        first.then_some(line)
+    })
+}
+
+/// A checkbox as IntelliJ draws one: filled with a check mark when on.
+fn paint_check(painter: &egui::Painter, t: &ui::Theme, boxed: Rect, on: bool, hovered: bool) {
+    let radius = t.components.checkbox.radius;
+    if on {
+        let fill = if hovered { t.accent_hover } else { t.accent };
+        painter.rect_filled(boxed, radius, fill);
+        let white = Stroke::new(1.6_f32, Color32::WHITE);
+        let c = boxed.center();
+        painter.line_segment([c + vec2(-3.5, 0.0), c + vec2(-1.0, 2.6)], white);
+        painter.line_segment([c + vec2(-1.0, 2.6), c + vec2(3.7, -2.8)], white);
+    } else {
+        let border = if hovered { t.accent } else { t.border };
+        painter.rect(
+            boxed,
+            radius,
+            t.field,
+            Stroke::new(1.0_f32, border),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+/// The side of the checkbox of a hunk.
+const CHECK: f32 = 14.0;
 
 /// The background of a change and the color of its edges.
 fn block_colors(t: &ui::Theme, kind: Kind) -> (Color32, Color32) {

@@ -18,6 +18,9 @@ The built-in Git plugin uses the installed `git` command (2.26 or newer).
 - **Amend** the last commit and **Sign-off** options, **Commit** and **Commit and Push…**.
 - Context menu: diff, open, history, rollback, add to Git or to `.gitignore`, copy the path.
 - **Stash** tab: stash, apply, pop, drop, and see the files of a stash.
+- **Changelists**: the changes are grouped in named lists; a new change goes to the active list, and only its files are checked at first. Move a file by drag and drop or with **Move to Another Changelist…** (**F6**); create, rename, delete or set active a list from its context menu. The lists are kept in `.atelier/changelists.json`.
+- **Shelve Changes…** puts changes aside as a patch in `.atelier/shelf` and takes them out of the working copy; the **Shelf** tab lists them, **Unshelve** applies them back with a three-way merge that reports the conflicts.
+- **Partial commit**: the hunks of the file selected have checkboxes under the list, and so has each change in the diff of the file; both stay in step.
 
 ## Git window
 

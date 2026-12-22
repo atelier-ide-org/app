@@ -1,10 +1,11 @@
 //! A commit of some of the changes of a file, as IntelliJ's: the Commit tool window lists the
 //! changes (hunks) of the file selected, each with its checkbox, and only the hunks checked go
 //! into the commit. The working tree is not touched: the commit is made from an index of its
-//! own, built from HEAD, the files checked whole and, for the others, the hunks checked.
+//! own, built from HEAD, the files checked whole and, for the others, the hunks checked. The
+//! diff tab of a file of the working copy has the same checkboxes, by each change.
 
 use super::*;
-use crate::plugins::builtins::git::diff::Hunk;
+use crate::plugins::builtins::git::diff::{Hunk, Toggle};
 use crate::ui as kit;
 use egui::{FontId, Id, Margin, RichText, Ui, pos2};
 
@@ -23,16 +24,36 @@ pub(super) struct HunkState {
     pub(super) stale: bool,
 }
 
-/// A file committed in part: its path and the hunks left out.
+/// A file committed in part: its path, the path HEAD has it at (renamed), and the hunks left
+/// out.
 #[derive(Clone, Debug)]
 pub(super) struct PartialFile {
     pub(super) path: String,
+    pub(super) base: Option<String>,
     pub(super) excluded: BTreeSet<String>,
 }
 
-/// The hunks of the working copy of `path` compared with HEAD, none for a binary file.
-fn read_hunks(repo: &Repo, path: &str) -> Vec<Hunk> {
-    let old = repo.show("HEAD", path).unwrap_or_default();
+/// True for a change that can be committed in part: a file modified, renamed or added.
+pub(super) fn hunked(change: &Change) -> bool {
+    match change.kind {
+        Kind::Modified | Kind::Added => change.orig.is_none(),
+        Kind::Renamed => true,
+        _ => false,
+    }
+}
+
+/// The path HEAD has the file of `change` at: its old name when it was renamed.
+pub(super) fn base_of(change: &Change) -> &str {
+    match (&change.kind, &change.orig) {
+        (Kind::Renamed, Some(orig)) => orig,
+        _ => &change.path,
+    }
+}
+
+/// The hunks of the working copy of `path` compared with the file `base` of HEAD (empty when
+/// HEAD has none: one hunk, the whole file), none for a binary file.
+fn read_hunks_from(repo: &Repo, base: &str, path: &str) -> Vec<Hunk> {
+    let old = repo.show("HEAD", base).unwrap_or_default();
     let Ok(new) = std::fs::read(repo.abs(path)) else {
         return Vec::new();
     };
@@ -77,7 +98,8 @@ pub(super) fn commit_partial(
             git.run_with_env(&args, &env, paths(gone))?;
         }
         for file in partial {
-            let old = git.show("HEAD", &file.path).unwrap_or_default();
+            let base = file.base.as_deref().unwrap_or(&file.path);
+            let old = git.show("HEAD", base).unwrap_or_default();
             let new = std::fs::read(git.abs(&file.path))?;
             let new = String::from_utf8_lossy(&new);
             let text = diff::apply(&old, &new, |h| !file.excluded.contains(&h.key()));
@@ -87,7 +109,7 @@ pub(super) fn commit_partial(
                 Some(text.into_bytes()),
             )?;
             let mode = git
-                .read(&["ls-tree", "HEAD", "--", &file.path])
+                .read(&["ls-tree", "HEAD", "--", base])
                 .ok()
                 .and_then(|l| l.split_whitespace().next().map(str::to_string))
                 .unwrap_or_else(|| "100644".into());
@@ -121,12 +143,46 @@ impl GitPlugin {
     pub(super) fn partial_files(&self) -> Vec<PartialFile> {
         self.checked()
             .into_iter()
-            .filter(|c| c.kind == Kind::Modified && c.orig.is_none() && self.partial(&c.path))
+            .filter(|c| hunked(c) && self.partial(&c.path))
             .map(|c| PartialFile {
                 excluded: self.hunks.excluded[&c.path].clone(),
+                base: (base_of(&c) != c.path).then(|| base_of(&c).to_string()),
                 path: c.path,
             })
             .collect()
+    }
+
+    /// Takes the hunks clicked in the diff tabs, and tells them what is checked now.
+    pub(super) fn sync_checks(&mut self) {
+        if !self.checks.shared() {
+            return;
+        }
+        for Toggle {
+            path,
+            key,
+            on,
+            keys,
+        } in self.checks.take_toggled()
+        {
+            let change = self.snap.changes.iter().find(|c| c.path == path).cloned();
+            if let Some(change) = change.filter(hunked) {
+                self.set_hunk_keys(&change, &keys, key, on);
+            }
+        }
+        let files = self
+            .snap
+            .changes
+            .iter()
+            .filter(|c| hunked(c))
+            .map(|c| {
+                let excluded = self.hunks.excluded.get(&c.path).cloned();
+                (
+                    c.path.clone(),
+                    (self.included(c), excluded.unwrap_or_default()),
+                )
+            })
+            .collect();
+        self.checks.publish(files);
     }
 
     /// Reads the hunks of the file selected when it changed, and takes them when read.
@@ -142,9 +198,7 @@ impl GitPlugin {
             }
             self.hunks.view = Some((path, hunks));
         }
-        let selected = self
-            .selected_change()
-            .filter(|c| c.kind == Kind::Modified && c.orig.is_none());
+        let selected = self.selected_change().filter(hunked);
         let Some(change) = selected else {
             self.hunks.view = None;
             return;
@@ -158,19 +212,26 @@ impl GitPlugin {
         {
             self.hunks.stale = false;
             let path = change.path.clone();
+            let base = base_of(&change).to_string();
             self.hunks.job = Some((
                 path.clone(),
-                thread::spawn(move || read_hunks(&repo, &path)),
+                thread::spawn(move || read_hunks_from(&repo, &base, &path)),
             ));
         }
     }
 
     /// Checks or unchecks a hunk of `path`; the file goes out of the commit with its last hunk.
     fn set_hunk(&mut self, change: &Change, hunks: &[Hunk], key: String, on: bool) {
+        let keys: Vec<String> = hunks.iter().map(Hunk::key).collect();
+        self.set_hunk_keys(change, &keys, key, on);
+    }
+
+    /// Checks or unchecks the hunk `key` of a file whose hunks are `keys`.
+    fn set_hunk_keys(&mut self, change: &Change, keys: &[String], key: String, on: bool) {
         if on && !self.included(change) {
             // A file left out: only this hunk goes in.
             self.set_included(change, true);
-            let others = hunks.iter().map(Hunk::key).filter(|k| *k != key).collect();
+            let others = keys.iter().filter(|k| **k != key).cloned().collect();
             self.hunks.excluded.insert(change.path.clone(), others);
             return;
         }
@@ -180,7 +241,7 @@ impl GitPlugin {
         } else {
             excluded.insert(key);
         }
-        if hunks.iter().all(|h| excluded.contains(&h.key())) {
+        if keys.iter().all(|k| excluded.contains(k)) {
             self.set_included(change, false);
         }
     }
