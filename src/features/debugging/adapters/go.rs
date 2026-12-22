@@ -190,6 +190,7 @@ pub(super) fn prepare(start: &Start, plan: Plan) -> Result<Adapter, String> {
         },
         attach: false,
         arguments: launch(&start.title, &plan, &start.dir, start.env()),
+        companion: None,
     })
 }
 

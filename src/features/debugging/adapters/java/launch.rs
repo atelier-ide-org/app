@@ -252,6 +252,21 @@ pub fn arguments(
     arguments
 }
 
+/// The arguments of the `attach` request of java-debug, for a JVM that waits for a debugger on
+/// `port` of this machine.
+pub fn attach_arguments(name: &str, port: u16) -> Value {
+    json!({
+        "type": "java",
+        "name": name,
+        "request": "attach",
+        "hostName": "localhost",
+        "port": port,
+        // Milliseconds: the JVM listens already.
+        "timeout": 30_000,
+        "projectName": "",
+    })
+}
+
 #[cfg(test)]
 #[path = "../../../../../test/features/debugging/adapters/java/launch.rs"]
 mod tests;

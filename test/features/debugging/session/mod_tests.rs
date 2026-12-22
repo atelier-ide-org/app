@@ -370,6 +370,7 @@ fn adapter(port: u16, arguments: Value) -> Adapter {
         },
         attach: false,
         arguments,
+        companion: None,
     }
 }
 
@@ -932,6 +933,7 @@ fn stdio_session(mode: &str, deaf: bool) -> Session {
         connection: Connection::Stdio,
         attach: false,
         arguments: json!({"program": "demo"}),
+        companion: None,
     };
     session_of(adapter, HashMap::new())
 }
@@ -1114,6 +1116,7 @@ fn real_debugpy() {
             "cwd": file.parent().expect("folder").to_string_lossy(),
             "console": "integratedTerminal",
         }),
+        companion: None,
     };
     real_session(adapter, &file);
 }
@@ -1152,6 +1155,7 @@ fn real_js_debug() {
             "console": "integratedTerminal",
             "outputCapture": "std",
         }),
+        companion: None,
     };
     real_session(adapter, &file);
 }

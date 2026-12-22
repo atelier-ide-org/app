@@ -140,6 +140,7 @@ pub(super) fn prepare(start: &Start, plan: Plan) -> Result<Adapter, String> {
         env,
         connection: Connection::Stdio,
         attach: false,
+        companion: None,
     })
 }
 

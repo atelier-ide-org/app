@@ -10,7 +10,7 @@ pub(crate) mod analysis;
 mod bundle;
 pub(crate) mod server;
 
-pub use server::{Step, Unavailable, debug_server};
+pub use server::{DebugServer, Step, Unavailable, debug_server};
 
 use crate::languages::{
     Completion, Diagnostic, Location, Symbol,

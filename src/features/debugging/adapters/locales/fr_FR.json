@@ -2,7 +2,7 @@
   "debugging.adapters.wsl": "Le débogage n'est pas encore disponible pour un projet ouvert dans WSL.",
   "debugging.adapters.nothing": "Rien à déboguer : ouvrez un fichier ou choisissez une configuration d'exécution.",
   "debugging.adapters.unsupported_file": "{file} ne peut pas être débogué : Atelier débogue les fichiers Rust, JavaScript, TypeScript, Python, Java, Kotlin, Go, C, C++ et C#.",
-  "debugging.adapters.unsupported_command": "« {command} » ne peut pas être débogué. Atelier débogue : cargo run, cargo test, node fichier.js, npm run script (aussi pnpm, yarn, bun run, npx), tsx fichier.ts, python fichier.py, python -m module, go run, go test, dotnet run et un programme compilé depuis C ou C++ (./build/app).",
+  "debugging.adapters.unsupported_command": "« {command} » ne peut pas être débogué. Atelier débogue : cargo run, cargo test, node fichier.js, npm run script (aussi pnpm, yarn, bun run, npx), tsx fichier.ts, python fichier.py, python -m module, go run, go test, dotnet run, dotnet test et un programme compilé depuis C ou C++ (./build/app).",
   "debugging.adapters.open_quote": "La commande a un guillemet qui n'est pas fermé.",
   "debugging.adapters.shell": "La commande utilise « {word} », que seul un shell comprend : Atelier débogue un seul programme.",
   "debugging.adapters.unsupported_system": "{name} n'a pas de version pour ce système.",
@@ -34,8 +34,11 @@
   "debugging.adapters.building_dotnet": "Compilation avec dotnet…",
   "debugging.adapters.no_dotnet": "dotnet est introuvable : installez le SDK .NET (https://dot.net).",
   "debugging.adapters.no_dotnet_project": "Aucun projet .NET (.csproj) ne contient ce fichier.",
-  "debugging.adapters.dotnet_tests": "Ce projet n'est pas un programme : Atelier débogue les projets qui s'exécutent (OutputType Exe, web), pas encore les tests .NET.",
+  "debugging.adapters.dotnet_tests": "Ce projet n'est pas un programme et le fichier n'a pas de test : Atelier débogue les projets qui s'exécutent (OutputType Exe, web) et les tests .NET.",
   "debugging.adapters.building_kotlin": "Compilation du programme Kotlin…",
   "debugging.adapters.no_class_path": "La compilation n'a pas donné le class path du programme.",
-  "debugging.adapters.no_kotlinc": "kotlinc est introuvable : installez Kotlin (https://kotlinlang.org), ou construisez le projet avec Gradle ou Maven."
+  "debugging.adapters.no_kotlinc": "kotlinc est introuvable : installez Kotlin (https://kotlinlang.org), ou construisez le projet avec Gradle ou Maven.",
+  "debugging.adapters.starting_tests": "Lancement des tests : {command}",
+  "debugging.adapters.no_test_process": "Les tests se sont terminés avant qu'un débogueur ne s'y attache.\n{output}",
+  "debugging.adapters.kotlin_tests_need_build": "Atelier débogue les tests Kotlin lancés par Gradle ou Maven : ce fichier n'est dans aucun des deux."
 }

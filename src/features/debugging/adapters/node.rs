@@ -260,6 +260,7 @@ pub(super) fn prepare(start: &Start, plan: Plan) -> Result<Adapter, String> {
             port,
         },
         attach: false,
+        companion: None,
     })
 }
 

@@ -223,6 +223,7 @@ fn adapter(
         },
         attach: false,
         arguments,
+        companion: None,
     })
 }
 
@@ -251,12 +252,12 @@ pub fn prepare_class(
     prepare_request(target, request, progress)
 }
 
-fn prepare_request(
-    target: &Target,
-    request: Request,
+/// jdtls with java-debug, started the first time.
+fn server(
+    root: &Path,
     progress: &dyn Fn(String),
-) -> Result<Adapter, String> {
-    let server = debug_server(&target.root, &|step| {
+) -> Result<crate::languages::java::DebugServer, String> {
+    debug_server(root, &|step| {
         progress(
             match step {
                 Step::Installing => tr!("debugging.java.installing"),
@@ -266,7 +267,49 @@ fn prepare_request(
             .into(),
         )
     })
-    .map_err(unavailable)?;
+    .map_err(unavailable)
+}
+
+/// A JVM of this machine that waits for a debugger on `port` (the tests of a build started
+/// with its debug option): java-debug attaches to it. `cwd` is the folder of its module.
+pub fn prepare_attach(
+    target: &Target,
+    port: u16,
+    cwd: PathBuf,
+    progress: &dyn Fn(String),
+) -> Result<Adapter, String> {
+    let server = server(&target.root, progress)?;
+    progress(tr!("debugging.java.starting_adapter").into());
+    let answer = execute(
+        &server.client,
+        "vscode.java.startDebugSession",
+        json!([]),
+        ANSWER,
+    )?;
+    let listen = launch::port(&answer).ok_or_else(|| tr!("debugging.java.no_port").to_string())?;
+    let title = super::title(target);
+    Ok(Adapter {
+        id: "java",
+        program: None,
+        args: Vec::new(),
+        cwd,
+        env: Vec::new(),
+        connection: Connection::Tcp {
+            host: "127.0.0.1".into(),
+            port: listen,
+        },
+        attach: true,
+        arguments: launch::attach_arguments(&title, port),
+        companion: None,
+    })
+}
+
+fn prepare_request(
+    target: &Target,
+    request: Request,
+    progress: &dyn Fn(String),
+) -> Result<Adapter, String> {
+    let server = server(&target.root, progress)?;
     // jdtls reads a folder without a build file from the documents it is shown, and the
     // editor has shown none to a server started here.
     let shown = match &request.main {

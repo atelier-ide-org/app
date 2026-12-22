@@ -137,6 +137,7 @@ fn launch_with(
         },
         attach: false,
         arguments: launch(&start.title, &program, args, &start.dir, start.env()),
+        companion: None,
     })
 }
 
