@@ -314,10 +314,15 @@ impl EditorState {
             } => {
                 let key = *key;
                 let m = *m;
+                // A command of the keymap: those of the carets and Undo keep them, the others
+                // are for the primary caret.
+                if let Some(command) = super::commands::bound(key, m) {
+                    if !command.keeps_carets() {
+                        self.clear_extras();
+                    }
+                    return None;
+                }
                 match key {
-                    // Alt+J and its kin add or remove carets.
-                    Key::J if m.alt => None,
-                    Key::Insert if m.alt && m.shift => None,
                     // The clipboard is handled by its own events.
                     Key::C | Key::X | Key::V if m.command => Some(false),
                     Key::Z | Key::Y if m.command => None,

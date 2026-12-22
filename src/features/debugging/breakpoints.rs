@@ -167,6 +167,33 @@ impl Breakpoints {
         true
     }
 
+    /// Turns the breakpoint of `line` of `path` on or off, keeping its settings. Whether it
+    /// changed.
+    pub fn set_enabled(&mut self, path: &Path, line: usize, enabled: bool) -> bool {
+        let Some(found) = (self.files.get_mut(path))
+            .and_then(|all| all.iter_mut().find(|b| b.line == line))
+            .filter(|b| b.disabled == enabled)
+        else {
+            return false;
+        };
+        found.disabled = !enabled;
+        self.save();
+        true
+    }
+
+    /// The breakpoints of `path` that are on: those the adapter is told of.
+    pub fn enabled(&self, path: &Path) -> Vec<Breakpoint> {
+        enabled(self.get(path))
+    }
+
+    /// The breakpoints that are on, of every file.
+    pub fn all_enabled(&self) -> HashMap<PathBuf, Vec<Breakpoint>> {
+        (self.files.iter())
+            .map(|(path, all)| (path.clone(), enabled(all)))
+            .filter(|(_, all)| !all.is_empty())
+            .collect()
+    }
+
     /// Moves the breakpoints of `path` to the lines their text is on now, `text` being the
     /// document: the nearest line that has it. Nothing is read again while the text is the
     /// same. Whether any moved.
@@ -224,6 +251,11 @@ impl Breakpoints {
         }
         moved
     }
+}
+
+/// Those of `all` that are on.
+fn enabled(all: &[Breakpoint]) -> Vec<Breakpoint> {
+    all.iter().filter(|b| !b.disabled).cloned().collect()
 }
 
 #[cfg(test)]

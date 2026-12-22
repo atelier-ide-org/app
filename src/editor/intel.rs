@@ -231,30 +231,29 @@ impl EditorState {
 
     /// A shortcut of this module. Whether the key was taken.
     pub(super) fn intel_key(&mut self, key: Key, m: Modifiers) -> bool {
-        let want = match key {
-            Key::P if m.command && !m.shift && !m.alt => Want::Signature,
-            Key::Q if m.command && !m.shift && !m.alt => Want::Documentation,
-            Key::I if m.command && m.shift && !m.alt => Want::Definition,
-            Key::T if m.command && m.shift && m.alt => Want::Refactor,
-            Key::F6 if m.command && !m.shift && !m.alt => Want::ChangeSignature,
-            _ if crate::keymap::bound("code.override_methods", key, m) => {
-                Want::Members(Members::Override)
-            }
-            _ if crate::keymap::bound("code.implement_methods", key, m) => {
-                Want::Members(Members::Implement)
-            }
-            _ if crate::keymap::bound("refactor.move", key, m) => Want::Move,
-            Key::H if m.command && m.alt && !m.shift => Want::Hierarchy(Hierarchy::Calls),
-            Key::H if m.command && !m.alt && !m.shift => Want::Hierarchy(Hierarchy::Types),
-            Key::Escape if self.intel.signature.is_some() || self.intel.quick.is_some() => {
-                self.intel.signature = None;
-                self.intel.quick = None;
-                return true;
-            }
-            _ => return false,
-        };
-        self.intel.want = Some(want);
-        true
+        // By their actions in the keymap.
+        let actions = [
+            ("code.parameter_info", Want::Signature),
+            ("code.quick_documentation", Want::Documentation),
+            ("code.quick_definition", Want::Definition),
+            ("code.refactor_this", Want::Refactor),
+            ("code.change_signature", Want::ChangeSignature),
+            ("code.override_methods", Want::Members(Members::Override)),
+            ("code.implement_methods", Want::Members(Members::Implement)),
+            ("code.call_hierarchy", Want::Hierarchy(Hierarchy::Calls)),
+            ("code.type_hierarchy", Want::Hierarchy(Hierarchy::Types)),
+            ("refactor.move", Want::Move),
+        ];
+        if let Some((_, want)) = (actions.iter()).find(|(id, _)| crate::keymap::bound(id, key, m)) {
+            self.intel.want = Some(*want);
+            return true;
+        }
+        if key == Key::Escape && (self.intel.signature.is_some() || self.intel.quick.is_some()) {
+            self.intel.signature = None;
+            self.intel.quick = None;
+            return true;
+        }
+        false
     }
 
     /// The keys of a hierarchy in the list: Right opens an item, Left closes it, Tab turns the

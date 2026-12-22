@@ -1175,7 +1175,7 @@ impl Ide {
     fn keymap_page(&mut self, ui: &mut egui::Ui, t: &Theme) {
         let state_id = ui.make_persistent_id("keymap_state");
         let mut state: KeymapState = ui.data(|d| d.get_temp(state_id)).unwrap_or_default();
-        let entries = keymap::entries();
+        let entries = keymap::entries(self.settings_draft.keymap.keymap());
         let default_of = |id: &str| entries.iter().find(|e| e.id == id).map_or("", |e| e.keys);
         // Waiting for a combination: every key goes here, none to the fields or the IDE.
         if let Some(id) = state.capture.clone() {
@@ -1198,6 +1198,7 @@ impl Ide {
             ui.ctx().request_repaint();
         }
         let draft = &mut self.settings_draft.keymap;
+        let mut chosen = None;
         form_row(ui, tr!("keymap_label"), |ui| {
             let current = draft.keymap().to_string();
             let name = keymap::KEYMAPS
@@ -1210,10 +1211,7 @@ impl Ide {
                 .show_ui(ui, |ui| {
                     for (id, name) in keymap::KEYMAPS {
                         if ui.selectable_label(current == id, name.get()).clicked() {
-                            draft.keymap = match id {
-                                keymap::INTELLIJ_WINDOWS => String::new(),
-                                id => id.to_string(),
-                            };
+                            chosen = Some(id);
                         }
                     }
                 });
@@ -1228,7 +1226,19 @@ impl Ide {
                 state.conflict = None;
             }
         });
+        // Another keymap: its own changes come back, its defaults are listed from the next
+        // frame.
+        if let Some(id) = chosen {
+            draft.choose(id);
+            state.conflict = None;
+            state.capture = None;
+            ui.ctx().request_repaint();
+        }
         note(ui, t, tr!("keymap.hint"));
+        // Outside macOS, its Ctrl is Meta, a key the window is not told of.
+        if draft.keymap() == keymap::INTELLIJ_MACOS && !cfg!(target_os = "macos") {
+            note(ui, t, tr!("keymap.meta_note"));
+        }
         ui.add_space(6.0);
         ui::search_field(ui, &mut state.filter, tr!("search_actions"), 320.0);
         ui.add_space(8.0);

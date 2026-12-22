@@ -1166,6 +1166,7 @@ fn a_breakpoint_takes_what_the_adapter_supports_of_its_settings() {
         condition: Some("x > 2".into()),
         hit_condition: Some(">= 3".into()),
         log_message: None,
+        disabled: false,
     };
     let log = Breakpoint {
         line: 4,

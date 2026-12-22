@@ -49,6 +49,8 @@ pub enum Action {
     },
     /// Opens the Breakpoints dialog.
     Breakpoints,
+    /// Mute Breakpoints turned on or off.
+    Mute(bool),
 }
 
 /// The first name of the key of a watch: no scope is named so.
@@ -356,6 +358,8 @@ pub struct View {
     history: Vec<String>,
     /// The expression of the history that is shown again.
     recalled: Option<usize>,
+    /// The breakpoints are muted: the button of the toolbar is down.
+    pub muted: bool,
 }
 
 impl View {
@@ -377,7 +381,7 @@ impl View {
     ) -> Option<Action> {
         let mut action = None;
         let Some(session) = session else {
-            toolbar(ui, None, again, &mut action);
+            toolbar(ui, None, (again, self.muted), &mut action);
             ui.add_space(12.0);
             let t = ui::theme(ui.ctx());
             let keys = crate::keymap::shortcut("debug.debug");
@@ -390,7 +394,7 @@ impl View {
         self.console.feed(session.output());
         self.make_rows(session, watches);
         let session: &Session = session;
-        toolbar(ui, Some(session), again, &mut action);
+        toolbar(ui, Some(session), (again, self.muted), &mut action);
         ui.add_space(2.0);
         let width = ui.available_width();
         egui::Panel::left("debugging_frames")
@@ -770,7 +774,13 @@ fn header(ui: &mut Ui, text: &str) {
     });
 }
 
-fn toolbar(ui: &mut Ui, session: Option<&Session>, again: bool, action: &mut Option<Action>) {
+/// `again`: there is a session to rerun; `muted`: the breakpoints are muted.
+fn toolbar(
+    ui: &mut Ui,
+    session: Option<&Session>,
+    (again, muted): (bool, bool),
+    action: &mut Option<Action>,
+) {
     let t = ui::theme(ui.ctx());
     let state = session.map(Session::state);
     let live = state.is_some_and(|s| *s != State::Ended);
@@ -823,6 +833,15 @@ fn toolbar(ui: &mut Ui, session: Option<&Session>, again: bool, action: &mut Opt
                     _ => Action::StepOut,
                 });
             }
+        }
+        ui.separator();
+        let mute = if muted {
+            tr!("debugging.unmute_breakpoints")
+        } else {
+            tr!("debugging.mute_breakpoints")
+        };
+        if ui::icon_toggle(ui, "muteBreakpoints", muted, mute).clicked() {
+            *action = Some(Action::Mute(!muted));
         }
         let Some(session) = session else {
             return;

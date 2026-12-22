@@ -1,6 +1,10 @@
 {
   "gradle.cannot_load_dependencies": "The dependencies could not be loaded: {e}",
   "gradle.cannot_load_tasks": "The tasks could not be loaded: {e}",
+  "gradle.catalog_bundles": "Bundles",
+  "gradle.catalog_libraries": "Libraries",
+  "gradle.catalog_plugins": "Plugins",
+  "gradle.catalog_versions": "Versions",
   "gradle.command_reload": "Gradle: Reload Project",
   "gradle.command_window": "Gradle: Gradle Window",
   "gradle.copy_coordinates": "Copy the Coordinates",
@@ -28,5 +32,6 @@
   "gradle.show_dependencies": "Show Dependencies",
   "gradle.task_hint": "clean build, :app:run… then Enter",
   "gradle.tasks": "Tasks",
-  "gradle.title": "Gradle"
+  "gradle.title": "Gradle",
+  "gradle.version_catalog": "Version Catalog"
 }

@@ -571,15 +571,17 @@ impl EditorState {
     /// Keys while the popup is open, and the shortcut that opens it. Some(changed) when the
     /// key was taken.
     pub(super) fn assist_key(&mut self, text: &mut String, key: Key, m: Modifiers) -> Option<bool> {
-        if key == Key::Space && m.command {
+        // The commands of the language server, by their actions in the keymap.
+        let bound = |id: &str| crate::keymap::bound(id, key, m);
+        if bound("code.completion") {
             self.assist.want = Some(true);
             return Some(false);
         }
-        if key == Key::Enter && m.alt {
+        if bound("code.context_actions") {
             self.assist.want_fixes = true;
             return Some(false);
         }
-        if key == Key::F6 && m.shift {
+        if bound("code.rename") {
             self.request_rename(text);
             return Some(false);
         }
@@ -590,28 +592,29 @@ impl EditorState {
             self.assist.rename = None;
             return Some(false);
         }
-        if key == Key::F12 && m.command {
+        if bound("code.file_structure") {
             self.assist.want_symbols = true;
             return Some(false);
         }
-        if key == Key::F2 && !m.command && !m.alt {
-            self.next_problem(!m.shift);
-            return Some(false);
+        for (id, forward) in [
+            ("code.next_problem", true),
+            ("code.previous_problem", false),
+        ] {
+            if bound(id) {
+                self.next_problem(forward);
+                return Some(false);
+            }
         }
-        if key == Key::F7 && m.alt {
-            self.assist_goto_kind(self.cursor, Nav::Usages);
-            return Some(false);
-        }
-        if key == Key::B && m.command {
-            let kind = if m.alt {
-                Nav::Implementation
-            } else if m.shift {
-                Nav::Type
-            } else {
-                Nav::Definition
-            };
-            self.assist_goto_kind(self.cursor, kind);
-            return Some(false);
+        for (id, kind) in [
+            ("code.usages", Nav::Usages),
+            ("code.declaration", Nav::Definition),
+            ("code.type_declaration", Nav::Type),
+            ("code.implementation", Nav::Implementation),
+        ] {
+            if bound(id) {
+                self.assist_goto_kind(self.cursor, kind);
+                return Some(false);
+            }
         }
         if let Some(chooser) = &mut self.assist.chooser {
             let count = chooser.shown.len();

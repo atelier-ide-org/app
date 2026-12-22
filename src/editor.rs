@@ -9,6 +9,7 @@ mod actions;
 mod assist;
 mod change_signature;
 mod color_picker;
+mod commands;
 mod context;
 mod easing_editor;
 mod effects_editor;
@@ -583,6 +584,10 @@ fn paint_breakpoint(
     t: &Theme,
 ) {
     let state = mark.state;
+    if matches!(state, BreakState::Disabled | BreakState::Muted) {
+        paint_breakpoint_off(painter, center, radius, mark, t);
+        return;
+    }
     if mark.kind == BreakKind::Log {
         let r = radius * 1.1;
         let points = vec![
@@ -630,6 +635,43 @@ fn paint_breakpoint(
                 Stroke::new(1.5_f32, Color32::WHITE),
             ));
         }
+        BreakState::Disabled | BreakState::Muted => {}
+    }
+}
+
+/// A breakpoint that does not stop: hollow and red when it is turned off, as in IntelliJ, full
+/// and grey while all are muted; a log point keeps its diamond.
+fn paint_breakpoint_off(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius: f32,
+    mark: &BreakMark,
+    t: &Theme,
+) {
+    let muted = mark.state == BreakState::Muted;
+    let color = if muted {
+        t.text_secondary.gamma_multiply(0.7)
+    } else {
+        t.error
+    };
+    let stroke = Stroke::new(1.5_f32, color);
+    if mark.kind == BreakKind::Log {
+        let r = radius * 1.1;
+        let points = vec![
+            center + vec2(0.0, -r),
+            center + vec2(r, 0.0),
+            center + vec2(0.0, r),
+            center + vec2(-r, 0.0),
+        ];
+        painter.add(if muted {
+            egui::Shape::convex_polygon(points, color, Stroke::NONE)
+        } else {
+            egui::Shape::closed_line(points, stroke)
+        });
+    } else if muted {
+        painter.circle_filled(center, radius, color);
+    } else {
+        painter.circle_stroke(center, radius - 0.75, stroke);
     }
 }
 
@@ -715,23 +757,28 @@ fn allowed_when_read_only(event: &egui::Event) -> bool {
             pressed: true,
             modifiers,
             ..
-        } => match key {
-            Key::ArrowLeft
-            | Key::ArrowRight
-            | Key::ArrowUp
-            | Key::ArrowDown
-            | Key::PageUp
-            | Key::PageDown
-            | Key::Home
-            | Key::End
-            | Key::Escape => {
-                !(modifiers.shift && (modifiers.alt || modifiers.command)) || *key == Key::Escape
+        } => {
+            // A command of the keymap is run when it leaves the text as it is.
+            if let Some(allowed) = commands::read_only_allows(*key, *modifiers) {
+                return allowed;
             }
-            Key::A | Key::W | Key::M | Key::Period | Key::Minus | Key::Equals | Key::Plus => {
-                modifiers.command
+            match key {
+                Key::ArrowLeft
+                | Key::ArrowRight
+                | Key::ArrowUp
+                | Key::ArrowDown
+                | Key::PageUp
+                | Key::PageDown
+                | Key::Home
+                | Key::End
+                | Key::Escape => {
+                    !(modifiers.shift && (modifiers.alt || modifiers.command))
+                        || *key == Key::Escape
+                }
+                Key::A | Key::M => modifiers.command,
+                _ => false,
             }
-            _ => false,
-        },
+        }
         _ => false,
     }
 }
@@ -1813,43 +1860,9 @@ impl EditorState {
         if let Some(changed) = self.assist_key(text, key, m) {
             return changed;
         }
-        match key {
-            // Alt+J, Ctrl+Alt+Shift+J, Alt+Shift+J: the carets.
-            Key::J if m.alt && m.command && m.shift => {
-                self.select_all_occurrences(text);
-                return false;
-            }
-            Key::J if m.alt && m.shift => {
-                self.unselect_occurrence();
-                return false;
-            }
-            Key::J if m.alt && !m.command => {
-                self.add_next_occurrence(text);
-                return false;
-            }
-            Key::Insert if m.alt && m.shift => {
-                self.toggle_column_mode();
-                return false;
-            }
-            _ => {}
-        }
-        // The refactorings of the IDE.
-        if m.command && m.alt && !m.shift {
-            let native = match key {
-                Key::V => Some(refactor::Native::ExtractVariable),
-                Key::C => Some(refactor::Native::ExtractConstant),
-                Key::M => Some(refactor::Native::ExtractMethod),
-                Key::N => Some(refactor::Native::InlineVariable),
-                _ => None,
-            };
-            if let Some(which) = native {
-                self.run_native(text, language, which);
-                return true;
-            }
-        }
-        if key == Key::T && m.command && m.alt && !m.shift {
-            self.open_surround(text, language);
-            return false;
+        // The commands of the keymap: Duplicate Line, the carets, the refactorings of the IDE…
+        if let Some(changed) = self.editor_command(text, language, key, m) {
+            return changed;
         }
         if self.intel_key(key, m) {
             return false;
@@ -1894,14 +1907,6 @@ impl EditorState {
                 self.move_to(pos, extend);
                 self.preferred_column = None;
             }
-            Key::ArrowUp | Key::ArrowDown if m.shift && m.alt => {
-                self.move_lines(text, key == Key::ArrowUp);
-                return true;
-            }
-            Key::ArrowUp | Key::ArrowDown if m.shift && m.command => {
-                self.move_statement(text, key == Key::ArrowUp);
-                return true;
-            }
             Key::ArrowUp => self.vertical(text, -1, extend),
             Key::ArrowDown => self.vertical(text, 1, extend),
             Key::PageUp => self.vertical(text, -page, extend),
@@ -1940,40 +1945,6 @@ impl EditorState {
                     };
                     self.move_to(target + 1, extend);
                 }
-            }
-            Key::W if m.command && m.shift => self.shrink_selection(),
-            Key::W if m.command => self.extend_selection(text),
-            Key::J if m.command && m.shift => {
-                self.join_lines(text);
-                return true;
-            }
-            Key::U if m.command && m.shift => {
-                self.toggle_case(text);
-                return true;
-            }
-            Key::Z if m.command && m.shift => return self.redo(text),
-            Key::Z if m.command => return self.undo(text),
-            // IntelliJ's Delete Line, always: redo is Ctrl+Shift+Z.
-            Key::Y if m.command => {
-                self.delete_line(text);
-                return true;
-            }
-            Key::D if m.command => {
-                self.duplicate(text);
-                return true;
-            }
-            Key::Minus if m.command && m.shift => self.fold_all(true),
-            Key::Minus if m.command => self.fold_caret(true),
-            Key::Equals if m.command && m.shift => self.fold_all(false),
-            Key::Equals | Key::Plus if m.command => self.fold_caret(false),
-            Key::Period if m.command => {
-                let line = self.line_of(self.cursor);
-                let collapse = self.folded_at(line).is_none();
-                self.fold_caret(collapse);
-            }
-            Key::Slash if m.command => {
-                self.toggle_comment(text, language);
-                return true;
             }
             Key::Enter => {
                 self.newline(text);
@@ -2101,6 +2072,11 @@ impl EditorState {
             modifiers,
         };
         let ctrl = Modifiers::COMMAND;
+        // The first key of an action in the keymap in use: the entry presses it.
+        let press = |id: &str| match commands::press_of(id) {
+            Some((keys, event)) => (keys, event, true),
+            None => (String::new(), key(Key::Escape, Modifiers::NONE), false),
+        };
         let mut chosen = None;
         let mut entry = |ui: &mut Ui,
                          icon: Option<&str>,
@@ -2114,14 +2090,17 @@ impl EditorState {
             }
         };
         if code {
-            entry(
-                ui,
-                None,
-                tr!("editor_menu.context_actions"),
-                "Alt+Enter",
-                true,
-                key(Key::Enter, Modifiers::ALT),
-            );
+            {
+                let (keys, event, bound) = press("code.context_actions");
+                entry(
+                    ui,
+                    None,
+                    tr!("editor_menu.context_actions"),
+                    &keys,
+                    bound,
+                    event,
+                );
+            }
             crate::ui::menu_separator(ui);
         }
         entry(
@@ -2163,68 +2142,59 @@ impl EditorState {
             true,
             key(Key::A, ctrl),
         );
-        entry(
-            ui,
-            None,
-            tr!("editor_menu.extend_selection"),
-            "Ctrl+W",
-            true,
-            key(Key::W, ctrl),
-        );
+        {
+            let (keys, event, bound) = press("editor.extend_selection");
+            entry(
+                ui,
+                None,
+                tr!("editor_menu.extend_selection"),
+                &keys,
+                bound,
+                event,
+            );
+        }
         if editable {
             crate::ui::menu_separator(ui);
-            entry(
-                ui,
-                None,
-                tr!("editor_menu.comment"),
-                "Ctrl+/",
-                true,
-                key(Key::Slash, ctrl),
-            );
-            entry(
-                ui,
-                None,
-                tr!("editor_menu.duplicate"),
-                "Ctrl+D",
-                true,
-                key(Key::D, ctrl),
-            );
+            {
+                let (keys, event, bound) = press("editor.comment");
+                entry(ui, None, tr!("editor_menu.comment"), &keys, bound, event);
+            }
+            {
+                let (keys, event, bound) = press("editor.duplicate");
+                entry(ui, None, tr!("editor_menu.duplicate"), &keys, bound, event);
+            }
         }
         if code {
             crate::ui::menu_separator(ui);
-            entry(
-                ui,
-                None,
-                tr!("editor_menu.go_declaration"),
-                "Ctrl+B",
-                true,
-                key(Key::B, ctrl),
-            );
-            entry(
-                ui,
-                None,
-                tr!("editor_menu.usages"),
-                "Alt+F7",
-                true,
-                key(Key::F7, Modifiers::ALT),
-            );
-            entry(
-                ui,
-                None,
-                tr!("editor_menu.documentation"),
-                "Ctrl+Q",
-                true,
-                key(Key::Q, ctrl),
-            );
-            if editable {
+            {
+                let (keys, event, bound) = press("code.declaration");
                 entry(
                     ui,
                     None,
-                    tr!("editor_menu.rename"),
-                    "Shift+F6",
-                    true,
-                    key(Key::F6, Modifiers::SHIFT),
+                    tr!("editor_menu.go_declaration"),
+                    &keys,
+                    bound,
+                    event,
                 );
+            }
+            {
+                let (keys, event, bound) = press("code.usages");
+                entry(ui, None, tr!("editor_menu.usages"), &keys, bound, event);
+            }
+            {
+                let (keys, event, bound) = press("code.quick_documentation");
+                entry(
+                    ui,
+                    None,
+                    tr!("editor_menu.documentation"),
+                    &keys,
+                    bound,
+                    event,
+                );
+            }
+            if editable {
+                let (keys, event, bound) = press("code.rename");
+                entry(ui, None, tr!("editor_menu.rename"), &keys, bound, event);
             }
         }
         crate::ui::menu_separator(ui);
@@ -3193,8 +3163,7 @@ impl EditorState {
                 }
                 // A breakpoint tints its line, as in IntelliJ, unless the program is stopped there.
                 if opt.execution_line != Some(index)
-                    && (opt.breakpoints.iter())
-                        .any(|m| m.line == index && m.state != BreakState::Unverified)
+                    && (opt.breakpoints.iter()).any(|m| m.line == index && m.state.active())
                 {
                     painter.rect_filled(row_rect, 0.0, t.error.gamma_multiply(0.12));
                 }

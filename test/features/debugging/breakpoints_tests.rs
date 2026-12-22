@@ -137,3 +137,40 @@ fn breakpoints_saved_before_their_settings_are_read() {
     );
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn a_breakpoint_turned_off_is_kept_and_not_told() {
+    let base = folder("enabled");
+    let root = Path::new("/p");
+    let path = Path::new("/p/a.rs");
+    let mut all = Breakpoints::load(&base, root);
+    all.toggle(path, 2);
+    all.toggle(path, 5);
+    assert!(all.set_enabled(path, 2, false));
+    // Already off; and no breakpoint on that line.
+    assert!(!all.set_enabled(path, 2, false));
+    assert!(!all.set_enabled(path, 3, true));
+    assert!(all.at(path, 2).is_some_and(|b| b.disabled));
+    // Only the one that is on is told to the adapter.
+    assert_eq!(all.enabled(path), [Breakpoint::at(5)]);
+    assert_eq!(all.all_enabled().get(path), Some(&vec![Breakpoint::at(5)]));
+    // Kept off with the project.
+    let again = Breakpoints::load(&base, root);
+    assert!(again.at(path, 2).is_some_and(|b| b.disabled));
+    assert!(again.at(path, 5).is_some_and(|b| !b.disabled));
+    // A file whose breakpoints are all off has none to tell.
+    let mut again = again;
+    again.set_enabled(path, 5, false);
+    assert!(again.all_enabled().is_empty());
+    assert!(again.set_enabled(path, 2, true));
+    assert_eq!(again.enabled(path), [Breakpoint::at(2)]);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn a_breakpoint_that_is_on_is_written_as_before() {
+    let text = serde_json::to_string(&Breakpoint::at(1)).unwrap();
+    assert!(!text.contains("disabled"));
+    let off: Breakpoint = serde_json::from_str(r#"{"line": 1, "disabled": true}"#).unwrap();
+    assert!(off.disabled);
+}

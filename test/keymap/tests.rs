@@ -210,3 +210,141 @@ fn every_action_has_a_unique_id_and_valid_defaults() {
         );
     }
 }
+
+#[test]
+fn meta_is_the_other_control_key() {
+    let c = combo("Meta+Shift+R");
+    assert!(c.meta && c.shift && !c.ctrl);
+    assert_eq!(c.to_string(), "Meta+Shift+R");
+    assert_eq!(combo("ctrl+meta+g").to_string(), "Ctrl+Meta+G");
+    assert_eq!(combo("Super+K"), combo("Meta+K"));
+    assert_ne!(combo("Meta+K"), combo("Ctrl+K"));
+}
+
+#[test]
+fn each_keymap_gives_its_own_defaults() {
+    // IntelliJ for Windows and Linux: those of the actions.
+    assert_eq!(
+        default_in(INTELLIJ_WINDOWS, "navigate.file"),
+        "Ctrl+Shift+N"
+    );
+    assert_eq!(default_in(INTELLIJ_WINDOWS, "editor.duplicate"), "Ctrl+D");
+    assert_eq!(default_in(INTELLIJ_WINDOWS, "editor.delete_line"), "Ctrl+Y");
+    // VS Code.
+    for (id, keys) in [
+        ("navigate.file", "Ctrl+P"),
+        ("navigate.find_action", "Ctrl+Shift+P, F1"),
+        ("code.declaration", "F12"),
+        ("code.usages", "Shift+F12"),
+        ("code.rename", "F2"),
+        ("editor.delete_line", "Ctrl+Shift+K"),
+        ("editor.move_line_up", "Alt+Up"),
+        ("editor.add_next_occurrence", "Ctrl+D"),
+        ("editor.comment", "Ctrl+/"),
+        ("window.terminal", "Ctrl+`"),
+        ("window.project", "Ctrl+B, Ctrl+Shift+E"),
+    ] {
+        assert_eq!(default_in(VSCODE, id), keys, "{id}");
+    }
+    // What a keymap does not name keeps the binding of IntelliJ.
+    assert_eq!(default_in(VSCODE, "find.find"), "Ctrl+F");
+    // macOS: Ctrl is Cmd, Meta is Ctrl.
+    assert_eq!(default_in(INTELLIJ_MACOS, "navigate.line"), "Ctrl+L");
+    assert_eq!(default_in(INTELLIJ_MACOS, "debug.debug"), "Meta+D");
+    // Eclipse.
+    assert_eq!(default_in(ECLIPSE, "navigate.file"), "Ctrl+Shift+R");
+    assert_eq!(default_in(ECLIPSE, "editor.delete_line"), "Ctrl+D");
+    // An unknown keymap is IntelliJ's.
+    assert_eq!(default_in("nonsense", "navigate.file"), "Ctrl+Shift+N");
+    // The entries of Settings > Keymap show the defaults of the keymap chosen there.
+    let entries = entries(VSCODE);
+    let file = entries.iter().find(|e| e.id == "navigate.file").unwrap();
+    assert_eq!(file.keys, "Ctrl+P");
+}
+
+#[test]
+fn the_tables_name_known_actions_with_valid_keys_and_no_conflict() {
+    for (keymap, _) in KEYMAPS {
+        let mut seen = std::collections::HashMap::new();
+        for (id, keys) in table(keymap) {
+            assert!(
+                id.starts_with("window.") || ACTIONS.iter().any(|a| a.id == *id),
+                "{keymap}: {id}"
+            );
+            for keys in keys.split(',').filter(|k| !k.trim().is_empty()) {
+                assert!(Combo::parse(keys).is_some(), "{keymap} {id}: {keys}");
+            }
+        }
+        for action in ACTIONS {
+            for combo in parse_list(default_in(keymap, action.id)) {
+                if let Some(other) = seen.insert(combo, action.id) {
+                    // F5 starts the debugger in VS Code, and resumes it once stopped.
+                    let both = [other, action.id];
+                    assert!(
+                        both.contains(&"debug.debug") && both.contains(&"debug.resume"),
+                        "{keymap}: {combo} is both {other} and {}",
+                        action.id
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_changes_of_the_user_stay_with_their_keymap() {
+    let mut keymap = Overrides::default();
+    keymap.add("file.save", "Ctrl+S", combo("Alt+S"));
+    keymap.choose(VSCODE);
+    assert_eq!(keymap.keymap(), VSCODE);
+    // VS Code has none of them.
+    assert!(keymap.bindings.is_empty());
+    keymap.remove("editor.delete_line", "Ctrl+Shift+K", combo("Ctrl+Shift+K"));
+    assert!(keymap.is_modified("editor.delete_line"));
+    // Back to IntelliJ: its change comes back, the one of VS Code is kept aside.
+    keymap.choose(INTELLIJ_WINDOWS);
+    assert_eq!(keymap.keymap, "");
+    assert_eq!(
+        keymap.effective("file.save", "Ctrl+S"),
+        vec![combo("Ctrl+S"), combo("Alt+S")]
+    );
+    assert!(!keymap.is_modified("editor.delete_line"));
+    let text = serde_json::to_string(&keymap).unwrap();
+    let back: Overrides = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, keymap);
+    keymap.choose(VSCODE);
+    assert!(
+        keymap
+            .effective("editor.delete_line", "Ctrl+Shift+K")
+            .is_empty()
+    );
+    // The same keymap again changes nothing.
+    let before = keymap.clone();
+    keymap.choose(VSCODE);
+    assert_eq!(keymap, before);
+}
+
+#[test]
+fn the_commands_of_the_editor_are_actions() {
+    for id in [
+        "editor.duplicate",
+        "editor.delete_line",
+        "editor.move_line_up",
+        "editor.comment",
+        "editor.extend_selection",
+        "editor.add_next_occurrence",
+        "code.completion",
+        "code.declaration",
+    ] {
+        assert!(ACTIONS.iter().any(|a| a.id == id), "{id}");
+    }
+    // Pressed as the keymap says: Ctrl+D duplicates, Ctrl+Shift+D does not.
+    let overrides = Overrides::default();
+    let keys = default_in(INTELLIJ_WINDOWS, "editor.duplicate");
+    let pressed = |modifiers| {
+        Combo::of(Key::D, modifiers)
+            .is_some_and(|c| overrides.effective("editor.duplicate", keys).contains(&c))
+    };
+    assert!(pressed(Modifiers::COMMAND));
+    assert!(!pressed(Modifiers::COMMAND | Modifiers::SHIFT));
+}

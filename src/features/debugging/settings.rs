@@ -54,6 +54,9 @@ struct Saved {
     /// By the `adapterID` of the adapter: `codelldb`, `pwa-node`, `debugpy`, `java`.
     #[serde(default)]
     exceptions: HashMap<String, Exceptions>,
+    /// Mute Breakpoints: none is given to the adapter, each keeps whether it is on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    muted: bool,
 }
 
 #[derive(Default)]
@@ -145,6 +148,18 @@ impl Settings {
             .or_default();
         if known.filters != filters {
             known.filters = filters;
+            self.save();
+        }
+    }
+
+    /// Whether the breakpoints are muted.
+    pub fn muted(&self) -> bool {
+        self.saved.muted
+    }
+
+    pub fn set_muted(&mut self, muted: bool) {
+        if self.saved.muted != muted {
+            self.saved.muted = muted;
             self.save();
         }
     }

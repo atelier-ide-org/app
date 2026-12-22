@@ -5,6 +5,7 @@
 //! build has one. Each project has a Dependencies node: its configurations and the tree of their
 //! resolved dependencies, from `gradle dependencies`.
 
+pub mod catalog;
 pub mod dependencies;
 
 use crate::i18n::Text;
@@ -435,6 +436,8 @@ pub struct GradlePlugin {
     /// The filter of the dependencies.
     filter: String,
     filter_open: bool,
+    /// The version catalog of the build, `gradle/libs.versions.toml`.
+    catalog: Option<catalog::Catalog>,
 }
 
 impl GradlePlugin {
@@ -447,6 +450,7 @@ impl GradlePlugin {
 
     fn rescan(&mut self) {
         self.projects = scan(&self.root);
+        self.catalog = catalog::Catalog::load(&self.root).filter(|c| !c.is_empty());
         self.loaded = false;
         // The reports on their way are kept: their threads end on their own.
         self.dependencies
@@ -801,6 +805,9 @@ impl BuiltinPlugin for GradlePlugin {
                         }
                     }
                     self.dependencies_node(ui, &project.path);
+                    if project.path == ":" {
+                        self.catalog_node(ui);
+                    }
                 }
             });
         if let Some(tasks) = run {

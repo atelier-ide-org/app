@@ -7,6 +7,7 @@ fn the_fields_give_the_settings_of_a_breakpoint() {
         condition: Some("x > 1".into()),
         hit_condition: None,
         log_message: Some("x = {x}".into()),
+        disabled: false,
     };
     let fields = Fields::of(&breakpoint);
     assert!(fields.log);
