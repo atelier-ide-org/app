@@ -279,6 +279,9 @@ pub struct AssistState {
     pub apply: Option<Vec<TextEdit>>,
     /// Changes to other files, for the caller.
     pub file_edits: Vec<(std::path::PathBuf, Vec<TextEdit>)>,
+    /// The name of the refactoring being made, for the caller to put a label in the Local
+    /// History before its changes.
+    pub refactoring: Option<String>,
     usages: UsageState,
     /// Ctrl+F12 was pressed: show the structure of the file.
     want_symbols: bool,
@@ -366,6 +369,7 @@ impl EditorState {
                     match result {
                         Ok(plan) => {
                             keep = false;
+                            self.assist.refactoring = Some(tr!("rename").into());
                             for file in plan {
                                 match file.path {
                                     None => self.assist.apply = Some(file.edits),
@@ -835,6 +839,7 @@ impl EditorState {
                     }
                 }
                 let changed = !refactoring.files.is_empty();
+                self.assist.refactoring = Some(refactoring.title.clone());
                 for file in refactoring.files {
                     match file.path {
                         None => self.apply_edits(text, file.edits),

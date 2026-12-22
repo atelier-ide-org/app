@@ -24,6 +24,48 @@ pub fn put_label(root: &Path, name: &str) {
     history::put_label(&crate::cli::data_dir(), root, name);
 }
 
+/// When the last label before a refactoring was put, for [`label_before_server_edit`].
+static LAST_REFACTORING: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// A label put by a refactoring this long before covers the changes of the server that follow
+/// it (a move or a code action of jdtls makes its changes through the server).
+const SAME_REFACTORING: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The label put before a refactoring: "Before Rename".
+pub fn before_refactoring(name: &str) -> String {
+    trf!(
+        "local_history.before_refactoring",
+        name = name.trim().trim_end_matches('…')
+    )
+}
+
+/// Puts the label "Before <refactoring>" on the project, as IntelliJ does before a rename, a
+/// change of signature, a move, an extraction or an inlining.
+pub fn label_before(root: &Path, refactoring: &str) {
+    put_label(root, &before_refactoring(refactoring));
+    if let Ok(mut last) = LAST_REFACTORING.lock() {
+        *last = Some(std::time::Instant::now());
+    }
+}
+
+/// Whether the changes a language server asks for need a label of their own: they touch
+/// several files, and no refactoring put one just before (`since` it was put).
+pub fn server_edit_needs_label(files: usize, since: Option<std::time::Duration>) -> bool {
+    files > 1 && since.is_none_or(|since| since > SAME_REFACTORING)
+}
+
+/// Before the changes of a language server to `files` files: "Before <its label>", or "Before
+/// Refactoring", unless they are one file's or a refactoring just put its label.
+pub fn label_before_server_edit(root: &Path, files: usize, label: Option<&str>) {
+    let since = LAST_REFACTORING
+        .lock()
+        .ok()
+        .and_then(|last| last.map(|at| at.elapsed()));
+    if server_edit_needs_label(files, since) {
+        label_before(root, label.unwrap_or(tr!("local_history.refactoring")));
+    }
+}
+
 /// How long ago a time in milliseconds was, from `now`.
 pub fn ago(now: u64, at: u64) -> String {
     let seconds = now.saturating_sub(at) / 1000;

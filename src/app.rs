@@ -724,6 +724,8 @@ pub struct Ide {
     /// The lines to come back to, and the document and revision they were last matched to.
     bookmarks: Vec<bookmarks::Bookmark>,
     bookmark_rev: (usize, u64),
+    /// The description and number being given to a bookmark (Ctrl+F11).
+    bookmark_dialog: Option<bookmarks::Dialog>,
     palette_index: usize,
     /// Files of the project for Search Everywhere, listed in the background.
     file_index: file_index::Index,
@@ -1032,6 +1034,7 @@ impl Ide {
             problems: (0, 0),
             bookmarks: bookmarks::load(&crate::cli::data_dir(), &root),
             bookmark_rev: (usize::MAX, 0),
+            bookmark_dialog: None,
             nav_back: Vec::new(),
             nav_forward: Vec::new(),
             pending_nav: None,
@@ -2496,6 +2499,9 @@ impl Ide {
         }
         if action("bookmarks.toggle") {
             self.toggle_bookmark();
+        }
+        if action("bookmarks.describe") {
+            self.describe_caret_bookmark();
         }
         if action("navigate.recent_locations") {
             self.open_palette_as(PaletteMode::Locations);
@@ -5629,6 +5635,7 @@ impl Ide {
         let mut gutter_command = None;
         let mut run_line = None;
         let mut break_line = None;
+        let mut describe_line = None;
         let mut reformat = false;
         let mut navigate: Option<(crate::languages::Location, Option<PathBuf>, usize)> = None;
         let mut file_edits: Vec<(PathBuf, Vec<crate::languages::TextEdit>)> = Vec::new();
@@ -5951,6 +5958,9 @@ impl Ide {
                     navigate = Some((target, doc.path.clone(), doc.view.cursor));
                 }
                 file_edits = output.file_edits;
+                if let Some(name) = &output.refactoring {
+                    crate::features::local_history::label_before(&self.root, name);
+                }
                 if let Some(message) = output.message {
                     self.status = message;
                 }
@@ -5959,6 +5969,7 @@ impl Ide {
                 }
                 run_line = output.run;
                 break_line = output.breakpoint;
+                describe_line = output.describe_bookmark;
                 reformat |= output.reformat;
                 {
                     use crate::find::Action;
@@ -6037,6 +6048,11 @@ impl Ide {
             && let Some(path) = self.documents.get(self.active).and_then(|d| d.path.clone())
         {
             self.each_builtin(|plugin, ide| plugin.toggle_breakpoint(&path, line, ide));
+        }
+        if let Some(line) = describe_line
+            && let Some(path) = self.documents.get(self.active).and_then(|d| d.path.clone())
+        {
+            self.describe_bookmark(&path, line);
         }
         if let Some((plugin, command)) = gutter_command {
             self.run_builtin_command(plugin, command);
@@ -6756,6 +6772,7 @@ impl Ide {
         self.project_structure_dialog(ctx);
         self.run_dialog(ctx);
         self.tree_dialogs(ctx);
+        self.bookmark_dialog(ctx);
         if self.show_new_file {
             let modal = crate::ui::modal(ctx, "new_file").show(ctx, |ui| {
                 ui.set_width(420.0);
@@ -7422,6 +7439,16 @@ impl Ide {
         let mut chosen = enter
             .then(|| hits.get(self.palette_index).map(|h| h.target.clone()))
             .flatten();
+        // Shift+F11: F2 edits the description of the selected bookmark.
+        if self.palette_mode == PaletteMode::Bookmarks
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F2))
+            && let Some(Target::Place(path, line)) =
+                hits.get(self.palette_index).map(|h| h.target.clone())
+        {
+            self.show_palette = false;
+            self.describe_bookmark(&path, line);
+            return;
+        }
         let width = 680.0_f32.min(ctx.content_rect().width() - 40.0);
         let area = egui::Area::new(egui::Id::unique("search_everywhere"))
             .anchor(Align2::CENTER_TOP, vec2(0.0, 90.0))

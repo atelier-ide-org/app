@@ -20,7 +20,7 @@ impl Ide {
     /// Makes the changes the language servers asked for since the last frame, and answers them.
     pub(super) fn apply_server_edits(&mut self) {
         for request in self.languages.server_edits() {
-            let result = self.apply_workspace_edit(&request.edit);
+            let result = self.apply_workspace_edit(&request.edit, request.label.as_deref());
             match &result {
                 Ok(0) => {}
                 Ok(changed) => {
@@ -53,8 +53,13 @@ impl Ide {
         })
     }
 
-    /// Makes the changes of a `WorkspaceEdit`. How many files changed.
-    fn apply_workspace_edit(&mut self, edit: &serde_json::Value) -> Result<usize, String> {
+    /// Makes the changes of a `WorkspaceEdit`, after a label in the Local History when they
+    /// touch several files. How many files changed.
+    fn apply_workspace_edit(
+        &mut self,
+        edit: &serde_json::Value,
+        label: Option<&str>,
+    ) -> Result<usize, String> {
         let operations = {
             let mut read = |path: &Path| match self.document_of(path) {
                 Some(index) => Some(self.documents[index].text.clone()),
@@ -102,6 +107,15 @@ impl Ide {
                 Operation::Delete { .. } => None,
             });
         }
+        let files: std::collections::HashSet<PathBuf> = (operations.iter())
+            .map(|operation| match operation {
+                Operation::Edit { path, .. }
+                | Operation::Create { path, .. }
+                | Operation::Delete { path, .. } => canonical(path),
+                Operation::Rename { from, .. } => canonical(from),
+            })
+            .collect();
+        crate::features::local_history::label_before_server_edit(&self.root, files.len(), label);
         let mut changed = 0;
         for (operation, text) in operations.into_iter().zip(texts) {
             match operation {

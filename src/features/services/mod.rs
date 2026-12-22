@@ -1,8 +1,8 @@
 //! The Services tool window (Alt+8): one place for what the project runs, as IntelliJ's. The
 //! run configurations come first, with how their last run went and buttons to run, stop and
 //! show them; then what the plugins list ([`BuiltinPlugin::services`]): the debug session, the
-//! contexts of Kubernetes. Each item opens what already shows it: its console, or the tool
-//! window of its plugin.
+//! containers of Docker, the contexts of Kubernetes, the saved connections of the Database
+//! plugin. Each item opens what already shows it: its console, or the tool window of its plugin.
 
 use crate::{
     plugins::builtin::{BuiltinPlugin, Dock, Host, RunAction, ToolWindow},
@@ -84,6 +84,53 @@ impl Item {
             state: state.unwrap_or(State::Idle),
             run: Some(name),
             tool: None,
+        }
+    }
+}
+
+/// The saved connections of the Database plugin, from its `databases.json` (a list of
+/// `{ "name", "kind", "uri" }`): each one's name and the name of its kind of database. Nothing
+/// when the text is not such a list.
+pub fn saved_databases(text: &str) -> Vec<(String, &'static str)> {
+    #[derive(serde::Deserialize)]
+    struct Saved {
+        name: String,
+        #[serde(default)]
+        kind: String,
+    }
+    let saved: Vec<Saved> = serde_json::from_str(text).unwrap_or_default();
+    saved
+        .into_iter()
+        .map(|s| {
+            let kind = match s.kind.as_str() {
+                "mongodb" | "" => "MongoDB",
+                "postgresql" => "PostgreSQL",
+                "mysql" => "MySQL",
+                "mariadb" => "MariaDB",
+                "sqlserver" => "SQL Server",
+                "oracle" => "Oracle",
+                "sqlite" => "SQLite",
+                "redis" => "Redis",
+                _ => "",
+            };
+            (s.name, kind)
+        })
+        .collect()
+}
+
+impl Item {
+    /// A saved connection of the Database plugin, which its tool window shows.
+    pub fn database(name: &str, kind: &str, icon: &'static str, tool: &'static ToolWindow) -> Self {
+        Self {
+            group: tr!("services.databases"),
+            icon,
+            label: match kind {
+                "" => name.to_string(),
+                kind => format!("{name} · {kind}"),
+            },
+            state: State::Idle,
+            run: None,
+            tool: Some(tool),
         }
     }
 }

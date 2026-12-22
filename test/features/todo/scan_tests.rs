@@ -1,4 +1,10 @@
 use super::*;
+use crate::features::todo::patterns::{Pattern, compile, defaults};
+
+/// IntelliJ's patterns: the tests do not read those of the user.
+fn todos_in(text: &str, syntax: Syntax) -> Vec<Todo> {
+    todos_matching(text, syntax, &compile(&defaults()))
+}
 
 fn found(name: &str, text: &str) -> Vec<(usize, String)> {
     let syntax = syntax(Path::new(name)).expect("a known language");
@@ -117,9 +123,36 @@ fn the_project_scan_reads_the_files_on_disk() {
     std::fs::write(root.join("src/b.rs"), "fn b() { todo!() }\n").unwrap();
     std::fs::write(root.join("node_modules/dep/i.js"), "// TODO dep\n").unwrap();
     let mut files = Vec::new();
-    scan_project(&root, &AtomicBool::new(false), |path, todos| {
-        files.push((path, todos.len()))
-    });
+    scan_project_matching(
+        &root,
+        &compile(&defaults()),
+        &AtomicBool::new(false),
+        |path, todos| files.push((path, todos.len())),
+    );
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(files, vec![(root.join("src").join("a.rs"), 2)]);
+}
+
+#[test]
+fn the_patterns_of_the_user_replace_todo_and_fixme() {
+    let syntax = syntax(Path::new("a.rs")).unwrap();
+    let text = "// TODO: no\n// HACK: around it\n// hack: lower\n// @bug here\n";
+    let patterns = [
+        Pattern::new(r"\bHACK\b.*", true),
+        Pattern::new(r"@bug\b.*", false),
+    ];
+    let todos = todos_matching(text, syntax, &compile(&patterns));
+    let shown: Vec<(usize, usize, &str)> = todos
+        .iter()
+        .map(|t| (t.line, t.length, t.text.as_str()))
+        .collect();
+    assert_eq!(shown, vec![(1, 4, "HACK: around it"), (3, 4, "@bug here")]);
+}
+
+#[test]
+fn no_pattern_finds_nothing() {
+    let syntax = syntax(Path::new("a.rs")).unwrap();
+    assert!(todos_matching("// TODO x\n", syntax, &compile(&[])).is_empty());
+    let invalid = [Pattern::new("todo(", false), Pattern::new("  ", false)];
+    assert!(todos_matching("// TODO x\n", syntax, &compile(&invalid)).is_empty());
 }

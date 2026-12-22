@@ -707,8 +707,9 @@ pub struct Options<'a> {
     pub sticky_lines: bool,
     /// The path of the code at the caret above the editor.
     pub breadcrumbs: bool,
-    /// The lines (0-based) that have a bookmark, and its number when it has one.
-    pub bookmarks: &'a [(usize, Option<u8>)],
+    /// The lines (0-based) that have a bookmark, its number when it has one, and its
+    /// description (the tooltip of its mark; empty for none).
+    pub bookmarks: &'a [(usize, Option<u8>, String)],
     /// The misspelled words of the comments and strings are underlined.
     pub spellcheck: bool,
     /// A background for whole lines (0-based), sorted by line: the changes of a diff.
@@ -746,6 +747,10 @@ pub struct Output {
     pub message: Option<String>,
     /// Reformat Code was chosen in the menu of the text.
     pub reformat: bool,
+    /// Edit Bookmark Description was chosen in the menu of the gutter, for this line (0-based).
+    pub describe_bookmark: Option<usize>,
+    /// A refactoring is making its changes: its name, for a label in the Local History.
+    pub refactoring: Option<String>,
 }
 
 /// What a read-only editor does with an event: it moves, selects, folds and copies, nothing more.
@@ -3080,6 +3085,7 @@ impl EditorState {
                     .gutter_line
                     .filter(|_| !opt.read_only)
                     .and_then(|line| rollback::revert_at(opt.marks, line));
+                let reverts = revert.is_some();
                 if let Some(revert) = revert {
                     if crate::ui::menu_item(
                         ui,
@@ -3093,7 +3099,17 @@ impl EditorState {
                         self.rollback.chosen = Some(revert);
                         ui.close();
                     }
-                } else if opt.gutter_commands.is_empty() {
+                }
+                let bookmark = (self.rollback.gutter_line)
+                    .filter(|line| opt.bookmarks.iter().any(|(l, _, _)| l == line));
+                if let Some(line) = bookmark {
+                    if crate::ui::menu_item(ui, None, tr!("edit_bookmark_description"), None, false)
+                        .clicked()
+                    {
+                        output.describe_bookmark = Some(line);
+                        ui.close();
+                    }
+                } else if !reverts && opt.gutter_commands.is_empty() {
                     crate::ui::menu_entry(ui, None, tr!("no_actions"), None, false, false);
                 }
                 for (plugin, command) in opt.gutter_commands {
@@ -3438,10 +3454,17 @@ impl EditorState {
                         color,
                     );
                 }
-                if let Some((_, number)) = opt.bookmarks.iter().find(|(l, _)| *l == index) {
+                if let Some((_, number, description)) =
+                    opt.bookmarks.iter().find(|(l, _, _)| *l == index)
+                {
                     let x = left + 3.0;
                     // A numbered one is wider, to hold its digit.
                     let w = if number.is_some() { 11.0 } else { 7.0 };
+                    if !description.is_empty() {
+                        let zone = Rect::from_min_size(pos2(x - 1.0, y), vec2(w + 2.0, row));
+                        ui.interact(zone, id.with(("bookmark", index)), egui::Sense::hover())
+                            .on_hover_text(description);
+                    }
                     painter.add(egui::Shape::convex_polygon(
                         vec![
                             pos2(x, y + 2.0),
@@ -3591,6 +3614,7 @@ impl EditorState {
         (output.errors, output.warnings) = self.assist.counts();
         output.navigate = self.assist.navigate.take();
         output.file_edits = std::mem::take(&mut self.assist.file_edits);
+        output.refactoring = self.assist.refactoring.take();
         output.message = self.assist.message.take();
         output
     }

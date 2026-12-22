@@ -845,6 +845,7 @@ impl EditorState {
         match result {
             Ok(change) => {
                 let name_at = change.name_at;
+                self.assist.refactoring = Some(which.title().into());
                 self.apply_edits(text, change.edits);
                 if let Some(at) = name_at {
                     let word = self.word_at(text, at.min(text.len()));

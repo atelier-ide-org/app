@@ -73,3 +73,35 @@ fn a_run_configuration_is_its_own_run() {
     assert_eq!(State::Running.icon(), None);
     assert_eq!(State::Idle.describe(), "");
 }
+
+#[test]
+fn the_saved_connections_of_the_database_plugin_are_read_with_the_name_of_their_kind() {
+    let text = r#"[
+        { "name": "shop", "kind": "postgresql", "uri": "postgres://localhost/shop" },
+        { "name": "cache", "kind": "redis", "uri": "redis://localhost" },
+        { "name": "old", "uri": "mongodb://localhost" },
+        { "name": "new", "kind": "cockroach", "uri": "x" }
+    ]"#;
+    assert_eq!(
+        saved_databases(text),
+        vec![
+            ("shop".to_string(), "PostgreSQL"),
+            ("cache".to_string(), "Redis"),
+            ("old".to_string(), "MongoDB"),
+            ("new".to_string(), ""),
+        ]
+    );
+    assert!(saved_databases("").is_empty());
+    assert!(saved_databases("{\"name\": \"x\"}").is_empty());
+}
+
+#[test]
+fn a_saved_connection_is_listed_under_databases_and_opens_the_tool_window() {
+    let item = Item::database("shop", "PostgreSQL", "database", &TOOL);
+    assert_eq!(item.group, tr!("services.databases"));
+    assert_eq!(item.label, "shop · PostgreSQL");
+    assert_eq!(item.state, State::Idle);
+    assert!(item.run.is_none());
+    assert_eq!(item.tool.map(|t| t.id), Some("test.tool"));
+    assert_eq!(Item::database("x", "", "database", &TOOL).label, "x");
+}

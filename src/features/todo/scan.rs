@@ -1,15 +1,15 @@
 //! Finding the TODO and FIXME comments of a file, and of every file of the project.
 //!
-//! As IntelliJ does, a TODO is the word `todo` or `fixme` (any case, a whole word) inside a
-//! comment: the comments are told apart from the code by the comment syntax of the language of
+//! As IntelliJ does, a TODO is a match of one of the patterns of Settings > Editor > TODO
+//! ([`super::patterns`]; by default the word `todo` or `fixme`, any case) inside a comment: the comments are told apart from the code by the comment syntax of the language of
 //! the file, guessed from its name, and strings are skipped. A file of no known language has no
 //! TODO.
 
-use regex::{Regex, RegexBuilder};
+use regex::Regex;
 use std::{
     ops::Range,
     path::{Path, PathBuf},
-    sync::{LazyLock, atomic::AtomicBool},
+    sync::atomic::AtomicBool,
 };
 
 /// Files larger than this are not read, as for Find in Files.
@@ -18,7 +18,8 @@ const MAX_FILE: u64 = 2 * 1024 * 1024;
 /// A TODO comment, for the list of the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Todo {
-    /// 0-based line, and column and length in characters of the word `TODO` or `FIXME`.
+    /// 0-based line, and column and length in characters of the word the match starts with
+    /// (`TODO`, `FIXME`).
     pub line: usize,
     pub column: usize,
     pub length: usize,
@@ -229,21 +230,17 @@ pub fn comments(text: &str, syntax: Syntax) -> Vec<Range<usize>> {
     spans
 }
 
-static WORD: LazyLock<Regex> = LazyLock::new(|| {
-    RegexBuilder::new(r"\b(?:todo|fixme)\b")
-        .case_insensitive(true)
-        .build()
-        .expect("TODO pattern")
-});
-
-/// The TODO comments of a file's text, one at most per line.
-pub fn todos_in(text: &str, syntax: Syntax) -> Vec<Todo> {
+/// The TODO comments of a file's text that `pattern` finds, one at most per line.
+pub fn todos_matching(text: &str, syntax: Syntax, pattern: &Regex) -> Vec<Todo> {
     let starts: Vec<usize> = std::iter::once(0)
         .chain(text.match_indices('\n').map(|(i, _)| i + 1))
         .collect();
     let mut todos: Vec<Todo> = Vec::new();
     for span in comments(text, syntax) {
-        for found in WORD.find_iter(&text[span.clone()]) {
+        for found in pattern.find_iter(&text[span.clone()]) {
+            if found.as_str().trim().is_empty() {
+                continue;
+            }
             let start = span.start + found.start();
             let line = starts.partition_point(|&s| s <= start) - 1;
             if todos.last().is_some_and(|t| t.line == line) {
@@ -252,16 +249,28 @@ pub fn todos_in(text: &str, syntax: Syntax) -> Vec<Todo> {
             let end = text[start..span.end]
                 .find('\n')
                 .map_or(span.end, |n| start + n);
+            let word = leading_word(found.as_str());
             todos.push(Todo {
                 line,
                 column: text[starts[line]..start].chars().count(),
-                length: found.as_str().chars().count(),
+                length: word.chars().count(),
                 text: text[start..end].trim().chars().take(300).collect(),
-                fixme: found.as_str().eq_ignore_ascii_case("fixme"),
+                fixme: word.eq_ignore_ascii_case("fixme"),
             });
         }
     }
     todos
+}
+
+/// The word a match starts with (`TODO` of `TODO: later`), shown in bold; up to its first
+/// space when it starts with something else.
+fn leading_word(found: &str) -> &str {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let end = match found.starts_with(word) {
+        true => found.find(|c: char| !word(c)),
+        false => found.find(char::is_whitespace),
+    };
+    &found[..end.unwrap_or(found.len())]
 }
 
 /// Whether the project scan looks at `path`: a file of the project, out of the folders searches
@@ -280,6 +289,10 @@ pub fn scanned(root: &Path, path: &Path) -> bool {
 
 /// The TODO comments of a file on disk; empty for a large or binary file.
 pub fn todos_of(path: &Path) -> Vec<Todo> {
+    todos_of_matching(path, &super::patterns::regex())
+}
+
+fn todos_of_matching(path: &Path, pattern: &Regex) -> Vec<Todo> {
     let Some(syntax) = syntax(path) else {
         return Vec::new();
     };
@@ -293,17 +306,27 @@ pub fn todos_of(path: &Path) -> Vec<Todo> {
         return Vec::new();
     }
     let text = String::from_utf8_lossy(&bytes);
-    todos_in(&text, syntax)
+    todos_matching(&text, syntax, pattern)
 }
 
 /// Looks for the TODO comments of every file of the project, through the walk of Find in Files
 /// (it skips the same folders), reporting each file that has some. Stops when `cancel` is set.
-pub fn scan_project(root: &Path, cancel: &AtomicBool, mut report: impl FnMut(PathBuf, Vec<Todo>)) {
-    crate::search::search_project(root, &WORD, "", cancel, usize::MAX / 2, |hits| {
+pub fn scan_project(root: &Path, cancel: &AtomicBool, report: impl FnMut(PathBuf, Vec<Todo>)) {
+    scan_project_matching(root, &super::patterns::regex(), cancel, report)
+}
+
+/// [`scan_project`] with these patterns.
+pub fn scan_project_matching(
+    root: &Path,
+    pattern: &Regex,
+    cancel: &AtomicBool,
+    mut report: impl FnMut(PathBuf, Vec<Todo>),
+) {
+    crate::search::search_project(root, pattern, "", cancel, usize::MAX / 2, |hits| {
         if !scanned(root, &hits.path) {
             return;
         }
-        let todos = todos_of(&hits.path);
+        let todos = todos_of_matching(&hits.path, pattern);
         if !todos.is_empty() {
             report(hits.path, todos);
         }

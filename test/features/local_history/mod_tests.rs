@@ -40,3 +40,36 @@ fn the_sides_of_a_change_are_the_version_before_it_or_the_file_now() {
     assert_eq!(sides(&change, false), (String::new(), "two\n".into()));
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_refactoring_puts_the_label_before_it() {
+    let name = before_refactoring(" Change Signature… ");
+    assert_eq!(
+        name,
+        trf!(
+            "local_history.before_refactoring",
+            name = "Change Signature"
+        )
+    );
+    assert!(name.contains("Change Signature") && !name.contains('…'));
+    let base =
+        std::env::temp_dir().join(format!("atelier-refactoring-label-{}", std::process::id()));
+    let root = Path::new("/project");
+    history::put_label(&base, root, &name);
+    let labels = history::labels(&base, root);
+    let _ = fs::remove_dir_all(&base);
+    assert_eq!(labels.len(), 1);
+    assert_eq!(labels[0].name, name);
+}
+
+#[test]
+fn a_server_edit_has_its_own_label_when_it_changes_several_files_after_no_refactoring() {
+    use std::time::Duration;
+    assert!(server_edit_needs_label(2, None));
+    assert!(!server_edit_needs_label(1, None), "one file: no label");
+    assert!(
+        !server_edit_needs_label(3, Some(Duration::from_secs(2))),
+        "the move's label covers it"
+    );
+    assert!(server_edit_needs_label(3, Some(Duration::from_secs(60))));
+}
