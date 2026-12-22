@@ -19,6 +19,9 @@ pub fn language_of(path: &Path) -> Option<&'static str> {
         "java" => "java",
         "js" | "jsx" | "mjs" | "cjs" => "js",
         "ts" | "tsx" | "mts" | "cts" => "ts",
+        "go" => "go",
+        "c" | "h" => "c",
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
         _ => return None,
     })
 }
@@ -28,6 +31,8 @@ pub fn syntax_errors(path: &Path, text: &str) -> Vec<Diagnostic> {
     match language_of(path) {
         Some("rs") => rust::analysis::syntax_errors(text),
         Some("java") => super::java::analysis::syntax_errors(text),
+        Some("go") => super::go::analysis::syntax_errors(text),
+        Some("c" | "cpp") => super::cpp::analysis::syntax_errors(text),
         Some(language) => {
             let _dialect = javascript::analysis::use_dialect(javascript::analysis::Dialect::of(
                 Some(path),

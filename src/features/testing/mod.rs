@@ -339,6 +339,17 @@ fn run_main(path: &Path, target: &Target, host: &mut dyn Host) {
         }
         return;
     }
+    if extension == "go"
+        && let Some(dir) = path.parent()
+    {
+        // The package of the file, all its files: `go run .` in its folder.
+        if host.save_files() {
+            let args = vec!["run".to_string(), ".".to_string()];
+            let line = crate::plugins::command_in(dir, &root, "go", &args);
+            host.run_configuration("go run .".into(), line);
+        }
+        return;
+    }
     if extension == "java"
         && let Some((dir, program, args)) = command::maven_program(path, &target.path, &root)
     {

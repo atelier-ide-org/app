@@ -1,0 +1,23 @@
+{
+  "cpp.cannot_install_server": "Cannot install clangd: {e}",
+  "cpp.command_cmake": "C/C++: write compile_commands.json (CMake)",
+  "cpp.command_install": "C/C++: install the language server (clangd)",
+  "cpp.command_restart": "C/C++: restart the language server",
+  "cpp.formatter_failed": "clang-format could not format the file: {error}",
+  "cpp.installing_server": "Installing clangd…",
+  "cpp.needs_server": "This action needs clangd: install it from Search Everywhere (\"C/C++: install\") or with LLVM",
+  "cpp.no_cmake": "No CMakeLists.txt at the root of the project",
+  "cpp.no_compile_commands": "clangd does not know the flags of this CMake project: run \"C/C++: write compile_commands.json\" from Search Everywhere",
+  "cpp.no_formatter": "clang-format cannot be found: install LLVM (https://releases.llvm.org)",
+  "cpp.no_release": "clangd has no release for this system: install it with the package manager (apt install clangd, brew install llvm)",
+  "cpp.server_installed": "clangd installed",
+  "cpp.snippet.class": "class",
+  "cpp.snippet.for": "for loop",
+  "cpp.snippet.guard": "include guard",
+  "cpp.snippet.if": "if",
+  "cpp.snippet.include": "#include",
+  "cpp.snippet.main": "main function",
+  "cpp.snippet.once": "#pragma once",
+  "cpp.snippet.struct": "struct",
+  "cpp.snippet.while": "while loop"
+}

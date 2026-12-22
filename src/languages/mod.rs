@@ -6,9 +6,11 @@
 //! a [`Oneshot`] the editor polls.
 
 pub mod change_signature;
+pub mod cpp;
 pub mod css;
 pub mod external;
 pub mod format;
+pub mod go;
 pub mod html;
 pub mod inspect;
 pub mod java;
@@ -484,7 +486,9 @@ impl Service {
         service.add(Box::new(css::provider(root, repaint.clone())));
         service.add(Box::new(html::provider(root, repaint.clone())));
         service.add(Box::new(html::pug_provider(root, repaint.clone())));
-        service.add(Box::new(python::provider(root, repaint)));
+        service.add(Box::new(python::provider(root, repaint.clone())));
+        service.add(Box::new(go::provider(root, repaint.clone())));
+        service.add(Box::new(cpp::provider(root, repaint)));
         service.add(Box::new(json::Json::new(service.schemas.clone())));
         service
     }

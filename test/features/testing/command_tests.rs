@@ -196,3 +196,78 @@ fn maven_and_gradle_get_the_class() {
         Some(project.0.join("g/lib").join(file))
     );
 }
+
+const GO_TESTS: &str = "\
+package store
+
+import \"testing\"
+
+func TestAdd(t *testing.T) {}
+
+func TestRemove(t *testing.T) {}
+
+func BenchmarkAdd(b *testing.B) {}
+";
+
+#[test]
+fn go_runs_the_tests_asked_for_in_their_package() {
+    let project = Project::new(
+        "go",
+        &[
+            ("go.mod", "module example.com/app\n"),
+            ("store/store_test.go", GO_TESTS),
+        ],
+    );
+    let plan = project
+        .plan(vec![project.pick(
+            "store/store_test.go",
+            &["TestAdd"],
+            false,
+            false,
+        )])
+        .expect("plan");
+    assert_eq!(plan.program, "go");
+    assert_eq!(
+        plan.args,
+        words(&["test", "-json", "-run", "^TestAdd$", "./store"])
+    );
+    assert_eq!(plan.places.dir, project.0);
+    assert!(matches!(&plan.live, Live::GoTest { path, .. } if path == "example.com/app"));
+
+    // A whole file: its tests, and its benchmarks alone with -bench.
+    let plan = project
+        .plan(vec![project.pick("store/store_test.go", &[], false, false)])
+        .expect("plan");
+    assert_eq!(
+        plan.args,
+        words(&[
+            "test",
+            "-json",
+            "-bench",
+            "^BenchmarkAdd$",
+            "-run",
+            "^(TestAdd|TestRemove)$",
+            "./store"
+        ])
+    );
+
+    // The whole project.
+    let plan = project.plan(Vec::new()).expect("plan");
+    assert_eq!(plan.args, words(&["test", "-json", "./..."]));
+}
+
+#[test]
+fn go_pattern_of_a_subtest() {
+    let pick = Pick {
+        file: PathBuf::from("a_test.go"),
+        path: vec!["TestTable".into(), "one case".into()],
+        suite: false,
+        many: false,
+        id: None,
+    };
+    assert_eq!(
+        go_pattern(&[&pick]).as_deref(),
+        Some("^TestTable$/^one_case$")
+    );
+    assert_eq!(go_pattern(&[]), None);
+}

@@ -236,7 +236,7 @@ pub fn ensure(
     }
 }
 
-fn download(url: &str, file: &Path, progress: &dyn Fn(u64, u64)) -> Result<(), String> {
+pub(crate) fn download(url: &str, file: &Path, progress: &dyn Fn(u64, u64)) -> Result<(), String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(1800)))
         .build()

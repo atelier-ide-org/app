@@ -1,7 +1,7 @@
 //! What can be run in a file: its tests, the groups they are in, and its `main`. Read with
 //! tree-sitter, for the icons of the gutter and to find a test of the results again.
 
-use crate::languages::{java, javascript, python, rust};
+use crate::languages::{go, java, javascript, python, rust};
 use std::path::Path;
 use tree_sitter::Node;
 
@@ -56,6 +56,11 @@ pub fn find(path: &Path, language: &str, text: &str) -> Vec<Target> {
                 python_items(tree.root_node(), path, text, &mut out);
             }
         }
+        "go" if text.contains("func ") => {
+            if let Some(tree) = go::analysis::parse(text) {
+                go_items(tree.root_node(), path, text, &mut out);
+            }
+        }
         "java" if text.contains('@') || text.contains("main") => {
             if let Some(tree) = java::analysis::parse(text) {
                 java_classes(tree.root_node(), text, &mut Vec::new(), &mut out);
@@ -86,6 +91,59 @@ fn group(out: &mut Vec<Target>, at: usize, line: usize, path: &[String], many: b
                 many,
             },
         );
+    }
+}
+
+// ---- Go ----------------------------------------------------------------------------------
+
+/// What `go test` runs of a function of a `_test.go` file: `TestX`, `BenchmarkX`, `ExampleX`,
+/// `FuzzX`, whose next letter is not a lower-case one (`Testing` is not a test).
+pub fn go_test_kind(name: &str) -> Option<&'static str> {
+    ["Test", "Benchmark", "Example", "Fuzz"]
+        .into_iter()
+        .find(|prefix| {
+            name.strip_prefix(prefix)
+                .is_some_and(|rest| !rest.starts_with(|c: char| c.is_lowercase()))
+        })
+}
+
+fn go_items(root: Node, path: &Path, text: &str, out: &mut Vec<Target>) {
+    let test_file = path
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().ends_with("_test.go"));
+    let main_package = children(root).into_iter().any(|n| {
+        n.kind() == "package_clause"
+            && children(n)
+                .first()
+                .is_some_and(|name| slice(*name, text) == "main")
+    });
+    for node in children(root) {
+        if node.kind() != "function_declaration" {
+            continue;
+        }
+        let Some(name) = node.child_by_field_name("name").map(|n| slice(n, text)) else {
+            continue;
+        };
+        let line = node.start_position().row;
+        if test_file && go_test_kind(name).is_some() {
+            // `t.Run` makes subtests whose names are only known when they run.
+            let many = node
+                .child_by_field_name("body")
+                .is_some_and(|b| slice(b, text).contains(".Run("));
+            out.push(Target {
+                line,
+                kind: Kind::Test,
+                path: vec![name.to_string()],
+                many,
+            });
+        } else if !test_file && main_package && name == "main" {
+            out.push(Target {
+                line,
+                kind: Kind::Main,
+                path: vec!["main".into()],
+                many: false,
+            });
+        }
     }
 }
 

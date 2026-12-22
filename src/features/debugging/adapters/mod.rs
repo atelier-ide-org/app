@@ -1,11 +1,14 @@
 //! The debug adapters: the programs that speak the Debug Adapter Protocol for a language
-//! (codelldb for Rust, js-debug for Node.js, debugpy for Python, java-debug for Java), how the
+//! (codelldb for Rust and C/C++, js-debug for Node.js, debugpy for Python, java-debug for Java,
+//! Delve for Go), how the
 //! IDE gets them, and what each is asked to debug.
 
 pub mod attach;
 mod command;
-mod install;
+mod go;
+pub(crate) mod install;
 pub mod java;
+mod native;
 mod node;
 mod python;
 mod rust;
@@ -73,6 +76,7 @@ enum Language {
     Rust,
     Node,
     Python,
+    Go,
 }
 
 /// The language of the program a command starts with (`cargo`, `npm`, `python3`…).
@@ -83,6 +87,8 @@ fn language_of_program(name: &str) -> Option<Language> {
         Some(Language::Node)
     } else if python::is_program(name) {
         Some(Language::Python)
+    } else if go::is_program(name) {
+        Some(Language::Go)
     } else {
         None
     }
@@ -95,6 +101,7 @@ fn language_of_file(file: &Path) -> Option<Language> {
         "rs" => Some(Language::Rust),
         "js" | "mjs" | "cjs" | "ts" | "mts" | "cts" | "tsx" => Some(Language::Node),
         "py" => Some(Language::Python),
+        "go" => Some(Language::Go),
         _ => None,
     }
 }
@@ -107,7 +114,8 @@ pub fn supports(target: &Target) -> bool {
                 Some(Language::Rust) => rust::parse(&line.words).is_ok(),
                 Some(Language::Node) => node::parse(&line.words).is_ok(),
                 Some(Language::Python) => python::parse(&line.words).is_ok(),
-                None => false,
+                Some(Language::Go) => go::parse(&line.words).is_ok(),
+                None => native_program(target, config, &line).is_some(),
             }
         }),
         (None, Some(file)) => language_of_file(file).is_some(),
@@ -150,7 +158,18 @@ pub fn prepare(target: &Target, progress: &dyn Fn(String)) -> Result<Adapter, St
                 if java::supports(target) {
                     return java::prepare(target, progress);
                 }
-                return Err(unsupported(&line?.words));
+                let line = line?;
+                let Some(program) = native_program(target, config, &line) else {
+                    return Err(unsupported(&line.words));
+                };
+                let start = Start {
+                    title: title(target),
+                    root: &target.root,
+                    dir: line_dir(&target.root, config, &line),
+                    env: line.env.clone(),
+                    progress,
+                };
+                return native::prepare(&start, program, &line.words[1..]);
             };
             let line = line?;
             let start = Start {
@@ -167,6 +186,7 @@ pub fn prepare(target: &Target, progress: &dyn Fn(String)) -> Result<Adapter, St
                 Language::Rust => rust::prepare(&start, rust::parse(&line.words)?),
                 Language::Node => node::prepare(&start, node::parse(&line.words)?),
                 Language::Python => python::prepare(&start, python::parse(&line.words)?),
+                Language::Go => go::prepare(&start, go::parse(&line.words)?),
             }
         }
         (None, Some(file)) => {
@@ -190,10 +210,25 @@ pub fn prepare(target: &Target, progress: &dyn Fn(String)) -> Result<Adapter, St
                 Language::Rust => rust::prepare_file(start, file),
                 Language::Node => node::prepare_file(start, file),
                 Language::Python => python::prepare_file(start, file),
+                Language::Go => go::prepare_file(start, file),
             }
         }
         (None, None) => Err(tr!("debugging.adapters.nothing").into()),
     }
+}
+
+/// The folder a command of a configuration runs in.
+fn line_dir(root: &Path, config: &Config, line: &command::Line) -> PathBuf {
+    match &line.dir {
+        Some(dir) => folder(root, &config.dir).join(dir),
+        None => folder(root, &config.dir),
+    }
+}
+
+/// The program of C or C++ a configuration starts, debugged with codelldb.
+fn native_program(target: &Target, config: &Config, line: &command::Line) -> Option<PathBuf> {
+    let program = line.words.first()?;
+    native::executable(program, &line_dir(&target.root, config, line))
 }
 
 /// What a language is given to prepare its adapter.

@@ -2190,6 +2190,13 @@ impl Ide {
             "rs" => plugins::shell_command("cargo", &["run".into()]),
             "py" => plugins::shell_command("python", &["-u".into(), path]),
             "java" => plugins::shell_command("java", &[path]),
+            // The package of the file, all its files.
+            "go" => match std::path::Path::new(&path).parent() {
+                Some(dir) => {
+                    plugins::command_in(dir, &self.root, "go", &["run".into(), ".".into()])
+                }
+                None => plugins::shell_command("go", &["run".into(), path]),
+            },
             "js" => plugins::shell_command("node", &[path]),
             "ts" => plugins::shell_command("tsx", &[path]),
             "html" => {
@@ -2215,6 +2222,7 @@ impl Ide {
             "rs" => crate::wsl::shell_command("cargo", &["run".into()]),
             "py" => crate::wsl::shell_command("python3", &["-u".into(), path]),
             "java" => crate::wsl::shell_command("java", &[path]),
+            "go" => crate::wsl::shell_command("go", &["run".into(), path]),
             "js" => crate::wsl::shell_command("node", &[path]),
             "ts" => crate::wsl::shell_command("tsx", &[path]),
             "html" => format!(

@@ -236,7 +236,21 @@ fn run(
         _ => None,
     };
     let pytest = matches!(plan.live, Live::Pytest);
+    let mut go = match &plan.live {
+        Live::GoTest { module, path } => Some(report::GoTest::new(module.clone(), path.clone())),
+        _ => None,
+    };
     let mut take = |line: String| {
+        if let Some(go) = &mut go {
+            let told = go.line(&line);
+            if let Some(case) = told.case {
+                send(Event::Cases(vec![case]));
+            }
+            if let Some(shown) = told.shown {
+                send(Event::Line(shown));
+            }
+            return;
+        }
         if let Some(cargo) = &mut cargo {
             match cargo.line(&line) {
                 Some(Told::Total(count)) => send(Event::Total(count)),

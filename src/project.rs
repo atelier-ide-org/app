@@ -445,7 +445,7 @@ pub fn language(path: &Path) -> &'static str {
         "xml" | "svg" => "xml",
         "sh" | "bash" | "zsh" => "sh",
         "c" | "h" => "c",
-        "cpp" | "cc" | "cxx" | "hpp" => "cpp",
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
         "cs" => "cs",
         "go" => "go",
         "rb" => "rb",

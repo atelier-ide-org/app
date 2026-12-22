@@ -1,8 +1,8 @@
 {
   "debugging.adapters.wsl": "Debugging is not available yet for a project opened through WSL.",
   "debugging.adapters.nothing": "Nothing to debug: open a file or choose a run configuration.",
-  "debugging.adapters.unsupported_file": "{file} cannot be debugged: Atelier debugs Rust, JavaScript, TypeScript, Python and Java files.",
-  "debugging.adapters.unsupported_command": "“{command}” cannot be debugged. Atelier debugs: cargo run, cargo test, node file.js, npm run script (also pnpm, yarn, bun run, npx), tsx file.ts, python file.py and python -m module.",
+  "debugging.adapters.unsupported_file": "{file} cannot be debugged: Atelier debugs Rust, JavaScript, TypeScript, Python, Java and Go files.",
+  "debugging.adapters.unsupported_command": "“{command}” cannot be debugged. Atelier debugs: cargo run, cargo test, node file.js, npm run script (also pnpm, yarn, bun run, npx), tsx file.ts, python file.py, python -m module, go run, go test and a program built from C or C++ (./build/app).",
   "debugging.adapters.open_quote": "The command has a quote that is not closed.",
   "debugging.adapters.shell": "The command uses “{word}”, which only a shell understands: Atelier debugs a single program.",
   "debugging.adapters.unsupported_system": "{name} has no version for this system.",
@@ -26,5 +26,8 @@
   "debugging.adapters.no_python": "Python was not found: install it, or choose one in Runtimes.",
   "debugging.adapters.python_failed": "Python could not be started: {error}",
   "debugging.adapters.installing_debugpy": "Installing debugpy…",
-  "debugging.adapters.no_inspector": "Node.js process {pid} could not open its inspector: {error}"
+  "debugging.adapters.no_inspector": "Node.js process {pid} could not open its inspector: {error}",
+  "debugging.adapters.no_go": "Go was not found: install it from https://go.dev/dl.",
+  "debugging.adapters.no_delve": "Delve was not found: install it with go install github.com/go-delve/delve/cmd/dlv@latest.",
+  "debugging.adapters.installing_delve": "Installing Delve…"
 }
