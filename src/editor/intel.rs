@@ -24,7 +24,6 @@ use eframe::egui::{
     vec2,
 };
 use std::{
-    fs,
     ops::Range,
     time::{Duration, Instant},
 };
@@ -155,9 +154,7 @@ fn entry_of(item: &HierarchyItem, indent: usize) -> Entry {
 /// A few lines of the file of `place`, around the line.
 fn code_around(place: &Location, text: &str) -> Vec<String> {
     let source = match &place.path {
-        Some(path) => fs::read_to_string(path)
-            .ok()
-            .filter(|t| t.len() <= 4_000_000),
+        Some(path) => crate::languages::open_texts::read(path).filter(|t| t.len() <= 4_000_000),
         None => Some(text.to_string()),
     };
     let Some(source) = source else {

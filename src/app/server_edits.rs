@@ -41,7 +41,7 @@ impl Ide {
 
     /// The index of the open document of a file, the one its changes are made in. Not one still
     /// being read (its text is not there yet) nor one shown as an image: its file changes.
-    fn document_of(&self, path: &Path) -> Option<usize> {
+    pub(super) fn document_of(&self, path: &Path) -> Option<usize> {
         let wanted = canonical(path);
         self.documents.iter().position(|d| {
             d.loading.is_none()

@@ -186,3 +186,32 @@ export const assist = 1;
     assert_eq!(plan.len(), 1);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A file open in the IDE with changes not saved is renamed in its document's text: the edits
+/// land where the name is in the editor, not where it is on disk.
+#[test]
+fn an_open_file_is_renamed_in_its_unsaved_text() {
+    let root = std::env::temp_dir().join(format!("atelier-rename-open-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let main = root.join("main.js");
+    std::fs::write(&main, "import { helper } from './lib.js';\nhelper();\n").unwrap();
+    // In the editor, two lines were added above the call and not saved.
+    let unsaved = "import { helper } from './lib.js';\n// one\n// two\nconst y = helper();\n";
+    crate::languages::open_texts::set(&main, unsaved);
+    let lib = root.join("lib.js");
+    let (text, offset) = at("export function hel|per() {}\n");
+    std::fs::write(&lib, &text).unwrap();
+    let plan = rename(&text, offset, "assist", Some(&lib), &root).unwrap();
+    crate::languages::open_texts::remove(&main);
+    let edits = &plan
+        .iter()
+        .find(|f| f.path.as_ref().is_some_and(|p| p.ends_with("main.js")))
+        .expect("main imports it")
+        .edits;
+    assert_eq!(
+        apply(unsaved, edits),
+        "import { assist } from './lib.js';\n// one\n// two\nconst y = assist();\n"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

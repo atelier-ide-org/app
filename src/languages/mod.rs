@@ -21,6 +21,7 @@ pub mod json;
 pub mod kotlin;
 pub mod lexical;
 pub mod lsp;
+pub mod open_texts;
 pub mod python;
 pub mod rust;
 pub mod syntax;
@@ -651,6 +652,20 @@ impl Service {
         }
         for external in inner.externals.iter().filter(|e| e.lints(path)) {
             external.document(path, &doc.language, text, version);
+        }
+    }
+
+    /// Tells the provider of an open document its text when the editor that shows it did not:
+    /// it changed while hidden (a refactoring made in another file changed it). Only for a
+    /// document the provider already knows, or one with changes not saved: a language server
+    /// then sees the text the refactorings read and change, not the one on disk.
+    pub fn sync_open(&self, doc: &DocRef, text: &str, version: u64, modified: bool) {
+        let known = self
+            .inner
+            .lock()
+            .is_ok_and(|inner| inner.versions.get(&doc.key).is_some_and(|v| *v != version));
+        if known || modified {
+            self.update(doc, text, version);
         }
     }
 
