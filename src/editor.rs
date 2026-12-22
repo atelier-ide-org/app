@@ -96,6 +96,8 @@ pub struct EditorState {
     pub anchor: usize,
     /// Display column kept while moving up and down.
     preferred_column: Option<usize>,
+    /// Escape was pressed with nothing for it to close or clear (see [`Self::take_escape`]).
+    escape_unused: bool,
     /// Byte offset of the start of each line.
     lines: Vec<usize>,
     /// Text length the index was built for; `usize::MAX` forces a rebuild.
@@ -186,6 +188,7 @@ impl Default for EditorState {
             cursor: 0,
             anchor: 0,
             preferred_column: None,
+            escape_unused: false,
             lines: vec![0],
             indexed_len: usize::MAX,
             indexed_hash: 0,
@@ -1146,6 +1149,12 @@ impl EditorState {
         (line + 1, text[start..self.cursor].chars().count() + 1)
     }
 
+    /// Whether Escape was pressed in the editor since the last call with nothing to close or
+    /// clear: no selection, no popup, no extra caret.
+    pub fn take_escape(&mut self) -> bool {
+        std::mem::take(&mut self.escape_unused)
+    }
+
     pub fn selection(&self) -> Range<usize> {
         self.cursor.min(self.anchor)..self.cursor.max(self.anchor)
     }
@@ -2012,6 +2021,8 @@ impl EditorState {
                 return true;
             }
             Key::Escape => {
+                // Nothing selected: the Escape is left to the IDE (it leaves Zen mode).
+                self.escape_unused = self.anchor == self.cursor;
                 self.anchor = self.cursor;
             }
             _ => {}

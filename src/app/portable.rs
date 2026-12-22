@@ -15,13 +15,14 @@ use std::{fs, path::Path, time::SystemTime};
 
 /// The options that go in a bundle. Which plugins are on is not one of them: each project keeps
 /// it, in `.atelier/config.json`.
-pub const KEYS: [&str; 16] = [
+pub const KEYS: [&str; 17] = [
     "theme",
     "theme_name",
     "theme_follow_system",
     "theme_light",
     "theme_dark",
     "font_size",
+    "presentation_font_size",
     "wheel_zoom_off",
     "inlay_hints_off",
     "sticky_lines_off",

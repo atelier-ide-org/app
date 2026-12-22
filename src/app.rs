@@ -27,6 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod appearance;
 mod bookmarks;
 mod disk_watch;
 mod file_index;
@@ -252,6 +253,8 @@ struct Settings {
     theme_light: Option<String>,
     theme_dark: Option<String>,
     font_size: f32,
+    /// The size of the code in presentation mode, in points; 0 for the default one.
+    presentation_font_size: f32,
     recent: Vec<PathBuf>,
     /// The external plugins that are on in the project (`<project>::<id>`), and the built-in
     /// plugins that are off in it. They are kept in the project (`.atelier/config.json`, see
@@ -474,6 +477,8 @@ enum Target {
     /// A 0-based line and column of the active document.
     Line(usize, usize),
     Action(usize),
+    /// An action of View > Appearance.
+    Appearance(appearance::Toggle),
     Builtin(&'static str, &'static str),
     /// An entry a plugin offers for the text typed, with that text.
     Query(&'static str, &'static str, String),
@@ -829,6 +834,8 @@ pub struct Ide {
     /// Source editor scroll position (0 to 1), and its last change for the preview to follow.
     editor_scroll: f32,
     scroll_sync: Option<f32>,
+    /// Full screen, distraction-free, Zen and presentation modes (View > Appearance).
+    appearance: appearance::Appearance,
 }
 
 /// What survives a dev-mode reload. Unsaved text is kept, so a reload never loses work.
@@ -1205,6 +1212,7 @@ impl Ide {
             last_shift: None,
             editor_scroll: 0.0,
             scroll_sync: None,
+            appearance: Default::default(),
         }
     }
 
@@ -2530,6 +2538,11 @@ impl Ide {
         if action("run.stop") {
             self.stop_run();
         }
+        for (toggle, id, ..) in appearance::ACTIONS {
+            if action(id) {
+                self.toggle_appearance(ctx, toggle);
+            }
+        }
         // The tool windows (Alt+1…), those of the plugins too.
         for tool in self.all_tools() {
             if crate::keymap::tool_pressed(ctx, tool) {
@@ -2641,6 +2654,10 @@ impl Ide {
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         let ctx = &ui.ctx().clone();
+        if self.chrome_hidden() {
+            self.bare_title_bar(ui);
+            return;
+        }
         egui::Panel::top("toolbar")
             .exact_size(TITLE_HEIGHT)
             .frame(egui::Frame::new())
@@ -2718,6 +2735,36 @@ impl Ide {
                         }
                         self.run_widget(ui);
                     });
+                });
+            });
+    }
+
+    /// The title bar of a mode of View > Appearance: nothing full screen; else only what moves
+    /// the window and its buttons, which it has no other way to show.
+    fn bare_title_bar(&mut self, ui: &mut egui::Ui) {
+        let ctx = &ui.ctx().clone();
+        if self.appearance.full_screen {
+            return;
+        }
+        egui::Panel::top("toolbar_bare")
+            .exact_size(TITLE_HEIGHT)
+            .frame(egui::Frame::new())
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                ui::over_backdrop(ui);
+                let bar = ui.interact(
+                    ui.max_rect(),
+                    egui::Id::unique("title_bar_bare"),
+                    Sense::click_and_drag(),
+                );
+                let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                if bar.double_clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                } else if bar.drag_started_by(egui::PointerButton::Primary) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.window_controls(ui, maximized);
                 });
             });
     }
@@ -2994,6 +3041,20 @@ impl Ide {
         open_on_hover(ui, &menu.response);
         let menu = ui.menu_button(tr!("view"), |ui| {
             ui.set_min_width(MENU_WIDTH);
+            ui.menu_button((menu_icon(ui, "editorOnly"), tr!("appearance")), |ui| {
+                ui.set_min_width(MENU_WIDTH);
+                for (toggle, id, _, enter, exit) in appearance::ACTIONS {
+                    let label = if self.appearance_on(toggle) {
+                        exit
+                    } else {
+                        enter
+                    };
+                    if item(ui, "", label.get(), &keys(id)) {
+                        self.toggle_appearance(ui.ctx(), toggle);
+                        ui.close();
+                    }
+                }
+            });
             ui.menu_button((menu_icon(ui, "structure"), tr!("tool_windows")), |ui| {
                 ui.set_min_width(MENU_WIDTH);
                 for tool in self.all_tools() {
@@ -5527,7 +5588,17 @@ impl Ide {
             .show(ui, |ui| {
                 // The other groups, and the place left for the main one.
                 let full = ui.available_rect_before_wrap();
-                let main = self.layout_ui(ui, full, None).unwrap_or(full);
+                let mut main = self.layout_ui(ui, full, None).unwrap_or(full);
+                // Distraction-free: the text in a column in the middle, as wide as the right
+                // margin, when the editor is not split.
+                if self.distraction_free() && main == full {
+                    let font = FontId::monospace(self.editor_font_size());
+                    let char_width = ui.fonts_mut(|f| f.glyph_width(&font, 'M'));
+                    let width = appearance::COLUMN_CHARS * char_width + 80.0;
+                    if width < main.width() {
+                        main = Rect::from_center_size(main.center(), vec2(width, main.height()));
+                    }
+                }
                 let ui = &mut ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(main)
@@ -5538,7 +5609,13 @@ impl Ide {
                     self.welcome(ui);
                     return;
                 }
-                self.tabs(ui);
+                let chrome_hidden = self.chrome_hidden();
+                if !chrome_hidden {
+                    self.tabs(ui);
+                }
+                // Distraction-free: no line numbers, gutter icons nor annotations.
+                let quiet = self.distraction_free();
+                let font_size = self.editor_font_size();
                 let uncolored = self.uncolored_languages();
                 let enabled_builtins: Vec<bool> = self
                     .builtins
@@ -5559,7 +5636,7 @@ impl Ide {
                 // A diff: the file before and after, in editors of their own.
                 if let Some(diff) = &mut doc.diff {
                     let highlight = !uncolored.contains(&diff.language());
-                    let font = FontId::monospace(self.settings.font_size);
+                    let font = FontId::monospace(font_size);
                     diff.show(ui, &t, font, highlight);
                     return;
                 }
@@ -5695,11 +5772,21 @@ impl Ide {
                             *acc -= steps * 0.1;
                             steps
                         });
-                        let size = (self.settings.font_size + total).clamp(8.0, 36.0);
-                        if size != self.settings.font_size {
-                            self.settings.font_size = size;
-                            self.zoom_hint = Some(Instant::now());
-                            ui::install(ui.ctx(), self.theme_now, size);
+                        if self.appearance.mode == appearance::Mode::Presentation {
+                            // Until the mode ends: Settings keeps its size.
+                            let size = &mut self.appearance.presentation_size;
+                            let new = (*size + total).clamp(8.0, 72.0);
+                            if new != *size {
+                                *size = new;
+                                self.zoom_hint = Some(Instant::now());
+                            }
+                        } else {
+                            let size = (self.settings.font_size + total).clamp(8.0, 36.0);
+                            if size != self.settings.font_size {
+                                self.settings.font_size = size;
+                                self.zoom_hint = Some(Instant::now());
+                                ui::install(ui.ctx(), self.theme_now, size);
+                            }
                         }
                     }
                 }
@@ -5713,7 +5800,14 @@ impl Ide {
                             egui::Id::unique("zoom_hint"),
                         ));
                         let galley = painter.layout_no_wrap(
-                            format!("{} px", self.settings.font_size),
+                            format!(
+                                "{} px",
+                                if self.appearance.mode == appearance::Mode::Presentation {
+                                    self.appearance.presentation_size
+                                } else {
+                                    self.settings.font_size
+                                }
+                            ),
                             ui::semibold(13.0),
                             t.text,
                         );
@@ -5735,7 +5829,11 @@ impl Ide {
                         ui.ctx().request_repaint_after(SHOW_FOR - at.elapsed());
                     }
                 }
-                let font = FontId::monospace(self.settings.font_size);
+                // Again: Ctrl + wheel may have changed it just above.
+                let font = FontId::monospace(appearance::font_size(
+                    &self.appearance,
+                    self.settings.font_size,
+                ));
                 let annotations = gutter.annotations.as_deref();
                 let assist = self.languages.assists(&doc.path, &doc.language).then(|| {
                     crate::editor::Assist {
@@ -5761,13 +5859,13 @@ impl Ide {
                     highlight: !uncolored.contains(&doc.language.as_str()),
                     font,
                     theme: t,
-                    marks: &gutter.marks,
-                    run_marks: &gutter.runs,
+                    marks: if quiet { &[] } else { &gutter.marks },
+                    run_marks: if quiet { &[] } else { &gutter.runs },
                     breakpoints: &gutter.breakpoints,
                     breakable: doc.path.is_some(),
                     execution_line: gutter.execution_line,
-                    annotations,
-                    gutter_commands: &gutter.commands,
+                    annotations: annotations.filter(|_| !quiet),
+                    gutter_commands: if quiet { &[] } else { &gutter.commands },
                     assist,
                     search: if self.find.open {
                         self.find.matches()
@@ -5778,13 +5876,14 @@ impl Ide {
                     inlay_hints: !self.settings.inlay_hints_off,
                     bookmarks: &bookmark_lines,
                     sticky_lines: !self.settings.sticky_lines_off,
-                    breadcrumbs: !self.settings.breadcrumbs_off,
+                    breadcrumbs: !self.settings.breadcrumbs_off && !chrome_hidden,
                     spellcheck: !self.settings.spellcheck_off,
                     line_colors: &[],
-                    line_numbers: true,
+                    line_numbers: !quiet,
                 };
                 let editor_id = egui::Id::unique(("source", doc.path.clone(), self.active));
                 let output = doc.view.show(ui, editor_id, &mut doc.text, &options);
+                self.appearance.editor_escape |= doc.view.take_escape();
                 self.cursor = (output.line, output.column);
                 self.problems = (output.errors, output.warnings);
                 if let Some(target) = output.navigate {
@@ -6291,6 +6390,9 @@ impl Ide {
     // ---- Status bar ---------------------------------------------------------------------
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
+        if self.chrome_hidden() {
+            return;
+        }
         let ctx = &ui.ctx().clone();
         let t = self.theme(ctx);
         let mut open_problems = false;
@@ -7092,6 +7194,18 @@ impl Ide {
                 });
             }
         }
+        for (toggle, id, label, ..) in appearance::ACTIONS {
+            if label.get().to_lowercase().contains(&query) {
+                hits.push(Hit {
+                    mark: None,
+                    label: label.get().to_string(),
+                    hint: crate::keymap::shortcut(id),
+                    icon: Some("editorOnly"),
+                    file: None,
+                    target: Target::Appearance(toggle),
+                });
+            }
+        }
         if self.builtin_enabled(DEBUGGER) {
             for (label, shortcut, command) in DEBUG_ACTIONS {
                 if label.get().to_lowercase().contains(&query) {
@@ -7483,6 +7597,7 @@ impl Ide {
             self.show_palette = false;
             match target {
                 Target::Action(index) => self.perform_action(index),
+                Target::Appearance(toggle) => self.toggle_appearance(ctx, toggle),
                 Target::Builtin(plugin, command) => self.run_builtin_command(plugin, command),
                 Target::Query(plugin, command, query) => self.each_builtin(|p, ide| {
                     if p.id() == plugin {
@@ -8680,6 +8795,7 @@ impl eframe::App for Ide {
             self.balloons(ctx);
             return;
         }
+        self.note_escape_owner(ctx);
         if self.pending.is_none()
             && self.project_choice.is_none()
             && !self.show_palette
@@ -8746,6 +8862,8 @@ impl eframe::App for Ide {
         self.dialogs(ctx);
         self.log_status();
         self.balloons(ctx);
+        self.appearance_hint(ctx);
+        self.leave_mode_on_escape(ctx);
         self.release_closed_files(ctx);
     }
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
