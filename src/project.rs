@@ -413,6 +413,11 @@ pub fn language(path: &Path) -> &'static str {
     if path.file_name().is_some_and(|n| n == "Cargo.lock") {
         return "cargo-lock";
     }
+    // `Dockerfile`, `Dockerfile.dev`, `Containerfile`, `app.dockerfile`: colored by the Docker
+    // plugin.
+    if crate::plugins::builtins::docker::cli::is_dockerfile(path) {
+        return "dockerfile";
+    }
     match path
         .extension()
         .and_then(|s| s.to_str())

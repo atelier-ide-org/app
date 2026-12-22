@@ -2,6 +2,7 @@
 
 pub mod cargo;
 pub mod csv;
+pub mod docker;
 pub mod git;
 pub mod gradle;
 pub mod image;

@@ -194,11 +194,12 @@ pub const ACTIONS: &[Action] = &[
 ];
 
 /// Other commands of plugins that run an action already listed: `(plugin, command, action)`.
-const COMMANDS: [(&str, &str, &str); 4] = [
+const COMMANDS: [(&str, &str, &str); 5] = [
     ("debugging", "stop", "run.stop"),
     ("testing", "rerun", "run.rerun"),
     ("git", "git.log", "window.git.log"),
     ("k8s", "k8s.open", "window.k8s.resources"),
+    ("docker", "docker.open", "window.docker.view"),
 ];
 
 /// Tool windows whose shortcut is the one of an action, which their plugin handles:
