@@ -1,6 +1,6 @@
 //! Reading coverage reports: LCOV (with the reader of the quality tools of the MCP server),
-//! Cobertura (coverage.py, pytest-cov) and JaCoCo (Maven, Gradle), all into the per-file line
-//! hits of [`Coverage`].
+//! Cobertura (coverage.py, pytest-cov, coverlet, gcovr), JaCoCo (Maven, Gradle) and the cover
+//! profiles of Go, all into the per-file line hits of [`Coverage`].
 
 use crate::plugins::builtins::mcp::quality::lcov::{Coverage, FileCov};
 use quick_xml::{Reader, events::Event};
@@ -12,6 +12,8 @@ pub enum Format {
     Lcov,
     Cobertura,
     Jacoco,
+    /// The cover profile of Go (`go test -coverprofile`, `go tool covdata textfmt`).
+    GoCover,
 }
 
 impl Format {
@@ -23,6 +25,9 @@ impl Format {
             .unwrap_or_default();
         if name.ends_with(".info") || name.ends_with(".lcov") {
             return Some(Format::Lcov);
+        }
+        if text.trim_start_matches('\u{feff}').starts_with("mode:") {
+            return Some(Format::GoCover);
         }
         let head: String = text.chars().take(2000).collect();
         if head.contains("<report") && (head.contains("jacoco") || head.contains("JACOCO")) {
@@ -56,7 +61,113 @@ pub fn read(text: &str, format: Format, base: &Path) -> Coverage {
             }
             cov
         }
+        Format::GoCover => {
+            let mut cov = Coverage::default();
+            let module = go_module(base).unwrap_or_else(|| base.to_path_buf());
+            let path = std::fs::read_to_string(module.join("go.mod"))
+                .ok()
+                .and_then(|t| crate::languages::go::module_path(&t).map(str::to_string))
+                .unwrap_or_default();
+            for (path, file) in go_cover(text, base, &module, &path) {
+                cov.insert(path, file);
+            }
+            cov
+        }
     }
+}
+
+/// The folder of the Go module of `dir`: the nearest one above it with a `go.mod`.
+pub fn go_module(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
+        .find(|d| d.join("go.mod").is_file())
+        .map(Path::to_path_buf)
+}
+
+/// The files of a cover profile of Go: after its `mode:` line, one block of statements a line,
+/// `example.com/app/pkg/a.go:12.34,14.2 3 1` (its start line and column, its end, its number of
+/// statements and how many times it ran). A file is named by its import path, under the path
+/// `module_path` of the module in `module`; `command-line-arguments/a.go` (a `go run a.go`) is in
+/// `dir`. A line takes the most a block on it ran; a line two blocks or more share (an `if`, an
+/// `else`) has a branch for each of them.
+pub fn go_cover(
+    text: &str,
+    dir: &Path,
+    module: &Path,
+    module_path: &str,
+) -> Vec<(PathBuf, FileCov)> {
+    use std::collections::BTreeMap;
+    // The same block is listed by each package that ran it.
+    let mut blocks: BTreeMap<(String, usize, usize, String), u64> = BTreeMap::new();
+    for line in text.lines() {
+        let line = line.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() || line.starts_with("mode:") {
+            continue;
+        }
+        let Some((name, numbers)) = line.rsplit_once(':') else {
+            continue;
+        };
+        let mut parts = numbers.split_whitespace();
+        let (Some(range), Some(_), Some(count)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        let Some((start, end)) = range.split_once(',') else {
+            continue;
+        };
+        let line_of = |p: &str| p.split('.').next().and_then(|l| l.parse::<usize>().ok());
+        let (Some(first), Some(last), Ok(count)) =
+            (line_of(start), line_of(end), count.parse::<u64>())
+        else {
+            continue;
+        };
+        *blocks
+            .entry((name.to_string(), first, last.max(first), range.to_string()))
+            .or_insert(0) += count;
+    }
+    let mut files: BTreeMap<String, BTreeMap<usize, Vec<u64>>> = BTreeMap::new();
+    for ((name, first, last, _), count) in blocks {
+        let lines = files.entry(name).or_default();
+        for line in first..=last {
+            lines.entry(line).or_default().push(count);
+        }
+    }
+    let mut out = Vec::new();
+    for (name, lines) in files {
+        let Some(path) = go_file(&name, dir, module, module_path) else {
+            continue;
+        };
+        let mut file = FileCov::default();
+        for (line, counts) in lines {
+            file.lines
+                .insert(line, counts.iter().copied().max().unwrap_or(0));
+            if counts.len() > 1 {
+                file.branches.extend(counts.iter().map(|c| (line, *c > 0)));
+            }
+        }
+        out.push((path, file));
+    }
+    out
+}
+
+/// The file of a name of a cover profile of Go, when it is one of the module (or a path).
+fn go_file(name: &str, dir: &Path, module: &Path, module_path: &str) -> Option<PathBuf> {
+    let under = |prefix: &str| {
+        (!prefix.is_empty())
+            .then(|| name.strip_prefix(prefix)?.strip_prefix('/'))
+            .flatten()
+    };
+    if let Some(rel) = under(module_path) {
+        return Some(module.join(rel));
+    }
+    if let Some(rel) = under("command-line-arguments") {
+        return Some(dir.join(rel));
+    }
+    let path = Path::new(name);
+    if path.is_absolute() || name.get(1..3) == Some(":/") {
+        return Some(path.to_path_buf());
+    }
+    // A package of another module (with `-coverpkg`) is not in the project.
+    let path = module.join(name);
+    path.is_file().then_some(path)
 }
 
 fn attribute(start: &quick_xml::events::BytesStart, name: &str) -> Option<String> {
@@ -131,7 +242,16 @@ pub fn cobertura(text: &str, base: &Path) -> Vec<(PathBuf, FileCov)> {
     // A class of Cobertura is a file for Python; several classes of a file (Java) are merged.
     let mut out: Vec<(PathBuf, FileCov)> = Vec::new();
     for (name, file) in files {
-        let path = source.join(&name);
+        // coverlet lists several sources when the projects are in different folders: the file
+        // is under one of them.
+        let path = match sources.len() > 1 {
+            true => sources
+                .iter()
+                .map(|s| base.join(s).join(&name))
+                .find(|p| p.is_file())
+                .unwrap_or_else(|| source.join(&name)),
+            false => source.join(&name),
+        };
         match out.iter_mut().find(|(p, _)| *p == path) {
             Some((_, known)) => {
                 for (line, hits) in file.lines {
@@ -156,7 +276,8 @@ fn cobertura_line(start: &quick_xml::events::BytesStart, files: &mut [(String, F
         .and_then(|h| h.parse::<u64>().ok())
         .unwrap_or(0);
     *file.lines.entry(line).or_insert(0) += hits;
-    if attribute(start, "branch").as_deref() == Some("true")
+    // coverlet writes `True`.
+    if attribute(start, "branch").is_some_and(|b| b.eq_ignore_ascii_case("true"))
         && let Some((taken, total)) = attribute(start, "condition-coverage")
             .as_deref()
             .and_then(condition)
@@ -227,11 +348,18 @@ const SOURCE_ROOTS: &[&str] = &[
     "src",
 ];
 
-/// The file of `com/acme/A.java` in a module, else where it would be in `src/main/java`.
+/// The file of `com/acme/A.java` in a module, else where it would be in `src/main/java`. A
+/// Kotlin file may leave out the first folders of its package (`com/acme/util/B.kt` in
+/// `src/main/kotlin/util/B.kt`), as the conventions of Kotlin advise.
 pub fn java_source(module: &Path, rel: &str) -> PathBuf {
-    SOURCE_ROOTS
-        .iter()
-        .map(|root| module.join(root).join(rel))
+    let parts: Vec<&str> = rel.split('/').collect();
+    (0..parts.len())
+        .flat_map(|skip| {
+            let rel = parts[skip..].join("/");
+            SOURCE_ROOTS
+                .iter()
+                .map(move |root| module.join(root).join(&rel))
+        })
         .find(|p| p.is_file())
         .unwrap_or_else(|| module.join(SOURCE_ROOTS[0]).join(rel))
 }

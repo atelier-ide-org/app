@@ -1,5 +1,6 @@
 //! Run with Coverage, as in IntelliJ: tests or a run configuration run with their coverage tool
-//! (cargo-llvm-cov, Vitest, Jest, Node.js, Bun, c8, pytest-cov, coverage.py, JaCoCo), then the
+//! (cargo-llvm-cov, Vitest, Jest, Node.js, Bun, c8, pytest-cov, coverage.py, JaCoCo, the cover
+//! profiles of Go, coverlet and dotnet-coverage for .NET, LLVM or gcovr for C and C++), then the
 //! lines that ran are green in the gutter of the editor, those that did not red, those with a
 //! branch never taken yellow, and the Coverage window lists the files and folders with the share
 //! of their lines and branches that ran.
@@ -8,6 +9,7 @@
 //! [`deliver`]; a run configuration runs in its console, and the report is read once it ends.
 
 pub mod model;
+pub mod native;
 pub mod parse;
 pub mod watch;
 pub mod wrap;
@@ -40,7 +42,8 @@ const ROW_HEIGHT: f32 = 22.0;
 /// The report a run with coverage writes, and how to read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Spec {
-    /// The files it writes, as the IDE reads them: one, or one per module (JaCoCo).
+    /// The files it writes, as the IDE reads them: one, or one per module (JaCoCo). A folder
+    /// stands for the newest report written in it (coverlet writes in a new folder each run).
     pub reports: Vec<PathBuf>,
     pub format: Format,
     /// The folder the relative paths of the report start from.
@@ -65,13 +68,32 @@ pub fn load(spec: &Spec, title: String) -> Result<Report, String> {
     let mut coverage = Coverage::default();
     let mut read = false;
     for path in &spec.reports {
-        let Ok(text) = std::fs::read_to_string(path) else {
+        let newest;
+        let path = match path.is_dir() {
+            true => match newest_report(path) {
+                Some(found) => {
+                    newest = found;
+                    &newest
+                }
+                None => continue,
+            },
+            false => path,
+        };
+        // PowerShell may write a report it redirects in UTF-16.
+        let Some(text) = std::fs::read(path)
+            .ok()
+            .and_then(|bytes| crate::features::profiler::text_of(&bytes).ok())
+        else {
             continue;
         };
         read = true;
         let format = Format::of(path, &text).unwrap_or(spec.format);
         let base = match format {
             Format::Jacoco => parse::module_of(path),
+            // A cover profile opened from the project tree: its module is around it.
+            Format::GoCover if parse::go_module(&spec.base).is_none() => {
+                path.parent().unwrap_or(&spec.base).to_path_buf()
+            }
             _ => spec.base.clone(),
         };
         coverage.merge(parse::read(&text, format, &base));
@@ -83,6 +105,26 @@ pub fn load(spec: &Spec, title: String) -> Result<Report, String> {
         return Err(tr!("coverage.empty_report").into());
     }
     Ok(Report::new(title, &coverage))
+}
+
+/// The newest report of coverage in a folder or its subfolders (`<guid>/coverage.cobertura.xml`).
+pub fn newest_report(dir: &Path) -> Option<PathBuf> {
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    let mut stack = vec![(dir.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if depth < 3 {
+                    stack.push((path, depth + 1));
+                }
+            } else if is_report(&path) {
+                let modified = entry.metadata().and_then(|m| m.modified());
+                found.push((modified.unwrap_or(std::time::UNIX_EPOCH), path));
+            }
+        }
+    }
+    found.into_iter().max_by_key(|(at, _)| *at).map(|(_, p)| p)
 }
 
 #[derive(Default)]
@@ -142,8 +184,8 @@ impl CoveragePlugin {
         let root = host.root().to_path_buf();
         let (name, command, folder) = match host.selected_run() {
             Some(selected) => selected,
-            None => match host.active_file().and_then(|f| file_command(&f)) {
-                Some((name, command)) => (name, command, String::new()),
+            None => match host.active_file().and_then(|f| file_command(&f, &root)) {
+                Some(found) => found,
                 None => {
                     host.balloon(
                         tr!("coverage.coverage"),
@@ -342,20 +384,32 @@ impl CoveragePlugin {
     }
 }
 
-/// The command that runs a file by itself, for Run with Coverage without a configuration.
-fn file_command(path: &Path) -> Option<(String, String)> {
+/// The command that runs a file by itself, for Run with Coverage and Profile without a
+/// configuration: its name, the command and the folder it runs in (empty: the root). A file of
+/// Go runs with its package (`go run .` in its folder), a file of C# with its project.
+pub fn file_command(path: &Path, root: &Path) -> Option<(String, String, String)> {
     let name = path.file_name()?.to_string_lossy().into_owned();
     let extension = path.extension()?.to_string_lossy().to_lowercase();
     let file = crate::project::simplify(path)
         .to_string_lossy()
         .into_owned();
     let quoted = format!("\"{file}\"");
+    let mut folder = String::new();
     let command = match extension.as_str() {
         "py" => format!("python {quoted}"),
         "js" | "mjs" | "cjs" => format!("node {quoted}"),
+        "go" => {
+            folder = path.parent()?.to_string_lossy().into_owned();
+            "go run .".to_string()
+        }
+        "cs" => {
+            let project = crate::languages::csharp::project_of(path, root)?;
+            let project = crate::project::simplify(&project);
+            format!("dotnet run --project \"{}\"", project.to_string_lossy())
+        }
         _ => return None,
     };
-    Some((name, command))
+    Some((name, command, folder))
 }
 
 /// A file of coverage the window can show.
@@ -370,6 +424,10 @@ fn is_report(path: &Path) -> bool {
         || name == "jacocotestreport.xml"
         || name == "coverage.xml"
         || name.starts_with("cobertura") && name.ends_with(".xml")
+        || name.ends_with(".cobertura.xml")
+        || name == "coverage.out"
+        || name == "cover.out"
+        || name.ends_with(".coverprofile")
 }
 
 impl BuiltinPlugin for CoveragePlugin {

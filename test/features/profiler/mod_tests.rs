@@ -24,8 +24,19 @@ fn a_file_address_is_a_path() {
 
 #[test]
 fn files_run_by_themselves_are_profiled_with_their_runtime() {
-    let (name, command) = file_command(Path::new("/p/app.py")).unwrap();
+    let root = Path::new("/p");
+    let (name, command, _) = file_command(Path::new("/p/app.py"), root).unwrap();
     assert_eq!(name, "app.py");
     assert!(command.starts_with("python "));
-    assert!(file_command(Path::new("/p/main.rs")).is_none());
+    assert!(file_command(Path::new("/p/main.rs"), root).is_none());
+}
+
+#[test]
+fn a_text_powershell_wrote_is_read_in_utf16_or_without_its_mark() {
+    let utf16: Vec<u8> = [0xff, 0xfe]
+        .into_iter()
+        .chain("Samples:".encode_utf16().flat_map(u16::to_le_bytes))
+        .collect();
+    assert_eq!(text_of(&utf16).unwrap(), "Samples:");
+    assert_eq!(text_of(b"\xef\xbb\xbf{}").unwrap(), "{}");
 }
