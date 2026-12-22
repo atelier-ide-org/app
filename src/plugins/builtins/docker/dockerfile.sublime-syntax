@@ -1,0 +1,91 @@
+%YAML 1.2
+---
+# Dockerfiles, which the syntaxes of syntect do not have. The scopes are the ones the IntelliJ
+# theme of `highlight.rs` colors: instructions as keywords, flags as attributes, variables as
+# constants.
+name: Dockerfile
+file_extensions: [dockerfile, Dockerfile, containerfile, Containerfile]
+scope: source.dockerfile
+
+contexts:
+  main:
+    # A parser directive or a comment, on a line of its own.
+    - match: '^\s*(#)\s*(syntax|escape|check)(=)(.*)$\n?'
+      captures:
+        1: punctuation.definition.comment.dockerfile
+        2: keyword.other.directive.dockerfile
+        3: keyword.operator.assignment.dockerfile
+        4: string.unquoted.dockerfile
+    - include: comments
+    - match: '(?i)^\s*(FROM)\b'
+      captures:
+        1: keyword.other.special-method.dockerfile
+      push: from
+    - match: '(?i)^\s*(ONBUILD)\s+(\w+)\b'
+      captures:
+        1: keyword.other.special-method.dockerfile
+        2: keyword.other.special-method.dockerfile
+      push: arguments
+    - match: '(?i)^\s*(ADD|ARG|CMD|COPY|ENTRYPOINT|ENV|EXPOSE|HEALTHCHECK|LABEL|MAINTAINER|RUN|SHELL|STOPSIGNAL|USER|VOLUME|WORKDIR)\b'
+      captures:
+        1: keyword.other.special-method.dockerfile
+      push: arguments
+
+  comments:
+    - match: '^\s*#'
+      scope: punctuation.definition.comment.dockerfile
+      push:
+        - meta_scope: comment.line.number-sign.dockerfile
+        - match: '$\n?'
+          pop: true
+
+  from:
+    - meta_content_scope: meta.from.dockerfile
+    - match: '(?i)\s(AS)\s+([\w.-]+)'
+      captures:
+        1: keyword.other.special-method.dockerfile
+        2: entity.name.function.stage.dockerfile
+    - include: arguments
+
+  # What follows an instruction, to the end of the line, or further while a line ends with `\`.
+  arguments:
+    - match: '\\\s*$\n?'
+      scope: punctuation.separator.continuation.dockerfile
+    - match: '$\n?'
+      pop: true
+    # A comment between continued lines.
+    - match: '^\s*#.*$\n?'
+      scope: comment.line.number-sign.dockerfile
+    - match: '(?<=\s)(--[\w-]+)(=)?'
+      captures:
+        1: entity.other.attribute-name.flag.dockerfile
+        2: keyword.operator.assignment.dockerfile
+    - match: '"'
+      scope: punctuation.definition.string.begin.dockerfile
+      push: double
+    - match: "'"
+      scope: punctuation.definition.string.begin.dockerfile
+      push: single
+    - include: variables
+    - match: '(?<![\w.:/-])\d+(?:/(?:tcp|udp))?(?![\w.:/-])'
+      scope: constant.numeric.dockerfile
+
+  variables:
+    - match: '\$\{[^}\n]*\}|\$[A-Za-z_][A-Za-z0-9_]*'
+      scope: variable.other.constant.dockerfile
+
+  double:
+    - meta_scope: string.quoted.double.dockerfile
+    - match: '\\.'
+      scope: constant.character.escape.dockerfile
+    - include: variables
+    # An unclosed string ends with its line, which the instruction ends too.
+    - match: '"|(?=$)'
+      scope: punctuation.definition.string.end.dockerfile
+      pop: true
+
+  single:
+    - meta_scope: string.quoted.single.dockerfile
+    - match: "'|(?=$)"
+      scope: punctuation.definition.string.end.dockerfile
+      pop: true

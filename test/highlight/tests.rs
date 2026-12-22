@@ -204,6 +204,31 @@ fn toml_comes_from_its_plugin_syntax() {
 }
 
 #[test]
+fn dockerfile_comes_from_its_plugin_syntax() {
+    let lines = [
+        "# syntax=docker/dockerfile:1",
+        "FROM node:22 AS build",
+        "COPY --from=build /app \"$HOME/x\"",
+        "RUN npm ci \\",
+        "    && npm run build",
+        "EXPOSE 8080",
+    ];
+    let mut h = Incremental::new("dockerfile", &DARK);
+    assert!(h.advance(
+        |i| lines.get(i).map(|l| l.to_string()),
+        6,
+        Duration::from_secs(5)
+    ));
+    assert_eq!(color_at(&mut h, 1, lines[1], "FROM"), DARK.keyword);
+    assert_eq!(color_at(&mut h, 1, lines[1], "AS"), DARK.keyword);
+    assert_eq!(color_at(&mut h, 2, lines[2], "--from"), DARK.attribute);
+    assert_eq!(color_at(&mut h, 2, lines[2], "\"$HOME"), DARK.string);
+    assert_eq!(color_at(&mut h, 3, lines[3], "RUN"), DARK.keyword);
+    assert_eq!(color_at(&mut h, 5, lines[5], "EXPOSE"), DARK.keyword);
+    assert_eq!(color_at(&mut h, 5, lines[5], "8080"), DARK.number);
+}
+
+#[test]
 fn cargo_lock_is_colored_as_toml() {
     let lines = ["[[package]]", "name = \"serde\""];
     let mut h = Incremental::new("cargo-lock", &DARK);

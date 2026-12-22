@@ -873,7 +873,7 @@ pub fn comment_prefix(language: &str) -> Option<&'static str> {
     match language {
         "rs" | "js" | "ts" | "java" | "c" | "cpp" | "cs" | "go" | "php" | "scss" | "sass"
         | "less" => Some("//"),
-        "py" | "sh" | "yaml" | "toml" | "cargo-lock" | "rb" => Some("#"),
+        "py" | "sh" | "yaml" | "toml" | "cargo-lock" | "rb" | "dockerfile" => Some("#"),
         "sql" => Some("--"),
         // The comment of Pug that does not go into the HTML.
         "pug" => Some("//-"),
