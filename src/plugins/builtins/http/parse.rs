@@ -32,6 +32,14 @@ pub enum Body {
     File { path: String, substitute: bool },
 }
 
+/// A script of a request: JavaScript written in the file between `{%` and `%}`, or the path of a
+/// file of it, relative to the `.http` file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Script {
+    Inline(String),
+    File(String),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     /// `# @name login`, else the text after `###`.
@@ -46,6 +54,10 @@ pub struct Request {
     pub version: Option<String>,
     pub headers: Vec<(String, String)>,
     pub body: Body,
+    /// `< {% … %}` before the request line: run before it is sent.
+    pub pre_request: Option<Script>,
+    /// `> {% … %}` or `> ./handler.js` after it: run on its response.
+    pub handler: Option<Script>,
 }
 
 impl Request {
@@ -132,6 +144,44 @@ fn request_line(line: &str) -> Option<(String, String, Option<String>)> {
     Some((method, words.join(" "), version))
 }
 
+/// The start of a script, `{% code` or `./file.js`, after its `<` or `>`: the code or the file,
+/// and whether the script is whole (its `%}` on the same line).
+fn script_start(rest: &str) -> Option<(Script, bool)> {
+    let rest = rest.trim();
+    if let Some(code) = rest.strip_prefix("{%") {
+        return Some(match code.strip_suffix("%}") {
+            Some(code) => (Script::Inline(code.trim().to_string()), true),
+            None => (Script::Inline(code.trim_start().to_string()), false),
+        });
+    }
+    let file = !rest.is_empty() && !rest.contains(char::is_whitespace);
+    (file && rest.to_ascii_lowercase().ends_with(".js")).then(|| (Script::File(rest.into()), true))
+}
+
+/// A script being read over several lines: its code so far.
+struct Open {
+    code: Vec<String>,
+    handler: bool,
+}
+
+impl Open {
+    /// Adds a line; the script, once its `%}` came.
+    fn line(&mut self, line: &str) -> Option<Script> {
+        match line.trim_end().strip_suffix("%}") {
+            Some(last) => {
+                if !last.trim().is_empty() {
+                    self.code.push(last.to_string());
+                }
+                Some(Script::Inline(self.code.join("\n").trim().to_string()))
+            }
+            None => {
+                self.code.push(line.to_string());
+                None
+            }
+        }
+    }
+}
+
 #[derive(PartialEq)]
 enum State {
     /// Before the request line: comments, its name, variables.
@@ -170,12 +220,44 @@ fn parse_block(
     let mut name: Option<String> = None;
     let mut request: Option<Request> = None;
     let mut body: Vec<&str> = Vec::new();
-    let mut in_handler = false;
+    let mut pre_request: Option<Script> = None;
+    let mut handler: Option<Script> = None;
+    // A script whose `%}` has not come yet.
+    let mut open: Option<Open> = None;
     for index in block.clone() {
         let line = lines[index];
         let trimmed = line.trim();
+        if let Some(script) = open.as_mut() {
+            if let Some(done) = script.line(line) {
+                match script.handler {
+                    true => handler = Some(done),
+                    false => pre_request = Some(done),
+                }
+                open = None;
+            }
+            continue;
+        }
+        // A response handler right after the headers, without a blank line.
+        if state == State::Headers && (trimmed.starts_with("> ") || trimmed.starts_with(">{%")) {
+            state = State::Body;
+        }
         match state {
             State::Before => {
+                if let Some(rest) = trimmed.strip_prefix('<')
+                    && let Some((script, whole)) = script_start(rest)
+                {
+                    match (script, whole) {
+                        (script, true) => pre_request = Some(script),
+                        (Script::Inline(code), false) => {
+                            open = Some(Open {
+                                code: vec![code],
+                                handler: false,
+                            })
+                        }
+                        (Script::File(_), false) => {}
+                    }
+                    continue;
+                }
                 if let Some(title) = trimmed.strip_prefix("###") {
                     let title = title.trim();
                     if !title.is_empty() && name.is_none() {
@@ -208,6 +290,8 @@ fn parse_block(
                     version,
                     headers: Vec::new(),
                     body: Body::None,
+                    pre_request: None,
+                    handler: None,
                 });
                 state = State::Headers;
             }
@@ -235,18 +319,24 @@ fn parse_block(
                 }
             }
             State::Body => {
-                // `> {% … %}`: a response handler, which the client does not run.
-                if in_handler {
-                    if trimmed.ends_with("%}") {
-                        in_handler = false;
+                // `> {% … %}` or `> ./handler.js`: the response handler.
+                if let Some(rest) = trimmed.strip_prefix('>')
+                    && (rest.starts_with(' ') || rest.starts_with("{%"))
+                {
+                    match script_start(rest) {
+                        Some((script, true)) => handler = Some(script),
+                        Some((Script::Inline(code), false)) => {
+                            open = Some(Open {
+                                code: vec![code],
+                                handler: true,
+                            })
+                        }
+                        _ => {}
                     }
                     continue;
                 }
-                if trimmed.starts_with("> {%") || trimmed.starts_with(">{%") {
-                    in_handler = !trimmed.ends_with("%}");
-                    continue;
-                }
-                if trimmed.starts_with("> ") || trimmed.starts_with("<> ") {
+                // `<> 2024-….json`: where IntelliJ keeps a response.
+                if trimmed.starts_with("<> ") {
                     continue;
                 }
                 body.push(line);
@@ -254,6 +344,8 @@ fn parse_block(
         }
     }
     let mut request = request?;
+    request.pre_request = pre_request;
+    request.handler = handler;
     while body.last().is_some_and(|l| l.trim().is_empty()) {
         body.pop();
     }

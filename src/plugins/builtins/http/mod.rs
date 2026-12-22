@@ -1,17 +1,21 @@
 //! HTTP Client built-in plugin: runs the requests of `.http` and `.rest` files as the HTTP
 //! Client of IntelliJ does. A run icon on each request line, Ctrl+Enter on the request under
 //! the caret, the environments of `http-client.env.json`, and the responses in a tool window
-//! with their history.
+//! with their history. The scripts of the requests run with Node.js (`script.rs`), and requests
+//! go to and come from cURL (`curl.rs`).
 
+pub mod curl;
 pub mod env;
 pub mod parse;
+pub mod script;
 pub mod send;
 
 use crate::plugins::builtin::{BuiltinPlugin, Command, Dock, Host, RunMark, RunState, ToolWindow};
 use crate::ui;
 use eframe::egui::{self, Color32, RichText};
 use parse::{HttpFile, Request, Variables};
-use send::{Prepared, Response};
+use send::Response;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -62,6 +66,8 @@ struct Exchange {
     /// The request as it went, variables filled.
     request: String,
     outcome: Outcome,
+    /// What its scripts did, when it has some.
+    script: Option<script::Report>,
 }
 
 impl Exchange {
@@ -80,6 +86,8 @@ enum Tab {
     Body,
     Headers,
     Request,
+    /// The tests and logs of its scripts.
+    Tests,
 }
 
 struct EnvCache {
@@ -88,8 +96,90 @@ struct EnvCache {
     environments: env::Environments,
 }
 
-/// What a thread sends back: the response and its body to read, or what went wrong.
-type Answer = (u64, Result<(Response, String), String>);
+/// What a thread sends back for a request: the request as it went, the response and its body to
+/// read or what went wrong, what its scripts did and the global variables after them.
+struct Answer {
+    id: u64,
+    sent: Option<(String, String)>,
+    result: Result<(Response, String), String>,
+    script: Option<script::Report>,
+    globals: Option<BTreeMap<String, String>>,
+}
+
+/// The requests of a run, and what they need to be sent one after the other in a thread: the
+/// variables of the environment and of the file, the globals of the scripts so far, the folder
+/// of the file and the Node.js that runs the scripts.
+struct Batch {
+    requests: Vec<(u64, Request)>,
+    environment: BTreeMap<String, String>,
+    file: Vec<(String, String)>,
+    globals: BTreeMap<String, String>,
+    dir: PathBuf,
+    node: Option<PathBuf>,
+}
+
+impl Batch {
+    /// The variables of a request: the environment, the globals over it, the variables of the
+    /// file over both.
+    fn variables(&self, globals: &BTreeMap<String, String>) -> Variables {
+        let mut values = self.environment.clone();
+        values.extend(globals.iter().map(|(k, v)| (k.clone(), v.clone())));
+        Variables::new(&values, &self.file)
+    }
+
+    /// Sends one request, with its scripts.
+    fn send(&self, id: u64, request: &Request, globals: &mut BTreeMap<String, String>) -> Answer {
+        let mut variables = self.variables(globals);
+        let node = self.node.as_deref();
+        let mut report: Option<script::Report> = None;
+        if let Some(pre) = &request.pre_request {
+            let done = script::run(node, pre, &self.dir, None, &variables.values, globals);
+            variables.values.extend(done.variables.clone());
+            *globals = done.globals.clone();
+            report = Some(done);
+        }
+        let answer =
+            |sent, result, report: Option<script::Report>, globals: &BTreeMap<_, _>| Answer {
+                id,
+                sent,
+                result,
+                globals: report.as_ref().map(|_| globals.clone()),
+                script: report,
+            };
+        let prepared = match send::prepare(request, &variables, &self.dir) {
+            Ok(prepared) => prepared,
+            Err(error) => return answer(None, Err(error), report, globals),
+        };
+        let sent = Some((prepared.text(), prepared.url.clone()));
+        let result = send::send(&prepared).map(|response| {
+            let pretty = response.pretty_body();
+            (response, pretty)
+        });
+        if let (Some(handler), Ok((response, _))) = (&request.handler, &result) {
+            let done = script::run(
+                node,
+                handler,
+                &self.dir,
+                Some(response),
+                &variables.values,
+                globals,
+            );
+            *globals = done.globals.clone();
+            report = Some(match report {
+                Some(pre) => pre.then(done),
+                None => done,
+            });
+        }
+        answer(sent, result, report, globals)
+    }
+}
+
+/// The cURL command being pasted (Import from cURL), and what was wrong with the last one.
+#[derive(Default)]
+struct Import {
+    command: String,
+    error: Option<String>,
+}
 
 pub struct HttpPlugin {
     ctx: Option<egui::Context>,
@@ -104,6 +194,9 @@ pub struct HttpPlugin {
     results: (Sender<Answer>, Receiver<Answer>),
     /// A run started: the window shows at the next frame.
     show: bool,
+    /// The variables the scripts kept with `client.global.set`, for the session.
+    globals: BTreeMap<String, String>,
+    import: Option<Import>,
 }
 
 impl Default for HttpPlugin {
@@ -119,6 +212,8 @@ impl Default for HttpPlugin {
             tab: Tab::default(),
             results: channel(),
             show: false,
+            globals: BTreeMap::new(),
+            import: None,
         }
     }
 }
@@ -174,68 +269,86 @@ impl HttpPlugin {
         let dir = path.parent().unwrap_or(root).to_path_buf();
         // Reads them again if they changed, and chooses the first one when none is.
         self.environments(&dir, root);
-        let values = (self.envs.as_ref())
+        let mut values = (self.envs.as_ref())
             .map(|cache| cache.environments.values(self.environment.as_deref()))
             .unwrap_or_default();
+        values.extend(self.globals.clone());
         Variables::new(&values, &file.variables)
     }
 
-    /// Sends requests of a file, one after the other, in a thread.
+    /// The values of the environment chosen for a file, without the globals.
+    fn environment_values(&mut self, path: &Path, root: &Path) -> BTreeMap<String, String> {
+        let dir = path.parent().unwrap_or(root).to_path_buf();
+        self.environments(&dir, root);
+        (self.envs.as_ref())
+            .map(|cache| cache.environments.values(self.environment.as_deref()))
+            .unwrap_or_default()
+    }
+
+    /// Sends requests of a file, one after the other, in a thread: the globals a script sets go
+    /// to the next requests.
     fn run(&mut self, path: &Path, requests: Vec<Request>, file: &HttpFile, host: &mut dyn Host) {
         if requests.is_empty() {
             host.notify(tr!("http.no_request").into());
             return;
         }
         let root = host.root().to_path_buf();
+        // What the requests look like with the variables known now, for the history while they
+        // run: they are filled again before each goes, a script may change them.
         let variables = self.variables(path, file, &root);
         let dir = path.parent().unwrap_or(&root).to_path_buf();
-        let mut batch: Vec<(u64, Prepared)> = Vec::new();
-        for request in &requests {
+        let scripts = requests
+            .iter()
+            .any(|r| r.pre_request.is_some() || r.handler.is_some());
+        let mut batch = Batch {
+            requests: Vec::new(),
+            environment: self.environment_values(path, &root),
+            file: file.variables.clone(),
+            globals: self.globals.clone(),
+            dir: dir.clone(),
+            node: scripts.then(|| script::node(&root)).flatten(),
+        };
+        for request in requests {
             let id = self.next_id;
             self.next_id += 1;
-            let prepared = send::prepare(request, &variables, &dir);
-            let (text, outcome) = match &prepared {
-                Ok(prepared) => (prepared.text(), Outcome::Running),
-                Err(error) => (String::new(), Outcome::Failed(error.clone())),
-            };
-            let url = prepared
-                .as_ref()
-                .map_or(request.url.clone(), |p| p.url.clone());
+            let prepared = send::prepare(&request, &variables, &dir).ok();
             self.history.push(Exchange {
                 id,
                 path: path.to_path_buf(),
                 line: request.line,
                 title: request.title(),
                 method: request.method.clone(),
-                url,
-                request: text,
-                outcome,
+                url: prepared
+                    .as_ref()
+                    .map_or(request.url.clone(), |p| p.url.clone()),
+                request: prepared.map(|p| p.text()).unwrap_or_default(),
+                outcome: Outcome::Running,
+                script: None,
             });
             self.selected = Some(id);
-            if let Ok(prepared) = prepared {
-                batch.push((id, prepared));
-            }
+            batch.requests.push((id, request));
         }
         let extra = self.history.len().saturating_sub(HISTORY);
         self.history.drain(..extra);
         self.show = true;
-        if batch.is_empty() {
-            return;
-        }
         let sender = self.results.0.clone();
         let ctx = self.ctx.clone();
         let spawned = std::thread::Builder::new()
             .name("http-client".into())
             .spawn(move || {
-                for (id, prepared) in batch {
-                    let result = std::panic::catch_unwind(|| {
-                        send::send(&prepared).map(|response| {
-                            let pretty = response.pretty_body();
-                            (response, pretty)
-                        })
-                    })
-                    .unwrap_or_else(|_| Err(tr!("http.failed").into()));
-                    if sender.send((id, result)).is_err() {
+                let mut globals = batch.globals.clone();
+                for (id, request) in &batch.requests {
+                    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        batch.send(*id, request, &mut globals)
+                    }))
+                    .unwrap_or_else(|_| Answer {
+                        id: *id,
+                        sent: None,
+                        result: Err(tr!("http.failed").into()),
+                        script: None,
+                        globals: None,
+                    });
+                    if sender.send(answer).is_err() {
                         return;
                     }
                     if let Some(ctx) = &ctx {
@@ -281,13 +394,126 @@ impl HttpPlugin {
     }
 
     fn poll(&mut self) {
-        while let Ok((id, result)) = self.results.1.try_recv() {
-            if let Some(exchange) = self.history.iter_mut().find(|e| e.id == id) {
-                exchange.outcome = match result {
+        while let Ok(answer) = self.results.1.try_recv() {
+            if let Some(globals) = answer.globals {
+                self.globals = globals;
+            }
+            if let Some(exchange) = self.history.iter_mut().find(|e| e.id == answer.id) {
+                if let Some((request, url)) = answer.sent {
+                    exchange.request = request;
+                    exchange.url = url;
+                }
+                exchange.outcome = match answer.result {
                     Ok((response, pretty)) => Outcome::Done(Box::new(response), pretty),
                     Err(error) => Outcome::Failed(error),
                 };
+                exchange.script = answer.script;
             }
+        }
+    }
+
+    /// The request under the caret of the active `.http` file, and its file.
+    fn request_at_caret(&self, host: &dyn Host) -> Option<(PathBuf, HttpFile, Request)> {
+        let path = host.active_file().filter(|p| is_http(p))?;
+        let line = host
+            .editor_state()
+            .filter(|s| s.path.as_deref() == Some(path.as_path()))
+            .map_or(0, |s| s.line.saturating_sub(1));
+        let file = self.file_of(&path)?;
+        let request = file.at_line(line)?.clone();
+        Some((path, file, request))
+    }
+
+    /// Copy as cURL: the request under the caret, its variables filled when they are known.
+    fn copy_as_curl(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
+        let Some((path, file, request)) = self.request_at_caret(host) else {
+            host.notify(tr!("http.open_http_file").into());
+            return;
+        };
+        let root = host.root().to_path_buf();
+        let variables = self.variables(&path, &file, &root);
+        let dir = path.parent().unwrap_or(&root).to_path_buf();
+        let command = match send::prepare(&request, &variables, &dir) {
+            Ok(prepared) => {
+                let body = prepared
+                    .body
+                    .as_ref()
+                    .map(|b| String::from_utf8_lossy(b).into_owned());
+                curl::to_curl(
+                    &prepared.method,
+                    &prepared.url,
+                    &prepared.headers,
+                    body.as_deref(),
+                )
+            }
+            // Unknown variables: the request as written.
+            Err(_) => {
+                let body = match &request.body {
+                    parse::Body::Text(text) => Some(text.clone()),
+                    parse::Body::File { path, .. } => Some(format!("@{path}")),
+                    parse::Body::None => None,
+                };
+                curl::to_curl(
+                    &request.method,
+                    &request.url,
+                    &request.headers,
+                    body.as_deref(),
+                )
+            }
+        };
+        ctx.copy_text(command);
+        host.notify(tr!("http.curl_copied").into());
+    }
+
+    /// Import from cURL: the request a pasted command makes, inserted at the caret.
+    fn import_window(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
+        let Some(import) = &mut self.import else {
+            return;
+        };
+        let mut result = None;
+        let title = tr!("http.import_curl");
+        egui::Window::new(title)
+            .id(egui::Id::unique("http_import_curl"))
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui::dialog_title(ui, title);
+                ui.label(tr!("http.import_curl_hint"));
+                ui.add(
+                    egui::TextEdit::multiline(&mut import.command)
+                        .code_editor()
+                        .desired_rows(8)
+                        .desired_width(520.0)
+                        .hint_text("curl -X POST https://example.com -H 'Content-Type: application/json' -d '{}'"),
+                );
+                if let Some(error) = &import.error {
+                    ui.colored_label(ui::theme(ui.ctx()).error, error);
+                }
+                let (ok, cancel) = ui::dialog_buttons(ui, tr!("http.import"));
+                if ok {
+                    result = Some(true);
+                } else if cancel {
+                    result = Some(false);
+                }
+            });
+        match result {
+            Some(true) => match curl::parse(&import.command) {
+                Ok(request) => {
+                    let mut text = curl::to_http(&request);
+                    // On a line of its own, after what the caret follows.
+                    let column = host.editor_state().map_or(1, |s| s.column);
+                    if column > 1 {
+                        text.insert(0, '\n');
+                    }
+                    host.insert_text(&text);
+                    self.import = None;
+                }
+                Err(error) => import.error = Some(error),
+            },
+            Some(false) => self.import = None,
+            None => {}
         }
     }
 
@@ -471,6 +697,9 @@ impl HttpPlugin {
                     .color(t.text_secondary),
             );
         });
+        if exchange.script.is_none() && tab == Tab::Tests {
+            tab = Tab::Body;
+        }
         ui.horizontal(|ui| {
             for (value, label) in [
                 (Tab::Body, tr!("http.body")),
@@ -481,9 +710,31 @@ impl HttpPlugin {
                     tab = value;
                 }
             }
+            if let Some(report) = &exchange.script {
+                // The tab of the scripts says how their tests went.
+                let (failed, all) = report.score();
+                let label = match all {
+                    0 => tr!("http.tests").to_string(),
+                    _ => trf!("http.tests_score", passed = all - failed, all = all),
+                };
+                let color = match (failed, &report.error) {
+                    (0, None) if all > 0 => t.success,
+                    (0, None) => t.text,
+                    _ => t.error,
+                };
+                let text = RichText::new(label).color(color);
+                if ui.selectable_label(tab == Tab::Tests, text).clicked() {
+                    tab = Tab::Tests;
+                }
+            }
         });
         ui.separator();
         let text: String = match (&exchange.outcome, tab) {
+            (_, Tab::Tests) => exchange
+                .script
+                .as_ref()
+                .map(script::Report::text)
+                .unwrap_or_default(),
             (Outcome::Running, Tab::Request) => exchange.request.clone(),
             (Outcome::Running, _) => tr!("http.running").into(),
             (Outcome::Failed(_), Tab::Request) if !exchange.request.is_empty() => {
@@ -610,6 +861,10 @@ impl BuiltinPlugin for HttpPlugin {
         self.response_ui(ui);
     }
 
+    fn windows(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
+        self.import_window(ctx, host);
+    }
+
     fn commands(&self) -> Vec<Command> {
         vec![
             Command {
@@ -624,6 +879,14 @@ impl BuiltinPlugin for HttpPlugin {
                 id: "http.open",
                 label: tr!("http.client").into(),
             },
+            Command {
+                id: "http.import_curl",
+                label: tr!("http.import_curl").into(),
+            },
+            Command {
+                id: "http.copy_curl",
+                label: tr!("http.copy_curl").into(),
+            },
         ]
     }
 
@@ -632,6 +895,15 @@ impl BuiltinPlugin for HttpPlugin {
             "http.run" => self.run_at_caret(host),
             "http.run_all" => self.run_all(host),
             "http.open" => host.show_tool_window(&TOOL_WINDOWS[0]),
+            "http.import_curl" => match host.active_file().filter(|p| is_http(p)) {
+                Some(_) => self.import = Some(Import::default()),
+                None => host.notify(tr!("http.open_http_file").into()),
+            },
+            "http.copy_curl" => {
+                if let Some(ctx) = self.ctx.clone() {
+                    self.copy_as_curl(&ctx, host);
+                }
+            }
             _ => {}
         }
     }
@@ -648,6 +920,14 @@ impl BuiltinPlugin for HttpPlugin {
             Command {
                 id: "http.run_all",
                 label: tr!("http.run_all").into(),
+            },
+            Command {
+                id: "http.import_curl",
+                label: tr!("http.import_curl").into(),
+            },
+            Command {
+                id: "http.copy_curl",
+                label: tr!("http.copy_curl").into(),
             },
         ]
     }
