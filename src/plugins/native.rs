@@ -67,6 +67,7 @@ pub fn load(manifest: &Manifest) -> Result<NativePlugin, String> {
         surfaces: HashMap::new(),
         ctx: None,
         tools: None,
+        databases: Mutex::default(),
     };
     plugin.refresh_info();
     let lints_or_formats = !plugin.info.lints.is_empty() || !plugin.info.formats.is_empty();
@@ -422,6 +423,9 @@ pub struct NativePlugin {
     ctx: Option<egui::Context>,
     /// Its linters and formatters, when it has any.
     tools: Option<Arc<NativeTools>>,
+    /// For the Database plugin, its saved connections as the Services window lists them, read
+    /// again when the time its file was modified changes.
+    databases: Mutex<(Option<std::time::SystemTime>, Vec<(String, &'static str)>)>,
 }
 
 impl NativePlugin {
@@ -1167,6 +1171,26 @@ impl BuiltinPlugin for NativePlugin {
                 }
             }
         }
+    }
+
+    /// The Database plugin keeps its connections in `databases.json`, in the folder of the
+    /// settings of the IDE: the Services window lists them, each opening its tool window.
+    fn services(&self) -> Vec<crate::features::services::Item> {
+        let Some(tool) = self.tool_windows.first().filter(|_| self.id == "database") else {
+            return Vec::new();
+        };
+        let path = crate::cli::data_dir().join("databases.json");
+        let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        let mut databases = self.databases.lock().unwrap();
+        if databases.0 != modified {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            *databases = (modified, crate::features::services::saved_databases(&text));
+        }
+        (databases.1.iter())
+            .map(|(name, kind)| {
+                crate::features::services::Item::database(name, kind, tool.icon, tool)
+            })
+            .collect()
     }
 
     fn run_command(&mut self, id: &str, _host: &mut dyn Host) {

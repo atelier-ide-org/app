@@ -1,6 +1,7 @@
 {
   "local_history.against_current": "Comparer au fichier actuel",
   "local_history.before": "Avant",
+  "local_history.before_refactoring": "Avant : {name}",
   "local_history.before_update": "Avant la mise à jour du projet",
   "local_history.changed": "Modifié",
   "local_history.created": "Créé",
@@ -18,6 +19,7 @@
   "local_history.put_label_dots": "Historique local : poser une étiquette…",
   "local_history.put_label_short": "Poser une étiquette…",
   "local_history.put_label_title": "Poser une étiquette",
+  "local_history.refactoring": "Refactorisation",
   "local_history.refresh": "Actualiser",
   "local_history.restore_file": "Restaurer le fichier",
   "local_history.restored": "{path} restauré",

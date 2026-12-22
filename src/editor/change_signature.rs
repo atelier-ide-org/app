@@ -438,6 +438,7 @@ impl EditorState {
                     );
                     let placeholders = dialog.placeholders();
                     let mut shown = Vec::new();
+                    self.assist.refactoring = Some(tr!("change_signature").into());
                     for file in files {
                         match file.path {
                             None => {

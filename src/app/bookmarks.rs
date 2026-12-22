@@ -1,7 +1,7 @@
 //! Bookmarks (F11 to set or remove one, Shift+F11 to list them, Ctrl+Shift+1…9 to set one with a
-//! number and Ctrl+1…9 to go to it): lines to come back to, kept for
-//! the project in the data folder of Atelier. A bookmark remembers the text of its line, so that
-//! it follows the line when code is added above it.
+//! number and Ctrl+1…9 to go to it, Ctrl+F11 to give one a description and a number): lines to
+//! come back to, kept for the project in the data folder of Atelier. A bookmark remembers the
+//! text of its line, so that it follows the line when code is added above it.
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -22,6 +22,9 @@ pub struct Bookmark {
     /// 1 to 9 for a numbered bookmark: Ctrl+number goes to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<u8>,
+    /// What the user wrote about it: shown in the list and as the tooltip of its gutter mark.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
 }
 
 fn file_of(base: &Path, root: &Path) -> PathBuf {
@@ -64,6 +67,7 @@ pub fn toggle(bookmarks: &mut Vec<Bookmark>, path: &Path, line: usize, text: &st
         line,
         text: text.trim().to_string(),
         number: None,
+        description: String::new(),
     });
     true
 }
@@ -97,9 +101,46 @@ pub fn number(
             line,
             text: text.trim().to_string(),
             number: Some(number),
+            description: String::new(),
         }),
     }
     true
+}
+
+/// Gives the bookmark of `line` a description and a number (none: no number), as the dialog of
+/// Ctrl+F11 does; the line gets a bookmark if it has none. The number is taken from the bookmark
+/// that had it.
+pub fn describe(
+    bookmarks: &mut Vec<Bookmark>,
+    path: &Path,
+    line: usize,
+    text: &str,
+    description: &str,
+    number: Option<u8>,
+) {
+    if number.is_some() {
+        for other in bookmarks.iter_mut().filter(|b| b.number == number) {
+            other.number = None;
+        }
+    }
+    let at = match bookmarks
+        .iter()
+        .position(|b| b.path == path && b.line == line)
+    {
+        Some(at) => at,
+        None => {
+            bookmarks.push(Bookmark {
+                path: path.to_path_buf(),
+                line,
+                text: text.trim().to_string(),
+                number: None,
+                description: String::new(),
+            });
+            bookmarks.len() - 1
+        }
+    };
+    bookmarks[at].number = number;
+    bookmarks[at].description = description.trim().to_string();
 }
 
 /// Moves the bookmarks of `path` to the lines their text is on now: the nearest line that has it.
@@ -123,6 +164,31 @@ pub fn follow(bookmarks: &mut [Bookmark], path: &Path, lines: &[&str]) -> bool {
         }
     }
     moved
+}
+
+/// The dialog of Ctrl+F11 and of Edit Bookmark Description: the line it is for, and what it
+/// gives the bookmark.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dialog {
+    pub path: PathBuf,
+    pub line: usize,
+    pub text: String,
+    pub description: String,
+    pub number: Option<u8>,
+}
+
+impl Dialog {
+    /// For `line`: with what its bookmark has, if it has one.
+    pub fn of(bookmarks: &[Bookmark], path: &Path, line: usize, text: &str) -> Self {
+        let here = bookmarks.iter().find(|b| b.path == path && b.line == line);
+        Self {
+            path: path.to_path_buf(),
+            line,
+            text: text.to_string(),
+            description: here.map(|b| b.description.clone()).unwrap_or_default(),
+            number: here.and_then(|b| b.number),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,7 +1,9 @@
 //! The TODO tool window: the TODO and FIXME comments of the project, grouped by file, as
 //! IntelliJ lists them. The project is read in the background the first time the window shows,
-//! again with its refresh button, and a file again each time it is saved.
+//! again with its refresh button or after the patterns of Settings > Editor > TODO change, and
+//! a file again each time it is saved. A filter keeps the TODOs whose text or file has a word.
 
+pub mod patterns;
 pub mod scan;
 
 use crate::{
@@ -55,13 +57,24 @@ impl Found {
             .fold((0, 0), |(todos, files), t| (todos + t.len(), files + 1))
     }
 
-    /// The rows of the tree, by path, the TODOs of a collapsed file hidden.
-    pub fn rows<'a>(&'a self, collapsed: &HashSet<PathBuf>) -> Vec<Row<'a>> {
+    /// The rows of the tree, by path, the TODOs of a collapsed file hidden: those whose text,
+    /// or the path of their file, holds `filter` (any case); all of them for an empty filter.
+    pub fn filtered_rows<'a>(&'a self, collapsed: &HashSet<PathBuf>, filter: &str) -> Vec<Row<'a>> {
+        let filter = filter.trim().to_lowercase();
         let mut rows = Vec::new();
-        for (path, todos) in self.files.iter().filter(|(_, t)| !t.is_empty()) {
-            rows.push(Row::File(path, todos.len()));
+        for (path, todos) in self.files.iter() {
+            let file_matches =
+                filter.is_empty() || path.to_string_lossy().to_lowercase().contains(&filter);
+            let shown: Vec<&Todo> = todos
+                .iter()
+                .filter(|t| file_matches || t.text.to_lowercase().contains(&filter))
+                .collect();
+            if shown.is_empty() {
+                continue;
+            }
+            rows.push(Row::File(path, shown.len()));
             if !collapsed.contains(path) {
-                rows.extend(todos.iter().map(|todo| Row::Item(path, todo)));
+                rows.extend(shown.into_iter().map(|todo| Row::Item(path, todo)));
             }
         }
         rows
@@ -87,6 +100,9 @@ pub struct TodoPlugin {
     started: bool,
     collapsed: HashSet<PathBuf>,
     selected: Option<(PathBuf, usize)>,
+    filter: String,
+    /// The [`patterns::generation`] the scan used: the project is read again after a change.
+    patterns: u64,
 }
 
 impl TodoPlugin {
@@ -97,6 +113,7 @@ impl TodoPlugin {
         let found = Arc::new(Mutex::new(Found::default()));
         self.found = found.clone();
         self.started = true;
+        self.patterns = patterns::generation();
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel = Some(cancel.clone());
         let ctx = ctx.clone();
@@ -148,7 +165,7 @@ impl BuiltinPlugin for TodoPlugin {
         &TOOL_WINDOWS
     }
 
-    fn update(&mut self, _ctx: &egui::Context, host: &mut dyn Host) {
+    fn update(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
         // Another project: what was found is for the previous one.
         if self.root.as_deref() != Some(host.root()) {
             if let Some(cancel) = self.cancel.take() {
@@ -159,6 +176,13 @@ impl BuiltinPlugin for TodoPlugin {
             self.started = false;
             self.collapsed.clear();
             self.selected = None;
+        }
+        // Other patterns: what was found is no longer what the window lists.
+        if self.started
+            && self.patterns != patterns::generation()
+            && let Some(root) = self.root.clone()
+        {
+            self.start(ctx, root);
         }
     }
 
@@ -193,6 +217,13 @@ impl BuiltinPlugin for TodoPlugin {
                 trf!("todo.searching_item_s_file_s", todos = todos, files = files)
             };
             ui.label(RichText::new(summary).small().color(t.text_secondary));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.filter)
+                        .hint_text(tr!("todo.filter"))
+                        .desired_width(180.0),
+                );
+            });
         });
         if done && todos == 0 {
             ui.add_space(12.0);
@@ -206,7 +237,7 @@ impl BuiltinPlugin for TodoPlugin {
         let mut toggle: Option<PathBuf> = None;
         {
             let found = self.found.lock().unwrap_or_else(|e| e.into_inner());
-            let rows = found.rows(&self.collapsed);
+            let rows = found.filtered_rows(&self.collapsed, &self.filter);
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {

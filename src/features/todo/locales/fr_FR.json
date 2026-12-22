@@ -1,8 +1,15 @@
 {
+  "todo.add_pattern": "Ajouter un motif",
+  "todo.case_sensitive": "Respecter la casse",
+  "todo.filter": "Filtrer",
   "todo.item_s_file_s": "{todos} TODO dans {files} fichier(s)",
   "todo.list_todo_fixme_comments_project": "Liste des commentaires TODO et FIXME du projet, groupés par fichier, tenue à jour quand les fichiers sont enregistrés.",
   "todo.no_todo_project": "Aucun commentaire TODO ou FIXME dans le projet",
+  "todo.patterns": "Motifs",
+  "todo.patterns_hint": "Un élément TODO est un commentaire où l'une de ces expressions régulières trouve une correspondance, comme dans IntelliJ. La fenêtre TODO et sa recherche les utilisent ; elle relit le projet quand ils changent.",
   "todo.refresh": "Actualiser",
+  "todo.remove_pattern": "Supprimer le motif",
+  "todo.reset_patterns": "Revenir à TODO et FIXME",
   "todo.searching_item_s_file_s": "Recherche… {todos} TODO dans {files} fichier(s)",
   "todo.todo": "TODO"
 }

@@ -1,6 +1,7 @@
 {
   "services.collapse_all": "Tout replier",
   "services.current": "actuel",
+  "services.databases": "Bases de données",
   "services.expand_all": "Tout déplier",
   "services.nothing": "Rien à lister : aucune configuration d'exécution, et rien ne tourne",
   "services.paused": "En pause",
@@ -10,5 +11,5 @@
   "services.services": "Services",
   "services.show": "Afficher sa console ou sa fenêtre",
   "services.stop": "Arrêter",
-  "services.what_project_runs": "Un seul endroit pour ce que le projet exécute : les configurations d'exécution et l'issue de leur dernière exécution, la session de débogage, les contextes Kubernetes."
+  "services.what_project_runs": "Un seul endroit pour ce que le projet exécute : les configurations d'exécution et l'issue de leur dernière exécution, la session de débogage, les conteneurs Docker, les contextes Kubernetes, les connexions de bases de données enregistrées."
 }

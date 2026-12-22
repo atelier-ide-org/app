@@ -22,6 +22,7 @@ pub(super) enum Page {
     Editor,
     EditorGeneral,
     LiveTemplates,
+    Todo,
     Fonts,
     Plugins,
     Languages,
@@ -34,7 +35,7 @@ pub(super) enum Page {
 
 impl Page {
     /// The tree, in the order it is shown: each page and the group it belongs to.
-    pub(super) const TREE: [(Page, Option<Page>); 15] = [
+    pub(super) const TREE: [(Page, Option<Page>); 16] = [
         (Page::AppearanceBehavior, None),
         (Page::Appearance, Some(Page::AppearanceBehavior)),
         (Page::Fonts, Some(Page::AppearanceBehavior)),
@@ -43,6 +44,7 @@ impl Page {
         (Page::Editor, None),
         (Page::EditorGeneral, Some(Page::Editor)),
         (Page::LiveTemplates, Some(Page::Editor)),
+        (Page::Todo, Some(Page::Editor)),
         (Page::Plugins, None),
         (Page::Languages, None),
         (Page::JavaScript, Some(Page::Languages)),
@@ -61,6 +63,7 @@ impl Page {
             Page::Editor => tr!("editor"),
             Page::EditorGeneral => tr!("general"),
             Page::LiveTemplates => tr!("live_templates"),
+            Page::Todo => tr!("todo.todo"),
             Page::Fonts => tr!("fonts"),
             Page::Plugins => tr!("plugins"),
             Page::Languages => tr!("languages_frameworks"),
@@ -138,6 +141,7 @@ impl Page {
             ],
             Page::Rust => vec!["rust-analyzer", "cargo", tr!("language_server")],
             Page::RunTools => vec!["cargo", "python", "java", "node", "tsx", "F5"],
+            Page::Todo => vec!["FIXME", tr!("todo.patterns")],
             Page::LiveTemplates => vec![
                 tr!("live_templates"),
                 tr!("postfix_templates"),
@@ -179,6 +183,7 @@ pub(super) struct Draft {
     pub spellcheck_off: bool,
     pub commit_check_off: bool,
     pub templates: Vec<crate::languages::templates::Template>,
+    pub todo_patterns: Vec<crate::features::todo::patterns::Pattern>,
     pub fonts: ui::Fonts,
     /// Identifier of the language of the interface.
     pub language: String,
@@ -203,6 +208,7 @@ impl Draft {
             spellcheck_off: settings.spellcheck_off,
             commit_check_off: settings.commit_check_off,
             templates: crate::languages::templates::user().to_vec(),
+            todo_patterns: crate::features::todo::patterns::user().to_vec(),
             fonts: settings.fonts.clone(),
             language: crate::i18n::current().to_string(),
             disabled_builtins: settings.disabled_builtins.clone(),
@@ -229,6 +235,7 @@ impl Draft {
                     || self.commit_check_off != other.commit_check_off
             }
             Page::LiveTemplates => self.templates != other.templates,
+            Page::Todo => self.todo_patterns != other.todo_patterns,
             Page::Fonts => self.font_size != other.font_size || self.fonts != other.fonts,
             Page::Plugins => {
                 self.disabled_builtins != other.disabled_builtins
@@ -256,6 +263,7 @@ impl Draft {
                 self.commit_check_off = other.commit_check_off;
             }
             Page::LiveTemplates => self.templates = other.templates.clone(),
+            Page::Todo => self.todo_patterns = other.todo_patterns.clone(),
             Page::Fonts => {
                 self.font_size = other.font_size;
                 self.fonts = other.fonts.clone();
@@ -398,6 +406,11 @@ impl Ide {
         keymap::set(&draft.keymap);
         if draft.templates != original.templates
             && let Err(e) = crate::languages::templates::save(&draft.templates)
+        {
+            self.status = trf!("error_detail", e = format!("{e:#}"));
+        }
+        if draft.todo_patterns != original.todo_patterns
+            && let Err(e) = crate::features::todo::patterns::save(&draft.todo_patterns)
         {
             self.status = trf!("error_detail", e = format!("{e:#}"));
         }
@@ -1126,6 +1139,10 @@ impl Ide {
                     Page::Fonts => self.fonts_page(ui, t),
                     Page::Sync => self.sync_page(ui, t),
                     Page::LiveTemplates => self.templates_page(ui, t),
+                    Page::Todo => crate::features::todo::patterns::settings_page(
+                        ui,
+                        &mut self.settings_draft.todo_patterns,
+                    ),
                     Page::JavaScript => self.language_server_page(
                         ui,
                         t,

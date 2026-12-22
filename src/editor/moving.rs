@@ -415,6 +415,9 @@ impl EditorState {
             self.close_move_dialog(ui);
         } else if submit && let Some(dialog) = &mut self.intel.moving.dialog {
             dialog.submit();
+            if dialog.running.is_some() {
+                self.assist.refactoring = Some(tr!("refactor_move").into());
+            }
         }
     }
 }
