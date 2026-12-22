@@ -93,7 +93,7 @@ fn the_compiler_is_clang_then_gcc_then_msvc() {
     let found = find_compiler(false, std::slice::from_ref(&msvc), true, None).unwrap();
     assert_eq!(found.family, Family::Gcc);
     let cl_only = dir("cl", &["cl.exe"]);
-    let found = find_compiler(true, &[cl_only.clone()], true, None).unwrap();
+    let found = find_compiler(true, std::slice::from_ref(&cl_only), true, None).unwrap();
     assert_eq!((found.family, found.vcvars), (Family::Msvc, None));
     assert_eq!(find_compiler(true, &[cl_only], false, None), None);
     // Without a compiler on the PATH, the one of Visual Studio through its environment.
