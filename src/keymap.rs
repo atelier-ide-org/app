@@ -219,6 +219,21 @@ pub const ACTIONS: &[Action] = &[
         "git",
         "git.update",
     ),
+    // In the Interactive Rebase dialog: moves the commit selected.
+    plugin(
+        "git.rebase_up",
+        "git.rebase_move_up",
+        "Alt+Up",
+        "git",
+        "git.rebase_up",
+    ),
+    plugin(
+        "git.rebase_down",
+        "git.rebase_move_down",
+        "Alt+Down",
+        "git",
+        "git.rebase_down",
+    ),
 ];
 
 /// Other commands of plugins that run an action already listed: `(plugin, command, action)`.

@@ -516,6 +516,8 @@ enum LogAction {
     Diff(Change),
     Open(String),
     History(String),
+    Rebase(String),
+    PickChanges(Change),
 }
 
 impl GitPlugin {
@@ -1129,6 +1131,7 @@ impl GitPlugin {
                 .outer_margin(Margin::symmetric(6, 4))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
+                    let state = self.rebase_progress().unwrap_or(state.to_string());
                     ui.label(RichText::new(state).color(t.text));
                     secondary(
                         ui,
@@ -1144,6 +1147,11 @@ impl GitPlugin {
                             && kit::primary_button(ui, tr!("git.continue")).clicked()
                         {
                             self.continue_operation(host);
+                        }
+                        if self.snap.state == State::Rebasing
+                            && kit::button(ui, tr!("git.skip")).clicked()
+                        {
+                            self.skip_rebase(host);
                         }
                         if kit::button(ui, tr!("git.abort")).clicked() {
                             self.abort_operation();
@@ -2052,6 +2060,11 @@ impl GitPlugin {
                                 if item(ui, Some("history"), tr!("git.file_history")) {
                                     *action = Some(LogAction::History(change.path.clone()));
                                 }
+                                if change.kind != Kind::Deleted
+                                    && item(ui, None, tr!("git.pick_selected_changes"))
+                                {
+                                    *action = Some(LogAction::PickChanges(change.clone()));
+                                }
                             });
                         }
                     });
@@ -2118,6 +2131,12 @@ impl GitPlugin {
                 if let Some(repo) = &self.repo {
                     let path = repo.abs(&path);
                     self.show_history(&path, host);
+                }
+            }
+            LogAction::Rebase(hash) => self.open_rebase(hash),
+            LogAction::PickChanges(change) => {
+                if let Some(hash) = self.log.selected.clone() {
+                    self.open_picker(hash, change);
                 }
             }
         }
@@ -2881,6 +2900,14 @@ fn commit_menu(
         tr!("git.reset_current_branch_here"),
         LogAction::Reset(hash.clone(), commit.subject.clone()),
     );
+    if current.is_some() {
+        entry(
+            ui,
+            None,
+            tr!("git.rebase_from_here"),
+            LogAction::Rebase(hash.clone()),
+        );
+    }
     if head == Some(hash.as_str()) && !commit.parents.is_empty() {
         entry(
             ui,

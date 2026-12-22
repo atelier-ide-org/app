@@ -1,6 +1,7 @@
 //! The Git built-in plugin: state, background work and the operations behind the views.
 
 mod hunks;
+mod rebase;
 mod views;
 
 use super::{
@@ -291,6 +292,10 @@ pub struct GitPlugin {
     diff_job: Option<JoinHandle<crate::diff_tab::DiffRequest>>,
     /// The GitHub account, in the Clone dialog.
     github: super::github::account::Account,
+    /// The Interactive Rebase dialog.
+    rebase: Option<rebase::Editor>,
+    /// The Cherry-Pick Selected Changes dialog.
+    picker: Option<rebase::Picker>,
 }
 
 impl Default for GitPlugin {
@@ -349,6 +354,8 @@ impl Default for GitPlugin {
             base_jobs: HashMap::new(),
             diff_job: None,
             github: Default::default(),
+            rebase: None,
+            picker: None,
         }
     }
 }
@@ -1564,6 +1571,8 @@ impl BuiltinPlugin for GitPlugin {
         self.resolver_window(ctx, host);
         self.dialog_window(ctx, host);
         self.branch_popup_window(ctx, host);
+        self.rebase_window(ctx, host);
+        self.picker_window(ctx, host);
     }
 
     fn commands(&self) -> Vec<Command> {
