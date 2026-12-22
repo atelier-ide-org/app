@@ -110,6 +110,19 @@ pub const ACTIONS: &[Action] = &[
     ide("code.optimize_imports", "optimize_imports", "Ctrl+Alt+O"),
     ide("code.override_methods", "override_methods", "Ctrl+O"),
     ide("code.implement_methods", "implement_methods", "Ctrl+I"),
+    // View > Appearance: no shortcut in IntelliJ either.
+    ide(
+        "view.presentation_mode",
+        "appearance.toggle_presentation",
+        "",
+    ),
+    ide(
+        "view.distraction_free_mode",
+        "appearance.toggle_distraction_free",
+        "",
+    ),
+    ide("view.zen_mode", "appearance.toggle_zen", ""),
+    ide("view.full_screen", "appearance.toggle_full_screen", ""),
     ide("run.run", "run_current_file", "Shift+F10, F5"),
     ide("run.stop", "stop_run", "Ctrl+F2"),
     ide("run.rerun", "keymap.rerun", "Ctrl+F5"),

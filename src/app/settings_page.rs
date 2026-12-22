@@ -170,6 +170,8 @@ impl Page {
 pub(super) struct Draft {
     pub theme: crate::theme::Choice,
     pub font_size: f32,
+    /// The size of the code in presentation mode (View > Appearance).
+    pub presentation_font_size: f32,
     pub wheel_zoom_off: bool,
     pub inlay_hints_off: bool,
     pub sticky_lines_off: bool,
@@ -190,6 +192,10 @@ impl Draft {
         Self {
             theme: settings.theme_choice(),
             font_size: settings.font_size,
+            presentation_font_size: match settings.presentation_font_size {
+                size if size >= 8.0 => size,
+                _ => super::appearance::PRESENTATION_FONT_SIZE,
+            },
             wheel_zoom_off: settings.wheel_zoom_off,
             inlay_hints_off: settings.inlay_hints_off,
             sticky_lines_off: settings.sticky_lines_off,
@@ -208,7 +214,10 @@ impl Draft {
     /// Whether the options of a page differ from `other`.
     fn page_differs(&self, other: &Draft, page: Page) -> bool {
         match page {
-            Page::Appearance => self.theme != other.theme,
+            Page::Appearance => {
+                self.theme != other.theme
+                    || self.presentation_font_size != other.presentation_font_size
+            }
             Page::LanguageRegion => self.language != other.language,
             Page::Keymap => self.keymap != other.keymap,
             Page::EditorGeneral => {
@@ -232,7 +241,10 @@ impl Draft {
     /// Puts back the options of a page as they are in `other`.
     fn reset_page(&mut self, other: &Draft, page: Page) {
         match page {
-            Page::Appearance => self.theme = other.theme.clone(),
+            Page::Appearance => {
+                self.theme = other.theme.clone();
+                self.presentation_font_size = other.presentation_font_size;
+            }
             Page::LanguageRegion => self.language = other.language.clone(),
             Page::Keymap => self.keymap = other.keymap.clone(),
             Page::EditorGeneral => {
@@ -375,6 +387,7 @@ impl Ide {
             self.settings.fonts = draft.fonts.clone();
             self.apply_theme(ctx);
         }
+        self.settings.presentation_font_size = draft.presentation_font_size;
         self.settings.wheel_zoom_off = draft.wheel_zoom_off;
         self.settings.inlay_hints_off = draft.inlay_hints_off;
         self.settings.sticky_lines_off = draft.sticky_lines_off;
@@ -1056,6 +1069,17 @@ impl Ide {
                             super::forget_project_look(ui.ctx(), &self.root);
                             self.report(result);
                         }
+                        group(ui, t, tr!("appearance.presentation_mode"));
+                        form_row(ui, tr!("appearance.presentation_font_size"), |ui| {
+                            ui.add(
+                                egui::DragValue::new(
+                                    &mut self.settings_draft.presentation_font_size,
+                                )
+                                .range(8.0..=72.0)
+                                .speed(0.2)
+                                .max_decimals(0),
+                            );
+                        });
                     }
                     Page::LanguageRegion => {
                         form_row(ui, tr!("language_label"), |ui| {

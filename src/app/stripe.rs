@@ -261,6 +261,11 @@ impl Ide {
 
     pub(super) fn stripe(&mut self, ui: &mut egui::Ui, side: Dock) {
         let right = side == Dock::Right;
+        // No stripes in the modes of View > Appearance.
+        if self.chrome_hidden() {
+            self.stripe_areas[usize::from(right)] = None;
+            return;
+        }
         let panel = if right {
             egui::Panel::right("stripe_right")
         } else {

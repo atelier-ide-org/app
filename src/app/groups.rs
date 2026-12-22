@@ -505,7 +505,7 @@ impl Ide {
         let active = self.groups[gi].active;
         let main_path = self.documents.get(self.active).and_then(|d| d.path.clone());
         let uncolored = self.uncolored_languages();
-        let font = FontId::monospace(self.settings.font_size);
+        let font = FontId::monospace(self.editor_font_size());
         if let Some(path) = self.groups[gi].tabs.get(active).map(|p| p.path.clone())
             && let Some(index) = self
                 .documents
