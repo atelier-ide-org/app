@@ -135,6 +135,7 @@ pub fn show(
     egui::Frame::new()
         .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
+            pane.view.allow_inline_completion(doc.path.as_deref());
             let output = pane.view.show(ui, id, &mut doc.text, &options);
             if output.changed {
                 // The other editor reads the text again too.
