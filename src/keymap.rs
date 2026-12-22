@@ -120,6 +120,13 @@ pub const ACTIONS: &[Action] = &[
         "testing",
         "caret",
     ),
+    plugin(
+        "http.run_request",
+        "http.run_request",
+        "Ctrl+Enter",
+        "http",
+        "http.run",
+    ),
     plugin("debug.debug", "debug", "Shift+F9", "debugging", "debug"),
     plugin(
         "debug.toggle_breakpoint",

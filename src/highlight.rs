@@ -135,7 +135,10 @@ fn theme(scheme: &Scheme) -> Theme {
 
 /// Syntaxes that syntect does not have, brought by plugins. The editor colors them only while
 /// their plugin is on, as the others.
-const PLUGIN_SYNTAXES: &[&str] = &[crate::plugins::builtins::yaml::TOML_SYNTAX];
+const PLUGIN_SYNTAXES: &[&str] = &[
+    crate::plugins::builtins::yaml::TOML_SYNTAX,
+    crate::plugins::builtins::http::SYNTAX,
+];
 
 /// Loads the syntaxes and themes in the background, so that the first file shown does not wait
 /// for them (more than 100 ms).
