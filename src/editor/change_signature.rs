@@ -18,12 +18,17 @@ use crate::{
             commands::{self, JavaSignature, Route},
             extras::Refactoring,
         },
+        open_texts,
     },
     ui::Theme,
 };
 use eframe::egui::{self, Align2, Key, RichText, Ui, vec2};
 use serde_json::Value;
-use std::{fs, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 /// A parameter in the dialog.
 #[derive(Clone, Debug, Default)]
@@ -216,7 +221,8 @@ impl Dialog {
 }
 
 /// The edits of a change of signature made by the IDE, by file (None: this document), from the
-/// usages the language found.
+/// usages the language found. `read` gives the text of another file: its open document's when
+/// it is open, so that the edits land where that document has its text.
 fn local_edits(
     declaration: &Declaration,
     declaration_path: &Option<PathBuf>,
@@ -224,6 +230,7 @@ fn local_edits(
     current: &str,
     usages: &[Location],
     plan: &Plan,
+    read: &dyn Fn(&Path) -> Option<String>,
 ) -> (Vec<FileEdit>, usize) {
     let mut files: Vec<(Option<PathBuf>, String, Vec<TextEdit>)> = vec![(
         declaration_path.clone(),
@@ -238,9 +245,9 @@ fn local_edits(
             None => {
                 let text = match &usage.path {
                     None => current.to_string(),
-                    Some(path) => match fs::read_to_string(path) {
-                        Ok(text) => text,
-                        Err(_) => continue,
+                    Some(path) => match read(path) {
+                        Some(text) => text,
+                        None => continue,
                     },
                 };
                 files.push((usage.path.clone(), text, Vec::new()));
@@ -420,8 +427,15 @@ impl EditorState {
                     else {
                         return;
                     };
-                    let (files, calls) =
-                        local_edits(declaration, path, declaration_text, text, &usages, &plan);
+                    let (files, calls) = local_edits(
+                        declaration,
+                        path,
+                        declaration_text,
+                        text,
+                        &usages,
+                        &plan,
+                        &open_texts::read,
+                    );
                     let placeholders = dialog.placeholders();
                     let mut shown = Vec::new();
                     for file in files {
@@ -489,7 +503,7 @@ impl EditorState {
                 Some(Dialog::local(declaration, None, text.to_string(), at))
             }
             Some(path) => {
-                let other = fs::read_to_string(path).ok()?;
+                let other = open_texts::read(path)?;
                 let grammar = Grammar::of(opt.language, Some(path))?;
                 let declaration = declaration_at(&other, place.range_in(&other).start, grammar)?;
                 Some(Dialog::local(declaration, Some(path.clone()), other, at))

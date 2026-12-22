@@ -482,11 +482,10 @@ impl EditorState {
 /// The bases a chain follows at most (a loop of imports ends there).
 const MAX_BASES: usize = 16;
 
-/// A source file the IDE reads to find a base class, not a huge one.
+/// A source file the IDE reads to find a base class, not a huge one: its open document's text
+/// when it is open.
 fn read_source(path: &Path) -> Option<String> {
-    std::fs::read_to_string(path)
-        .ok()
-        .filter(|t| t.len() <= 4_000_000)
+    crate::languages::open_texts::read(path).filter(|t| t.len() <= 4_000_000)
 }
 
 fn level(text: &str, class: &ClassDecl) -> Level {

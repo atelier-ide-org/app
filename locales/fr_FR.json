@@ -81,7 +81,7 @@
   "change_signature_done": "Signature modifiée, {calls} utilisation(s) mise(s) à jour",
   "change_signature_down": "Descendre",
   "change_signature_empty_parameter": "Le paramètre {index} est vide",
-  "change_signature_hint": "Un nouveau paramètre reçoit sa valeur aux appels ; sans valeur, les appels donnent son nom, sélectionné dans ce fichier pour que vous tapiez la valeur. Seuls les appels que le langage trouve changent ; les fichiers ouverts et modifiés sont lus sur le disque.",
+  "change_signature_hint": "Un nouveau paramètre reçoit sa valeur aux appels ; sans valeur, les appels donnent son nom, sélectionné dans ce fichier pour que vous tapiez la valeur. Seuls les appels que le langage trouve changent ; un fichier ouvert change dans son éditeur, avec ses modifications non enregistrées, en une étape à annuler.",
   "change_signature_hint_java": "jdtls modifie la déclaration, les appels et les méthodes qui la redéfinissent. Un nouveau paramètre reçoit sa valeur par défaut aux appels, son nom s'il n'en a pas.",
   "change_signature_name": "Nom :",
   "change_signature_no_function": "Aucune fonction ici : placez le curseur sur son nom ou ses paramètres",

@@ -37,6 +37,7 @@ mod groups;
 pub(crate) mod history;
 mod inspect;
 mod navigation;
+mod open_documents;
 mod plugins_page;
 mod portable;
 mod project_structure;
@@ -2308,8 +2309,9 @@ impl Ide {
         self.apply_pending_nav();
     }
 
-    /// Applies the changes of a rename to the other files: the open documents change (and
-    /// stay to be saved), the others are written.
+    /// Applies the changes of a refactoring to the other files, computed from their open
+    /// documents' text: an open document changes as one step of its undo history (and stays to
+    /// be saved), a file that is not open is written.
     fn apply_file_edits(&mut self, files: Vec<(PathBuf, Vec<crate::languages::TextEdit>)>) {
         let apply = |text: &str, edits: &[crate::languages::TextEdit]| {
             let mut new = text.to_string();
@@ -2326,12 +2328,8 @@ impl Ide {
         };
         let mut changed = 0;
         for (path, edits) in files {
-            let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
-            if let Some(doc) = self
-                .documents
-                .iter_mut()
-                .find(|d| d.path.as_ref() == Some(&canonical))
-            {
+            if let Some(index) = self.document_of(&path) {
+                let doc = &mut self.documents[index];
                 doc.view.apply_ranges(&mut doc.text, &edits);
                 changed += 1;
             } else if let Ok(text) = fs::read_to_string(&path)
@@ -5621,6 +5619,7 @@ impl Ide {
     // ---- Editor -------------------------------------------------------------------------
 
     fn editor(&mut self, ui: &mut egui::Ui) {
+        self.sync_open_documents();
         let ctx = &ui.ctx().clone();
         let gutter = self.gutter();
         let mut gutter_command = None;

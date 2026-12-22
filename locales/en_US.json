@@ -81,7 +81,7 @@
   "change_signature_done": "Signature changed, {calls} usage(s) updated",
   "change_signature_down": "Down",
   "change_signature_empty_parameter": "Parameter {index} is empty",
-  "change_signature_hint": "A new parameter gets its value at calls; without one, the calls give its name, selected in this file so that you type the value. Only the calls the language finds change; the files open with unsaved changes are read from disk.",
+  "change_signature_hint": "A new parameter gets its value at calls; without one, the calls give its name, selected in this file so that you type the value. Only the calls the language finds change; an open file changes in its editor, with its unsaved changes, as one step to undo.",
   "change_signature_hint_java": "jdtls changes the declaration, the calls and the methods that override it. A new parameter gets its default value at calls, its name when it has none.",
   "change_signature_name": "Name:",
   "change_signature_no_function": "No function here: put the caret on its name or its parameters",
