@@ -128,6 +128,9 @@ impl TestingPlugin {
                     results.error = Some(error);
                     over = true;
                 }
+                Ok(Event::Coverage(spec)) => {
+                    crate::features::coverage::deliver(spec, results.title.clone());
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     over = true;
@@ -170,21 +173,27 @@ impl TestingPlugin {
     }
 
     fn start_picks(&mut self, picks: Vec<Pick>, title: String, host: &mut dyn Host) {
+        self.start_with(picks, title, false, host);
+    }
+
+    /// Runs the picks, with coverage or not.
+    fn start_with(&mut self, picks: Vec<Pick>, title: String, coverage: bool, host: &mut dyn Host) {
         let request = Request {
             root: host.root().to_path_buf(),
             near: host.active_file(),
             picks,
             title,
+            coverage,
         };
         self.start(request, host);
     }
 
-    fn run_project(&mut self, host: &mut dyn Host) {
+    fn run_project(&mut self, host: &mut dyn Host, coverage: bool) {
         let title = tr!("testing.all_tests").to_string();
-        self.start_picks(Vec::new(), title, host);
+        self.start_with(Vec::new(), title, coverage, host);
     }
 
-    fn run_file(&mut self, path: &Path, host: &mut dyn Host) {
+    fn run_file(&mut self, path: &Path, host: &mut dyn Host, coverage: bool) {
         let title = file_name(path);
         let pick = Pick {
             file: path.to_path_buf(),
@@ -193,11 +202,11 @@ impl TestingPlugin {
             many: false,
             id: None,
         };
-        self.start_picks(vec![pick], title, host);
+        self.start_with(vec![pick], title, coverage, host);
     }
 
     /// The test or the group around the caret, else the file.
-    fn run_at_caret(&mut self, host: &mut dyn Host) {
+    fn run_at_caret(&mut self, host: &mut dyn Host, coverage: bool) {
         let Some((path, line)) = host
             .editor_state()
             .and_then(|s| Some((s.path?, s.line.saturating_sub(1))))
@@ -210,12 +219,12 @@ impl TestingPlugin {
             .rfind(|t| t.line <= line && t.kind != Kind::Main)
             .cloned();
         match target {
-            Some(target) => self.run_target(&path, &target, host),
-            None => self.run_file(&path, host),
+            Some(target) => self.run_target(&path, &target, host, coverage),
+            None => self.run_file(&path, host, coverage),
         }
     }
 
-    fn run_target(&mut self, path: &Path, target: &Target, host: &mut dyn Host) {
+    fn run_target(&mut self, path: &Path, target: &Target, host: &mut dyn Host, coverage: bool) {
         if target.kind == Kind::Main {
             return run_main(path, target, host);
         }
@@ -226,7 +235,7 @@ impl TestingPlugin {
             many: target.many,
             id: None,
         };
-        self.start_picks(vec![pick], target.name().to_string(), host);
+        self.start_with(vec![pick], target.name().to_string(), coverage, host);
     }
 
     fn targets_of(&self, path: &Path) -> &[Target] {
@@ -379,7 +388,7 @@ impl BuiltinPlugin for TestingPlugin {
     fn shortcuts(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
         let pressed = |id| crate::keymap::pressed(ctx, id);
         if pressed("run.test_at_caret") {
-            self.run_at_caret(host);
+            self.run_at_caret(host, false);
         }
         if self.last.is_some() && pressed("run.rerun") {
             self.rerun(host);
@@ -405,6 +414,14 @@ impl BuiltinPlugin for TestingPlugin {
                 id: "all",
                 label: tr!("testing.run_all").into(),
             },
+            Command {
+                id: "caret_coverage",
+                label: tr!("testing.run_at_caret_with_coverage").into(),
+            },
+            Command {
+                id: "all_coverage",
+                label: tr!("testing.run_all_with_coverage").into(),
+            },
         ];
         if self.last.is_some() {
             all.push(Command {
@@ -421,13 +438,15 @@ impl BuiltinPlugin for TestingPlugin {
 
     fn run_command(&mut self, id: &str, host: &mut dyn Host) {
         match id {
-            "caret" => self.run_at_caret(host),
-            "all" => self.run_project(host),
+            "caret" => self.run_at_caret(host, false),
+            "all" => self.run_project(host, false),
+            "caret_coverage" => self.run_at_caret(host, true),
+            "all_coverage" => self.run_project(host, true),
             "rerun" => self.rerun(host),
             "failed" => self.rerun_failed(host),
-            "file" => {
+            "file" | "file_coverage" => {
                 if let Some(path) = host.active_file() {
-                    self.run_file(&path, host);
+                    self.run_file(&path, host, id == "file_coverage");
                 }
             }
             _ => {}
@@ -446,6 +465,14 @@ impl BuiltinPlugin for TestingPlugin {
             Command {
                 id: "file",
                 label: tr!("testing.run_file").into(),
+            },
+            Command {
+                id: "caret_coverage",
+                label: tr!("testing.run_at_caret_with_coverage").into(),
+            },
+            Command {
+                id: "file_coverage",
+                label: tr!("testing.run_file_with_coverage").into(),
             },
         ]
     }
@@ -487,7 +514,7 @@ impl BuiltinPlugin for TestingPlugin {
     fn run_mark(&mut self, path: &Path, line: usize, host: &mut dyn Host) {
         let target = self.targets_of(path).iter().find(|t| t.line == line);
         if let Some(target) = target.cloned() {
-            self.run_target(path, &target, host);
+            self.run_target(path, &target, host, false);
         }
     }
 
@@ -501,7 +528,7 @@ impl BuiltinPlugin for TestingPlugin {
         match action {
             Some(view::Action::Rerun) => self.rerun(host),
             Some(view::Action::RerunFailed) => self.rerun_failed(host),
-            Some(view::Action::RunAll) => self.run_project(host),
+            Some(view::Action::RunAll) => self.run_project(host, false),
             Some(view::Action::Stop) => self.stop(),
             Some(view::Action::Run(key)) => {
                 let under: Vec<&Case> = (self.results.iter())

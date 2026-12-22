@@ -50,6 +50,7 @@ fn cargo_runs_one_test_and_says_why_it_failed() {
             id: None,
         }],
         title: "bad".into(),
+        coverage: false,
     });
     let mut cases: Vec<&Case> = Vec::new();
     for event in &all {
@@ -83,6 +84,7 @@ fn a_stopped_run_ends_with_its_tests() {
             near: None,
             picks: Vec::new(),
             title: "stop".into(),
+            coverage: false,
         },
         || {},
     );
@@ -139,6 +141,7 @@ fn real_runner() {
             id: None,
         }],
         title: String::new(),
+        coverage: false,
     });
     for event in all {
         match event {

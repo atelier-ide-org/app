@@ -23,6 +23,7 @@ impl Project {
             near: None,
             picks,
             title: String::new(),
+            coverage: false,
         })
     }
 

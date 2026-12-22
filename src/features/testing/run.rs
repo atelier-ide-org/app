@@ -29,6 +29,8 @@ pub enum Event {
     Ended(Option<i32>),
     /// The runner could not be started, or its report read.
     Failed(String),
+    /// The coverage report of a run with coverage, once it ended.
+    Coverage(crate::features::coverage::Spec),
 }
 
 /// A run in progress. Dropping it stops it.
@@ -278,6 +280,9 @@ fn run(
         // installed. A run that went well and left none is worth a word.
         Err(error) if code == Some(0) => send(Event::Line(error)),
         Err(_) => {}
+    }
+    if let Some(spec) = plan.coverage.clone().filter(|_| !stopped) {
+        send(Event::Coverage(spec));
     }
     send(Event::Ended(code.filter(|_| !stopped)));
     Ok(())

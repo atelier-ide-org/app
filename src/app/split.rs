@@ -116,6 +116,7 @@ pub fn show(
         bookmarks: &[],
         spellcheck: !settings.spellcheck_off,
         line_colors: &[],
+        coverage: &[],
         line_numbers: true,
     };
     let id = egui::Id::unique(("split_source", doc.path.clone()));

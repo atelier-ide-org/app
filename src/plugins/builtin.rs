@@ -164,6 +164,36 @@ pub struct RunMark {
     pub state: RunState,
 }
 
+/// What a coverage run says of a line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CoverState {
+    Covered,
+    /// It ran, but some of its branches never did.
+    Partial,
+    Uncovered,
+}
+
+impl CoverState {
+    /// The color of its bar in the gutter, as IntelliJ's.
+    pub fn color(self) -> Color32 {
+        match self {
+            Self::Covered => Color32::from_rgb(0x5F, 0xB8, 0x65),
+            Self::Partial => Color32::from_rgb(0xE5, 0xB5, 0x3A),
+            Self::Uncovered => Color32::from_rgb(0xE5, 0x5B, 0x5B),
+        }
+    }
+}
+
+/// A line of a document measured by a coverage run.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CoverMark {
+    /// 0-based.
+    pub line: usize,
+    pub state: CoverState,
+    /// How many times it ran (for JaCoCo, the instructions of the line that ran).
+    pub hits: u64,
+}
+
 /// How the breakpoint of a line is drawn.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BreakState {
@@ -430,6 +460,11 @@ pub trait BuiltinPlugin {
     fn run_marks(&mut self, path: &Path, language: &str, text: &str) -> Vec<RunMark> {
         Vec::new()
     }
+    /// The lines of the document the last coverage run measured, sorted by line: a bar next to
+    /// the change markers says whether each ran.
+    fn coverage_marks(&mut self, path: &Path) -> Option<std::sync::Arc<[CoverMark]>> {
+        None
+    }
     /// The icon of a line of [`BuiltinPlugin::run_marks`] was clicked (0-based).
     fn run_mark(&mut self, path: &Path, line: usize, host: &mut dyn Host) {}
     /// The breakpoints of the document: a red dot takes the place of the number of their line.
@@ -544,6 +579,8 @@ pub fn all() -> Vec<Box<dyn BuiltinPlugin>> {
         Box::new(crate::features::services::ServicesPlugin::default()),
         Box::new(crate::features::testing::TestingPlugin::default()),
         Box::new(crate::features::debugging::DebuggingPlugin::default()),
+        Box::new(crate::features::coverage::CoveragePlugin::default()),
+        Box::new(crate::features::profiler::ProfilerPlugin::default()),
         Box::new(crate::plugins::builtins::image::ImagePlugin::default()),
         Box::new(crate::plugins::builtins::web::WebPlugin::default()),
         Box::new(crate::plugins::builtins::k8s::K8sPlugin::default()),

@@ -296,7 +296,11 @@ pub fn shell_command(program: &str, args: &[String]) -> String {
 /// The command typed in the terminal to run a program from a folder of the project: the
 /// terminal starts at the root, so a folder below it goes first.
 pub fn command_in(dir: &Path, root: &Path, program: &str, args: &[String]) -> String {
-    let run = shell_command(program, args);
+    line_in(dir, root, shell_command(program, args))
+}
+
+/// A command line typed in the terminal of the project, run in `dir`.
+pub fn line_in(dir: &Path, root: &Path, run: String) -> String {
     if dir == root {
         return run;
     }
