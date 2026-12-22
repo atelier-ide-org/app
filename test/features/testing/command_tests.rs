@@ -271,3 +271,79 @@ fn go_pattern_of_a_subtest() {
     );
     assert_eq!(go_pattern(&[]), None);
 }
+
+#[test]
+fn kotlin_tests_run_through_gradle() {
+    let source = "package com.acme\n\nclass CalcTest {\n    @Test\n    fun adds() {}\n}\n";
+    let file = "app/src/test/kotlin/com/acme/CalcTest.kt";
+    let project = Project::new(
+        "kotlin",
+        &[
+            ("settings.gradle.kts", ""),
+            ("app/build.gradle.kts", ""),
+            (file, source),
+        ],
+    );
+    let pick = project.pick(file, &["CalcTest", "adds"], false, false);
+    let plan = project.plan(vec![pick]).expect("plan");
+    assert_eq!(
+        plan.args[1..].join(" "),
+        ":app:cleanTest :app:test --tests com.acme.CalcTest.adds"
+    );
+    let report = project.0.join("app/build/test-results/test/TEST-x.xml");
+    assert_eq!(
+        java_source("com.acme.CalcTest", &report),
+        Some(project.0.join(file))
+    );
+}
+
+#[test]
+fn dotnet_takes_the_tests_by_their_full_name() {
+    let source = "namespace Acme.Tests;\n\npublic class CalcTests\n{\n    [Fact]\n    public void Adds() {}\n}\n";
+    let project = Project::new(
+        "dotnet",
+        &[
+            ("App.sln", ""),
+            ("tests/Tests.csproj", "<Project/>"),
+            ("tests/CalcTests.cs", source),
+        ],
+    );
+    let pick = project.pick("tests/CalcTests.cs", &["CalcTests", "Adds"], false, false);
+    let plan = project.plan(vec![pick]).expect("plan");
+    assert_eq!(plan.program, "dotnet");
+    assert_eq!(plan.args[..2], ["test", "tests/Tests.csproj"]);
+    assert!(
+        plan.args[2..4]
+            .join(" ")
+            .starts_with("--logger trx;LogFileName=atelier-tests-")
+    );
+    assert_eq!(
+        plan.args[6..],
+        ["--filter", "FullyQualifiedName=Acme.Tests.CalcTests.Adds"]
+    );
+    assert!(matches!(&plan.report, Report::Trx(_)));
+    // A group, and a theory whose cases carry their arguments.
+    let class = project.pick("tests/CalcTests.cs", &["CalcTests"], true, false);
+    assert_eq!(
+        dotnet_filter(&class, "Acme.Tests"),
+        "FullyQualifiedName~Acme.Tests.CalcTests"
+    );
+    let theory = project.pick(
+        "tests/CalcTests.cs",
+        &["Outer", "Inner", "Many"],
+        false,
+        true,
+    );
+    assert_eq!(
+        dotnet_filter(&theory, ""),
+        "FullyQualifiedName~Outer+Inner.Many"
+    );
+    // The whole project: the solution of the root.
+    let plan = project.plan(Vec::new()).expect("plan");
+    assert_eq!(plan.args[1], "App.sln");
+    assert_eq!(
+        csharp_source("Acme.Tests.CalcTests", &project.0),
+        Some(project.0.join("tests/CalcTests.cs"))
+    );
+    assert_eq!(csharp_source("Other.CalcTests", &project.0), None);
+}

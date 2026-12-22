@@ -19,6 +19,10 @@ Only the layout changes; the comments, the quotes and the order of the keys stay
 
 The file is read before and after: when the new layout would change its data, or when the file has a syntax error, nothing changes and the status bar says why.
 
+## TOML language server
+
+With **taplo**, TOML files get errors, completion of keys and hover. `Cargo.toml`, `pyproject.toml`, `rust-toolchain.toml` and `.cargo/config.toml` are checked against their schemas from SchemaStore. A `taplo` on the PATH is used first; otherwise install it from Search Everywhere (**TOML: Install the Language Server**): the IDE downloads its release in `~/.atelier/lsp/taplo` and checks it. Without it, the IDE shows the syntax errors and completes the tables and keys of a `Cargo.toml`.
+
 ## Convert to JSON
 
 In the project tree, the context menu of a `.yaml` or `.yml` file has **Convert to JSON**: the JSON of the file is written next to it (`config.yml` gives `config.json`) and opened. Anchors, aliases and merge keys (`<<: *defaults`) are resolved; a file with several documents (`---`) gives an array of them. An existing JSON file is never overwritten.

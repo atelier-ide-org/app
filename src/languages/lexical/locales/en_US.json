@@ -1,0 +1,6 @@
+{
+  "lexical.unclosed": "“{bracket}” is not closed",
+  "lexical.unclosed_comment": "Unclosed comment",
+  "lexical.unclosed_string": "Unclosed string",
+  "lexical.unexpected": "“{bracket}” closes nothing"
+}

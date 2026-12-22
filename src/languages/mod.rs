@@ -7,7 +7,9 @@
 
 pub mod change_signature;
 pub mod cpp;
+pub mod csharp;
 pub mod css;
+pub mod downloads;
 pub mod external;
 pub mod format;
 pub mod go;
@@ -16,11 +18,14 @@ pub mod inspect;
 pub mod java;
 pub mod javascript;
 pub mod json;
+pub mod kotlin;
+pub mod lexical;
 pub mod lsp;
 pub mod python;
 pub mod rust;
 pub mod syntax;
 pub mod templates;
+pub mod toml;
 pub mod typescript;
 
 use std::{
@@ -488,7 +493,10 @@ impl Service {
         service.add(Box::new(html::pug_provider(root, repaint.clone())));
         service.add(Box::new(python::provider(root, repaint.clone())));
         service.add(Box::new(go::provider(root, repaint.clone())));
-        service.add(Box::new(cpp::provider(root, repaint)));
+        service.add(Box::new(cpp::provider(root, repaint.clone())));
+        service.add(Box::new(kotlin::provider(root, repaint.clone())));
+        service.add(Box::new(csharp::provider(root, repaint.clone())));
+        service.add(Box::new(toml::provider(root, repaint)));
         service.add(Box::new(json::Json::new(service.schemas.clone())));
         service
     }

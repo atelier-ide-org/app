@@ -359,7 +359,86 @@ fn run_main(path: &Path, target: &Target, host: &mut dyn Host) {
         }
         return;
     }
+    if (extension == "kt" || extension == "kts")
+        && let Some((name, line)) = kotlin_program(path, &root)
+    {
+        if host.save_files() {
+            host.run_configuration(name, line);
+        }
+        return;
+    }
+    if extension == "cs"
+        && let Some(project) = crate::languages::csharp::project_of(path, &root)
+    {
+        crate::languages::csharp::run_project(&project, host);
+        return;
+    }
     host.run_active_file();
+}
+
+/// How to run the `main` of a Kotlin file: `gradle run` in a module with the `application`
+/// plugin, else compiled by `kotlinc` and run by `java`. The name of the run and its command.
+fn kotlin_program(path: &Path, root: &Path) -> Option<(String, String)> {
+    use crate::plugins::builtins::gradle;
+    let module = path
+        .ancestors()
+        .skip(1)
+        .take_while(|d| d.starts_with(root))
+        .find(|d| d.join("build.gradle.kts").is_file() || d.join("build.gradle").is_file());
+    if let Some(module) = module {
+        let build = ["build.gradle.kts", "build.gradle"]
+            .iter()
+            .find_map(|f| std::fs::read_to_string(module.join(f)).ok())
+            .unwrap_or_default();
+        if build.contains("application") {
+            let top = module
+                .ancestors()
+                .take_while(|d| d.starts_with(root))
+                .filter(|d| {
+                    d.join("settings.gradle.kts").is_file() || d.join("settings.gradle").is_file()
+                })
+                .last()
+                .unwrap_or(module);
+            let mut project = String::new();
+            for part in module.strip_prefix(top).ok()?.components() {
+                project.push(':');
+                project.push_str(&part.as_os_str().to_string_lossy());
+            }
+            let task = match project.is_empty() {
+                true => "run".to_string(),
+                false => format!("{project}:run"),
+            };
+            let program = gradle::program(top);
+            let args = vec!["--console=plain".to_string(), task.clone()];
+            return Some((
+                format!("gradle {task}"),
+                crate::plugins::command_in(top, root, &program, &args),
+            ));
+        }
+    }
+    let kotlinc = ["kotlinc", "kotlinc-jvm"]
+        .iter()
+        .find_map(|n| crate::languages::downloads::on_path(&[n]))?;
+    let stem = path.file_stem()?.to_string_lossy().into_owned();
+    let jar = std::env::temp_dir().join(format!("atelier-{stem}.jar"));
+    let jar = jar.to_string_lossy().into_owned();
+    let compile = crate::plugins::shell_command(
+        &kotlinc.to_string_lossy(),
+        &[
+            path.to_string_lossy().into_owned(),
+            "-include-runtime".into(),
+            "-d".into(),
+            jar.clone(),
+        ],
+    );
+    let run = crate::plugins::shell_command("java", &["-jar".into(), jar]);
+    // Run only once it compiled.
+    let line = if cfg!(windows) {
+        format!("{compile}; if ($?) {{ {run} }}")
+    } else {
+        format!("{compile} && {run}")
+    };
+    Some((format!("kotlinc {stem}.kt"), line))
 }
 
 impl BuiltinPlugin for TestingPlugin {

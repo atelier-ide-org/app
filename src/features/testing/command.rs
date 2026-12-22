@@ -63,6 +63,8 @@ pub enum Report {
     Junit(PathBuf, Flavor),
     /// The folders where Maven and Gradle write a report for each class.
     Folders(Vec<PathBuf>),
+    /// The report of `dotnet test` (`.trx`).
+    Trx(PathBuf),
 }
 
 #[derive(Clone, Debug)]
@@ -176,8 +178,9 @@ fn for_file(request: &Request, file: &Path) -> Result<Plan, String> {
         "rs" => rust(request, file),
         "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" => javascript(request, file),
         "py" => python(request, Some(file)),
-        "java" => java(request, file),
+        "java" | "kt" | "kts" => java(request, file),
         "go" => go(request, file),
+        "cs" | "csproj" => dotnet(request, Some(file)),
         _ => Err(tr!("testing.no_runner").into()),
     }
 }
@@ -199,7 +202,13 @@ fn whole_project(request: &Request) -> Result<Plan, String> {
         go(request, &root.join("go.mod"))
     } else if has(root, &["package.json"]) {
         javascript(request, &root.join("package.json"))
-    } else if has(root, PYTEST) || root.join("tests").is_dir() {
+    } else if has(root, PYTEST) {
+        python(request, None)
+    } else if crate::languages::csharp::server_solution(root).is_some()
+        || !crate::languages::csharp::projects(root).is_empty()
+    {
+        dotnet(request, None)
+    } else if root.join("tests").is_dir() {
         python(request, None)
     } else {
         Err(tr!("testing.no_runner").into())
@@ -849,12 +858,134 @@ pub fn java_source(class: &str, report: &Path) -> Option<PathBuf> {
     let outer = class.split('$').next().unwrap_or(class).replace('.', "/");
     // `<module>/target/surefire-reports/…`, `<module>/build/test-results/test/…`.
     report.ancestors().take(6).find_map(|dir| {
-        ["src/test/java", "src/integrationTest/java", "src/main/java"]
-            .iter()
-            .map(|s| dir.join(s).join(format!("{outer}.java")))
-            .find(|p| p.is_file())
-            .map(|p| p.components().collect())
+        [
+            "src/test/java",
+            "src/integrationTest/java",
+            "src/main/java",
+            "src/test/kotlin",
+            "src/integrationTest/kotlin",
+            "src/main/kotlin",
+        ]
+        .iter()
+        .flat_map(|s| ["java", "kt"].map(|e| dir.join(s).join(format!("{outer}.{e}"))))
+        .find(|p| p.is_file())
+        .map(|p| p.components().collect())
     })
+}
+
+// ---- .NET --------------------------------------------------------------------------------
+
+/// The filter of `dotnet test` that takes a pick: `FullyQualifiedName~Acme.CalcTests.Adds`.
+pub fn dotnet_filter(pick: &Pick, namespace: &str) -> String {
+    let (classes, method) = match pick.path.split_last() {
+        Some(_) if pick.suite => (pick.path.join("+"), None),
+        Some((method, classes)) => (classes.join("+"), Some(method.as_str())),
+        None => (String::new(), None),
+    };
+    let mut name = match namespace.is_empty() {
+        true => classes,
+        false => format!("{namespace}.{classes}"),
+    };
+    if let Some(method) = method {
+        // `Adds(1, 2)`: the runner names the method.
+        let method = method.split('(').next().unwrap_or(method).trim();
+        name = format!("{name}.{method}");
+    }
+    // Several tests of a theory share the name of the method, with their arguments after it.
+    match method.is_some() && !pick.many {
+        true => format!("FullyQualifiedName={name}"),
+        false => format!("FullyQualifiedName~{name}"),
+    }
+}
+
+/// The namespace of the declarations of a C# file named by `path` (its classes).
+fn csharp_namespace(file: &Path, path: &[String]) -> String {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let decls = crate::languages::csharp::analysis::declarations(&text);
+    let first = path.first();
+    decls
+        .iter()
+        .find(|d| d.parents.is_empty() && Some(&d.name) == first)
+        .map(|d| d.namespace.clone())
+        .unwrap_or_default()
+}
+
+fn dotnet(request: &Request, file: Option<&Path>) -> Result<Plan, String> {
+    let root = &request.root;
+    // The project of the file, else the solution or the project of the root.
+    let target = file
+        .and_then(|f| crate::languages::csharp::project_of(f, root))
+        .or_else(|| crate::languages::csharp::server_solution(root))
+        .or_else(|| crate::languages::csharp::projects(root).into_iter().next())
+        .ok_or_else(|| tr!("testing.no_dotnet_project").to_string())?;
+    let (given, read) = report_file(root, "trx");
+    let given = PathBuf::from(given);
+    let folder = given.parent().map(absolute).unwrap_or_default();
+    let name = given
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut args = vec!["test".to_string(), relative(&target, root)];
+    args.extend(["--logger".into(), format!("trx;LogFileName={name}")]);
+    args.extend(["--results-directory".into(), folder]);
+    let filters: Vec<String> = request
+        .picks
+        .iter()
+        .filter(|p| !p.path.is_empty())
+        .map(|p| match &p.id {
+            Some(id) => format!("FullyQualifiedName={id}"),
+            None => dotnet_filter(p, &csharp_namespace(&p.file, &p.path)),
+        })
+        .collect();
+    if !filters.is_empty() {
+        args.extend(["--filter".into(), filters.join("|")]);
+    }
+    let mut plan = Plan::new("dotnet", args, root, root);
+    plan.report = Report::Trx(read);
+    Ok(plan)
+}
+
+/// The C# file that declares a class (`Acme.Tests.CalcTests`), in the project.
+pub fn csharp_source(class: &str, root: &Path) -> Option<PathBuf> {
+    let outer = class.split('+').next().unwrap_or(class);
+    let short = outer.rsplit('.').next().unwrap_or(outer);
+    let mut stack = vec![root.to_path_buf()];
+    let mut seen = 0;
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !name.starts_with('.')
+                    && !matches!(name.as_str(), "bin" | "obj" | "node_modules")
+                {
+                    stack.push(path);
+                }
+                continue;
+            }
+            if !name.ends_with(".cs") {
+                continue;
+            }
+            seen += 1;
+            if seen > 5000 {
+                return None;
+            }
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            if !text.contains(short) {
+                continue;
+            }
+            let decls = crate::languages::csharp::analysis::declarations(&text);
+            let found = decls.iter().any(|d| {
+                d.parents.is_empty()
+                    && d.name == short
+                    && (d.namespace.is_empty() || outer == format!("{}.{short}", d.namespace))
+            });
+            if found {
+                return Some(path);
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

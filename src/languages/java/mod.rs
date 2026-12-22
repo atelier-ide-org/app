@@ -8,7 +8,7 @@
 
 pub(crate) mod analysis;
 mod bundle;
-mod server;
+pub(crate) mod server;
 
 pub use server::{Step, Unavailable, debug_server};
 
