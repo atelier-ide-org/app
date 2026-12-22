@@ -23,9 +23,12 @@ fn commands_go_where_they_can_be_run() {
         ),
         Route::ChangeSignature
     );
-    // A move asks where to: the IDE has no dialog for it.
+    // A move asks where to, in the Move dialog; moving a type to a new file does not.
+    for which in ["moveFile", "moveStaticMember", "moveInstanceMethod"] {
+        assert_eq!(route(APPLY_REFACTORING, &[json!(which)], none), Route::Move);
+    }
     assert_eq!(
-        route(APPLY_REFACTORING, &[json!("moveFile")], none),
+        route(APPLY_REFACTORING, &[json!("moveType")], none),
         Route::Unsupported
     );
     assert_eq!(

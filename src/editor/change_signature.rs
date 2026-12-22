@@ -11,7 +11,7 @@ use crate::{
         FileEdit, Location, Oneshot, TextEdit,
         change_signature::{
             Declaration, Grammar, NewParameter, Plan, check, declaration_at, declaration_edits,
-            usage_edits,
+            placeholder_ranges, usage_edits, value_at_calls,
         },
         lsp::{
             Client,
@@ -154,10 +154,33 @@ impl Dialog {
                     } else {
                         row.text.clone()
                     },
-                    value: row.value.clone(),
+                    value: self.value_at_calls(row),
                 })
                 .collect(),
         }
+    }
+
+    /// What the calls give for a row: for a new parameter without a value, its name, which the
+    /// user then sees selected at the calls of this document.
+    fn value_at_calls(&self, row: &Row) -> String {
+        if row.origin.is_some() {
+            return row.value.clone();
+        }
+        let grammar = match &self.mode {
+            Mode::Local { declaration, .. } => declaration.grammar,
+            // jdtls wants a value; Java names its parameters like JavaScript does.
+            Mode::Java { .. } => Grammar::JavaScript,
+        };
+        value_at_calls(&row.text, &row.value, grammar)
+    }
+
+    /// The names the calls give for new parameters without a value.
+    fn placeholders(&self) -> Vec<String> {
+        self.rows
+            .iter()
+            .filter(|r| r.origin.is_none() && r.value.trim().is_empty())
+            .map(|r| self.value_at_calls(r))
+            .collect()
     }
 
     /// The signature as it will be, for the preview.
@@ -316,6 +339,24 @@ impl EditorState {
     /// Takes the answers awaited before the dialog opens, and the ones of the change.
     pub(super) fn change_signature_frame(&mut self, ui: &Ui, text: &str, opt: &Options) {
         let wait = || ui.ctx().request_repaint_after(Duration::from_millis(30));
+        // The edits of this document made: a caret on each name given for a value at the calls.
+        if self.assist.apply.is_none()
+            && let Some((ranges, names)) = self.intel.signature_placeholders.take()
+        {
+            let carets: Vec<(usize, usize)> = ranges
+                .into_iter()
+                .filter(|r| {
+                    text.get(r.clone())
+                        .is_some_and(|t| names.iter().any(|n| n == t))
+                })
+                .map(|r| (r.end, r.start))
+                .collect();
+            if let Some((&first, rest)) = carets.split_first() {
+                (self.cursor, self.anchor) = first;
+                self.extras = rest.to_vec();
+                self.scroll_to_cursor = true;
+            }
+        }
         if let Some(start) = self.intel.signature_start.take() {
             match start {
                 Start::Definition(answer, at) => match answer.take() {
@@ -381,13 +422,44 @@ impl EditorState {
                     };
                     let (files, calls) =
                         local_edits(declaration, path, declaration_text, text, &usages, &plan);
+                    let placeholders = dialog.placeholders();
+                    let mut shown = Vec::new();
                     for file in files {
                         match file.path {
-                            None => self.assist.apply = Some(file.edits),
+                            None => {
+                                // The names given for the values, selected once the edits are
+                                // made; not the ones of the declaration.
+                                let skip: Vec<_> = file
+                                    .edits
+                                    .iter()
+                                    .filter(|e| {
+                                        (path.is_none() && e.range == declaration.list)
+                                            || e.new_text == plan.name
+                                    })
+                                    .map(|e| e.range.clone())
+                                    .collect();
+                                shown = placeholder_ranges(
+                                    &file.edits,
+                                    &skip,
+                                    &placeholders,
+                                    declaration.grammar.is_rust(),
+                                );
+                                self.assist.apply = Some(file.edits);
+                            }
                             Some(path) => self.assist.file_edits.push((path, file.edits)),
                         }
                     }
-                    self.assist.message = Some(trf!("change_signature_done", calls = calls));
+                    self.assist.message = Some(if shown.is_empty() {
+                        trf!("change_signature_done", calls = calls)
+                    } else {
+                        trf!(
+                            "change_signature_placeholders",
+                            calls = calls,
+                            count = shown.len()
+                        )
+                    });
+                    self.intel.signature_placeholders =
+                        (!shown.is_empty()).then_some((shown, placeholders));
                     self.close_signature_dialog(ui);
                 }
             },
@@ -466,7 +538,7 @@ impl EditorState {
                             r.origin,
                             r.kind.trim().to_string(),
                             r.text.trim().to_string(),
-                            r.value.trim().to_string(),
+                            dialog.value_at_calls(r).trim().to_string(),
                         )
                     })
                     .collect();

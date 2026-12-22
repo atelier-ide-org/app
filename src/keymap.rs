@@ -105,11 +105,27 @@ pub const ACTIONS: &[Action] = &[
     ),
     ide("bookmarks.toggle", "toggle_bookmark", "F11"),
     ide("bookmarks.show", "show_bookmarks", "Shift+F11"),
+    plugin(
+        "local_history.show_project",
+        "local_history.show_project_history",
+        "",
+        "local_history",
+        "project",
+    ),
+    plugin(
+        "local_history.put_label",
+        "local_history.put_label_dots",
+        "",
+        "local_history",
+        "put_label",
+    ),
     ide("code.reformat", "reformat_code", "Ctrl+Alt+L"),
     ide("code.reformat_file", "reformat_file", "Ctrl+Alt+Shift+L"),
     ide("code.optimize_imports", "optimize_imports", "Ctrl+Alt+O"),
     ide("code.override_methods", "override_methods", "Ctrl+O"),
     ide("code.implement_methods", "implement_methods", "Ctrl+I"),
+    // In the editor only (the editor reads it from its own keys).
+    ide("refactor.move", "refactor_move", "F6"),
     // View > Appearance: no shortcut in IntelliJ either.
     ide(
         "view.presentation_mode",

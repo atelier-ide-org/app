@@ -34,7 +34,7 @@ mod file_index;
 mod folder_details;
 mod fonts_page;
 mod groups;
-mod history;
+pub(crate) mod history;
 mod inspect;
 mod navigation;
 mod plugins_page;
@@ -2356,8 +2356,7 @@ impl Ide {
                 .iter_mut()
                 .find(|d| d.path.as_ref() == Some(&canonical))
             {
-                let new = apply(&doc.text, &edits);
-                doc.view.replace_text(&mut doc.text, &new);
+                doc.view.apply_ranges(&mut doc.text, &edits);
                 changed += 1;
             } else if let Ok(text) = fs::read_to_string(&path)
                 && fs::write(&path, apply(&text, &edits)).is_ok()
@@ -2923,6 +2922,31 @@ impl Ide {
                 self.save_all();
                 ui.close();
             }
+            ui.menu_button((menu_icon(ui, "refresh"), tr!("local_history")), |ui| {
+                ui.set_min_width(MENU_WIDTH);
+                if item(ui, "", tr!("show_history"), "") {
+                    self.open_palette_as(PaletteMode::History);
+                    ui.close();
+                }
+                let history = crate::features::local_history::ID;
+                for (label, action, command) in [
+                    (
+                        "local_history.project_history",
+                        "local_history.show_project",
+                        "project",
+                    ),
+                    (
+                        "local_history.put_label_short",
+                        "local_history.put_label",
+                        "put_label",
+                    ),
+                ] {
+                    if item(ui, "", crate::i18n::Text(label).get(), &keys(action)) {
+                        self.run_builtin_command(history, command);
+                        ui.close();
+                    }
+                }
+            });
             ui.separator();
             if item(
                 ui,

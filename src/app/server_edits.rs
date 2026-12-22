@@ -1,7 +1,9 @@
 //! The changes a language server asks the IDE to make (`workspace/applyEdit`), after a refactoring
-//! that runs one of its commands: an open document changes as one step of its undo history (and
-//! stays to be saved), a file that is not open is written. Files are created, renamed and deleted
-//! as the edit says. Nothing is changed when a part of the edit cannot be made; the server is told.
+//! that runs one of its commands: an open document changes at the places of the edits, as one
+//! step of its undo history, and stays to be saved (its file is not written, even when it has
+//! changes not saved yet); a file that is not open is written. Files are created, renamed and
+//! deleted as the edit says: an open file renamed moves as it is on disk, its document following
+//! it. Nothing is changed when a part of the edit cannot be made; the server is told.
 
 use super::Ide;
 use crate::languages::lsp::workspace::{Operation, apply_text_edits, plan};
@@ -37,13 +39,17 @@ impl Ide {
         }
     }
 
-    /// The index of the open document of a file.
+    /// The index of the open document of a file, the one its changes are made in. Not one still
+    /// being read (its text is not there yet) nor one shown as an image: its file changes.
     fn document_of(&self, path: &Path) -> Option<usize> {
         let wanted = canonical(path);
         self.documents.iter().position(|d| {
-            d.path
-                .as_ref()
-                .is_some_and(|p| *p == wanted || canonical(p) == wanted)
+            d.loading.is_none()
+                && !d.binary
+                && d.diff.is_none()
+                && d.path
+                    .as_ref()
+                    .is_some_and(|p| *p == wanted || canonical(p) == wanted)
         })
     }
 
@@ -78,20 +84,38 @@ impl Ide {
                     current.push((canonical(path), String::new()));
                     None
                 }
-                _ => None,
+                // The text moves with the file: edits after the rename are made on it.
+                Operation::Rename { from, to, .. } => {
+                    let key = canonical(from);
+                    let text = match current.iter().rev().find(|(p, _)| *p == key) {
+                        Some((_, text)) => Some(text.clone()),
+                        None => match self.document_of(from) {
+                            Some(index) => Some(self.documents[index].text.clone()),
+                            None => fs::read_to_string(from).ok(),
+                        },
+                    };
+                    if let Some(text) = text {
+                        current.push((canonical(to), text));
+                    }
+                    None
+                }
+                Operation::Delete { .. } => None,
             });
         }
         let mut changed = 0;
         for (operation, text) in operations.into_iter().zip(texts) {
             match operation {
-                Operation::Edit { path, .. } => {
-                    let new = text.unwrap_or_default();
+                Operation::Edit { path, edits } => {
                     match self.document_of(&path) {
+                        // An open document changes at the places of the edits, as one step of
+                        // its undo history, and stays to be saved: its file is not written.
                         Some(index) => {
                             let doc = &mut self.documents[index];
-                            doc.view.replace_text(&mut doc.text, &new);
+                            doc.view.apply_ranges(&mut doc.text, &edits);
                         }
-                        None => fs::write(&path, new).map_err(|e| e.to_string())?,
+                        None => {
+                            fs::write(&path, text.unwrap_or_default()).map_err(|e| e.to_string())?
+                        }
                     }
                     changed += 1;
                 }
@@ -127,11 +151,9 @@ impl Ide {
                     if let Some(dir) = to.parent() {
                         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
                     }
-                    // The open document is saved first: the file moves with its changes.
+                    // The file moves as it is on disk; its open document follows it, with the
+                    // changes it has not saved yet.
                     let open = self.document_of(&from);
-                    if let Some(index) = open {
-                        fs::write(&from, &self.documents[index].text).map_err(|e| e.to_string())?;
-                    }
                     fs::rename(&from, &to).map_err(|e| e.to_string())?;
                     if let Some(index) = open {
                         self.documents[index].path = Some(canonical(&to));

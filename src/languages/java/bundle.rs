@@ -80,12 +80,14 @@ pub fn install(dir: &Path) -> Result<PathBuf, String> {
     store(dir, &bytes)
 }
 
-/// The `initializationOptions` of jdtls: the bundles it loads.
+/// The `initializationOptions` of jdtls: the bundles it loads, and what the IDE can do besides
+/// the protocol: the Move dialog, without which jdtls offers no move among its refactorings.
 pub fn options(bundle: Option<&Path>) -> Value {
-    match bundle {
-        Some(jar) => json!({"bundles": [jar.to_string_lossy()]}),
-        None => json!({}),
+    let mut options = json!({"extendedClientCapabilities": {"moveRefactoringSupport": true}});
+    if let Some(jar) = bundle {
+        options["bundles"] = json!([jar.to_string_lossy()]);
     }
+    options
 }
 
 #[cfg(test)]

@@ -41,6 +41,8 @@ pub(super) enum Want {
     ChangeSignature,
     /// Ctrl+O and Ctrl+I.
     Members(crate::languages::lsp::members::Members),
+    /// F6 (`refactor.move`).
+    Move,
 }
 
 /// The call being typed: its signature, kept up to date while the caret moves in it.
@@ -106,9 +108,14 @@ pub(super) struct IntelState {
     /// What Change Signature waits for before its dialog opens, and the dialog.
     pub(super) signature_start: Option<super::change_signature::Start>,
     pub(super) signature_dialog: Option<Box<super::change_signature::Dialog>>,
+    /// The names given at the calls of this document for new parameters without a value, to
+    /// select once the edits are made, and those names.
+    pub(super) signature_placeholders: Option<(Vec<Range<usize>>, Vec<String>)>,
     /// What Override and Implement Methods wait for, and their dialog.
     pub(super) members_start: Option<super::members::Start>,
     pub(super) members_dialog: Option<Box<super::members::Dialog>>,
+    /// What Move waits for, and its dialog.
+    pub(super) moving: super::moving::MoveState,
     /// The command of a refactoring of the server to run, and the answer of the server.
     pub(super) command: Option<serde_json::Value>,
     running: Option<Oneshot<Result<(), String>>>,
@@ -236,6 +243,7 @@ impl EditorState {
             _ if crate::keymap::bound("code.implement_methods", key, m) => {
                 Want::Members(Members::Implement)
             }
+            _ if crate::keymap::bound("refactor.move", key, m) => Want::Move,
             Key::H if m.command && m.alt && !m.shift => Want::Hierarchy(Hierarchy::Calls),
             Key::H if m.command && !m.alt && !m.shift => Want::Hierarchy(Hierarchy::Types),
             Key::Escape if self.intel.signature.is_some() || self.intel.quick.is_some() => {
@@ -391,6 +399,7 @@ impl EditorState {
             }
             Some(Want::ChangeSignature) => self.change_signature_start(text, opt),
             Some(Want::Members(kind)) => self.members_start(text, opt, kind),
+            Some(Want::Move) => self.move_start(text, opt),
             None => {}
         }
 
@@ -403,6 +412,8 @@ impl EditorState {
                 });
             if route == Some(crate::languages::lsp::commands::Route::ChangeSignature) {
                 self.change_signature_java(&command, opt);
+            } else if route == Some(crate::languages::lsp::commands::Route::Move) {
+                self.move_from_command(&command, opt);
             } else {
                 self.intel.running = Some(service.run_command(doc, &command));
             }
@@ -421,16 +432,21 @@ impl EditorState {
         self.change_signature_frame(ui, text, opt);
         self.change_signature_paint(ui, text, opt);
         self.members_frame(ui);
-        self.members_paint(ui, opt);
+        self.members_paint(ui, text, opt);
+        self.move_frame(ui);
+        self.move_paint(ui, opt);
 
         // ---- Refactor This.
         if let Some(answer) = &self.intel.refactors {
             if let Some(fixes) = answer.take() {
                 self.intel.refactors = None;
-                // What the IDE does by itself, then what the language server offers.
+                // What the IDE does by itself, then what the language server offers. Its own
+                // move, when it has one, takes the place of the IDE's.
+                let server_moves = super::moving::offers_move(&fixes);
                 let mut entries: Vec<Entry> = self
                     .native_refactorings(text, opt.language)
                     .into_iter()
+                    .filter(|n| !(server_moves && *n == super::refactor::Native::Move))
                     .map(|which| Entry {
                         label: which.title().to_string(),
                         detail: which.shortcut().to_string(),
