@@ -4,6 +4,7 @@
 //! window interface of the built-in plugins ([`crate::plugins::builtin::BuiltinPlugin`]), which
 //! reports them as `core`.
 
+pub mod ai;
 pub mod coverage;
 pub mod debugging;
 pub mod local_history;
