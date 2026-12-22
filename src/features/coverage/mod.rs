@@ -98,6 +98,8 @@ pub struct CoveragePlugin {
     /// The bars of the gutter are hidden (the eye of the window).
     hidden: bool,
     marks: HashMap<PathBuf, Option<Arc<[CoverMark]>>>,
+    /// The shares shown after the names of the project tree.
+    labels: model::Labels,
     collapsed: HashSet<PathBuf>,
     sort: Sort,
     selected: Option<PathBuf>,
@@ -119,6 +121,7 @@ impl CoveragePlugin {
     }
 
     fn set_report(&mut self, report: Report) {
+        self.labels = model::Labels::new(&report);
         self.report = Some(Arc::new(report));
         self.marks.clear();
         self.error = None;
@@ -128,6 +131,7 @@ impl CoveragePlugin {
     fn clear(&mut self) {
         self.report = None;
         self.marks.clear();
+        self.labels = model::Labels::default();
         self.error = None;
         self.watch = None;
         self.collapsed.clear();
@@ -319,12 +323,7 @@ impl CoveragePlugin {
         let name_rect = rect.with_max_x(rect.right() - 120.0);
         crate::ui::paint_text(ui, name_rect, indent + 16.0, &row.name, t.text, font);
         let percent = row.stats.line_percent();
-        let color = match percent {
-            Some(p) if p >= 80.0 => crate::plugins::builtin::CoverState::Covered.color(),
-            Some(p) if p >= 50.0 => crate::plugins::builtin::CoverState::Partial.color(),
-            Some(_) => crate::plugins::builtin::CoverState::Uncovered.color(),
-            None => t.text_secondary,
-        };
+        let color = model::percent_color(percent).unwrap_or(t.text_secondary);
         let painter = ui.painter();
         painter.text(
             egui::pos2(rect.right() - 64.0, rect.center().y),
@@ -483,6 +482,14 @@ impl BuiltinPlugin for CoveragePlugin {
 
     fn coverage_marks(&mut self, path: &Path) -> Option<Arc<[CoverMark]>> {
         self.marks_of(path)
+    }
+
+    fn tree_label(&self, path: &Path) -> Option<(String, egui::Color32)> {
+        // Hidden with the bars of the editor (the eye of the window).
+        match self.hidden {
+            true => None,
+            false => self.labels.get(path),
+        }
     }
 
     fn tool_window(&mut self, _id: &str, ui: &mut egui::Ui, host: &mut dyn Host) {
