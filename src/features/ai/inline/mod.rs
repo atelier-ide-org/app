@@ -1,7 +1,7 @@
 //! Inline completion: the code the AI assistant suggests after the caret, drawn dimmed in the
 //! editor as IntelliJ's full-line completion and Copilot do (ghost text).
 //!
-//! A pause in the typing ([`DEFAULT_DELAY`]) asks the provider chosen for [`Use::Completion`]
+//! A pause in the typing ([`super::completion_delay`]) asks the provider chosen for [`Use::Completion`]
 //! for the code between the text before the caret and the text after it, on a thread of its own,
 //! one request at a time per editor. The answer is cleaned ([`post`]) and shown while the text
 //! before the caret is still the one it was asked for; typing its first characters keeps the
@@ -27,15 +27,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The pause in the typing after which a suggestion is asked for.
-pub const DEFAULT_DELAY: Duration = Duration::from_millis(300);
-
 /// Bytes of the line before the caret kept to tell that an answer is still for the text.
 const BEFORE_KEPT: usize = 300;
 
 /// The delay of the suggestions. The AI settings do not have one yet: the default.
 fn delay() -> Duration {
-    DEFAULT_DELAY
+    // The delay of Settings > Tools > AI Assistant.
+    super::completion_delay()
 }
 
 /// What a suggestion is asked with.

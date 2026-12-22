@@ -178,7 +178,6 @@ pub fn inline_completion() -> bool {
 }
 
 /// How long typing pauses before the inline completion asks for a suggestion.
-#[allow(dead_code)]
 pub fn completion_delay() -> std::time::Duration {
     std::time::Duration::from_millis(settings::current().completion_delay_ms.clamp(50, 3000))
 }
