@@ -6,6 +6,7 @@
 
 pub mod coverage;
 pub mod debugging;
+pub mod local_history;
 pub mod problems;
 pub mod profiler;
 pub mod search;

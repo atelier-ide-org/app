@@ -188,12 +188,18 @@ fn every_action_has_a_unique_id_and_valid_defaults() {
             assert!(Combo::parse(keys).is_some(), "{}: {keys}", action.id);
         }
     }
-    // No two actions share a default combination.
+    // No two actions share a default combination, but for those that IntelliJ gives the same key
+    // in places that never meet: F6 moves in the editor and in the Commit tool window.
+    const IN_OTHER_PLACES: [(&str, &str); 1] = [("refactor.move", "git.move_to_changelist")];
     let mut seen = std::collections::BTreeMap::new();
     for action in ACTIONS {
         for combo in parse_list(action.keys) {
             if let Some(other) = seen.insert(combo.to_string(), action.id) {
-                panic!("{combo} is both {other} and {}", action.id);
+                assert!(
+                    IN_OTHER_PLACES.contains(&(other, action.id)),
+                    "{combo} is both {other} and {}",
+                    action.id
+                );
             }
         }
     }

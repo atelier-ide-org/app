@@ -251,3 +251,54 @@ fn grammars_follow_the_language_and_the_extension() {
     assert_eq!(Grammar::of("js", None), Some(Grammar::JavaScript));
     assert_eq!(Grammar::of("java", None), None);
 }
+
+#[test]
+fn a_new_parameter_without_a_value_gives_its_name_at_calls() {
+    assert_eq!(value_at_calls("unit", " 'm' ", Grammar::JavaScript), "'m'");
+    assert_eq!(value_at_calls("mut scale: f64", "", Grammar::Rust), "scale");
+    assert_eq!(
+        value_at_calls("{ a, b }", "", Grammar::TypeScript),
+        "undefined"
+    );
+    assert_eq!(
+        value_at_calls("(x, y): (u8, u8)", "", Grammar::Rust),
+        "todo!()"
+    );
+}
+
+#[test]
+fn the_names_given_at_calls_are_found_after_the_edits() {
+    let text = "function area(w) {}\narea(2);\narea(4);\n";
+    let declaration = declaration_at(text, 10, Grammar::JavaScript).unwrap();
+    let plan = Plan {
+        name: "area".into(),
+        parameters: vec![kept(0, "w"), added("unit", "unit")],
+    };
+    let mut edits = declaration_edits(text, &declaration, &plan);
+    for start in [20, 29] {
+        edits.extend(usage_edits(text, start..start + 4, &declaration, &plan));
+    }
+    let after = apply_text_edits(text, &edits).unwrap();
+    assert_eq!(
+        after,
+        "function area(w, unit) {}\narea(2, unit);\narea(4, unit);\n"
+    );
+    // The declaration names the parameter too: it is left out.
+    let ranges = placeholder_ranges(
+        &edits,
+        &[declaration.list.clone()],
+        &strings(&["unit"]),
+        false,
+    );
+    let found: Vec<(usize, &str)> = ranges
+        .iter()
+        .map(|r| (r.start, &after[r.clone()]))
+        .collect();
+    assert_eq!(found, vec![(34, "unit"), (49, "unit")]);
+    // Without leaving it out, it is found as well.
+    assert_eq!(
+        placeholder_ranges(&edits, &[], &strings(&["unit"]), false).len(),
+        3
+    );
+    assert!(placeholder_ranges(&edits, &[], &strings(&["other"]), false).is_empty());
+}

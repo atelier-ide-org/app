@@ -10,11 +10,16 @@ fn folder(name: &str) -> PathBuf {
 #[test]
 fn jdtls_is_started_with_the_bundle_when_it_is_there() {
     let jar = Path::new("/data/debug/java/com.microsoft.java.debug.plugin-0.53.1.jar");
+    let capabilities = json!({"moveRefactoringSupport": true});
     assert_eq!(
         options(Some(jar)),
-        json!({"bundles": [jar.to_string_lossy()]})
+        json!({"bundles": [jar.to_string_lossy()], "extendedClientCapabilities": capabilities})
     );
-    assert_eq!(options(None), json!({}));
+    // The Move dialog is there, with or without the bundle.
+    assert_eq!(
+        options(None),
+        json!({"extendedClientCapabilities": capabilities})
+    );
 }
 
 #[test]

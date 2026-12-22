@@ -566,6 +566,50 @@ pub fn declaration_edits(text: &str, declaration: &Declaration, plan: &Plan) -> 
     edits
 }
 
+/// What the calls give for a new parameter: its value, else its name, to be replaced by the
+/// user (the calls are then shown with it selected); the placeholder of the grammar when the
+/// parameter has no name (a pattern).
+pub fn value_at_calls(text: &str, value: &str, grammar: Grammar) -> String {
+    let value = value.trim();
+    if !value.is_empty() {
+        return value.to_string();
+    }
+    match parameter_name(text) {
+        name if name.is_empty() => grammar.placeholder().to_string(),
+        name => name,
+    }
+}
+
+/// Where the `placeholders` given as arguments are once the edits are made: the items of the
+/// lists the edits write, the edits whose range is in `skip` (the declaration) left out. The
+/// edits do not overlap.
+pub fn placeholder_ranges(
+    edits: &[TextEdit],
+    skip: &[Range<usize>],
+    placeholders: &[String],
+    rust: bool,
+) -> Vec<Range<usize>> {
+    let mut sorted: Vec<&TextEdit> = edits.iter().collect();
+    sorted.sort_by_key(|e| (e.range.start, e.range.end));
+    let mut shift: isize = 0;
+    let mut out = Vec::new();
+    for edit in sorted {
+        let start = (edit.range.start as isize + shift).max(0) as usize;
+        if !skip.contains(&edit.range) {
+            for item in split_list(&edit.new_text, false, rust) {
+                if placeholders
+                    .iter()
+                    .any(|p| *p == edit.new_text[item.clone()])
+                {
+                    out.push(start + item.start..start + item.end);
+                }
+            }
+        }
+        shift += edit.new_text.len() as isize - edit.range.len() as isize;
+    }
+    out
+}
+
 /// Why a plan cannot be made, before anything changes.
 pub fn check(plan: &Plan) -> Result<(), String> {
     let valid = |name: &str| {

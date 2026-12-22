@@ -56,6 +56,8 @@ pub enum Route {
     Refactor(String),
     /// The Change Signature dialog of the IDE, then `java/getRefactorEdit`.
     ChangeSignature,
+    /// The Move dialog of the IDE, then `java/move` (see [`super::moving`]).
+    Move,
     /// Run by the server.
     Server,
     /// A command for a client with a dialog the IDE does not have.
@@ -68,6 +70,7 @@ pub fn route(name: &str, arguments: &[Value], runs: impl Fn(&str) -> bool) -> Ro
         APPLY_WORKSPACE_EDIT => Route::ApplyArguments,
         APPLY_REFACTORING => match arguments.first().and_then(Value::as_str) {
             Some(CHANGE_SIGNATURE) => Route::ChangeSignature,
+            Some(which) if super::moving::MoveKind::of_command(which).is_some() => Route::Move,
             Some(which) if WITHOUT_INPUT.contains(&which) => Route::Refactor(which.to_string()),
             _ => Route::Unsupported,
         },
@@ -154,7 +157,7 @@ pub fn run(client: &Arc<Client>, command: &Value) -> Oneshot<Result<(), String>>
             });
             answer
         }
-        Route::ChangeSignature | Route::Unsupported => {
+        Route::ChangeSignature | Route::Move | Route::Unsupported => {
             eprintln!("lsp: the command {name} needs a dialog of the client, skipped");
             Oneshot::ready(Err(trf!("lsp.command_not_supported", command = name)))
         }

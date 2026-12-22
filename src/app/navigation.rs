@@ -389,9 +389,24 @@ impl Ide {
         }
         let current = doc.text.clone();
         let now = std::time::SystemTime::now();
-        let hits: Vec<Hit> = history::list(&crate::cli::data_dir(), &self.root, &path)
-            .into_iter()
-            .map(|version| {
+        let base = crate::cli::data_dir();
+        // The labels of the project, among the versions at their time; choosing one opens the
+        // Local History window of the file.
+        let mut labels = history::labels(&base, &self.root).into_iter().peekable();
+        let mut hits: Vec<Hit> = Vec::new();
+        let label_hit = |label: history::Label| Hit {
+            mark: None,
+            label: format!("— {} —", label.name),
+            hint: since(now, label.at),
+            icon: None,
+            file: None,
+            target: Target::Builtin(crate::features::local_history::ID, "file"),
+        };
+        for version in history::list(&base, &self.root, &path) {
+            while let Some(label) = labels.next_if(|l| l.at > version.at) {
+                hits.push(label_hit(label));
+            }
+            hits.push({
                 let (added, removed) = std::fs::read_to_string(&version.path)
                     .map(|old| history::changes(&current, &old))
                     .unwrap_or((0, 0));
@@ -404,8 +419,9 @@ impl Ide {
                     file: Some(path.clone()),
                     target: Target::Version(version.path),
                 }
-            })
-            .collect();
+            });
+        }
+        // Labels older than the oldest version mean nothing for this file: left out.
         self.palette_cache = Some((key, hits.clone()));
         hits
     }

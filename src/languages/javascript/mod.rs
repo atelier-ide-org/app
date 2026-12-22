@@ -12,6 +12,7 @@ pub(crate) mod complete;
 pub(crate) mod hover;
 pub(crate) mod imports;
 pub(crate) mod navigate;
+pub(crate) mod overrides;
 pub(crate) mod rename;
 pub(crate) mod server;
 pub(crate) mod symbols;

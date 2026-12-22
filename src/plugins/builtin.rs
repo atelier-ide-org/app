@@ -602,6 +602,7 @@ pub fn all() -> Vec<Box<dyn BuiltinPlugin>> {
         Box::new(crate::features::debugging::DebuggingPlugin::default()),
         Box::new(crate::features::coverage::CoveragePlugin::default()),
         Box::new(crate::features::profiler::ProfilerPlugin::default()),
+        Box::new(crate::features::local_history::LocalHistoryPlugin::default()),
         Box::new(crate::plugins::builtins::image::ImagePlugin::default()),
         Box::new(crate::plugins::builtins::web::WebPlugin::default()),
         Box::new(crate::plugins::builtins::k8s::K8sPlugin::default()),
