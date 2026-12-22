@@ -1240,8 +1240,10 @@ impl GitPlugin {
                                 )
                                 .on_hover_text(format!("{}\n{whole}", tr!("git.cleanup_hint")));
                             });
+                        self.ai_message_button(ui);
                     });
                 });
+                self.poll_ai_message(ui.ctx());
                 ui.add_space(2.0);
                 let edit = ui.add(
                     TextEdit::multiline(&mut self.message)

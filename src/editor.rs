@@ -2249,6 +2249,21 @@ impl EditorState {
                 }
             }
         }
+        if code || editable {
+            use crate::features::ai::chat::{PLUGIN, prompt::Action};
+            crate::ui::menu_separator(ui);
+            ui.menu_button(tr!("ai_chat.ai_actions"), |ui| {
+                crate::ui::menu_begin(ui);
+                for action in Action::ALL {
+                    let keys = crate::keymap::shortcut(action.id());
+                    if crate::ui::menu_item(ui, None, action.label(), Some(&keys), false).clicked()
+                    {
+                        self.menu_command = Some((PLUGIN, action.id()));
+                        ui.close();
+                    }
+                }
+            });
+        }
         if let Some(event) = chosen {
             self.menu_events.push(event);
             ui.ctx().request_repaint();

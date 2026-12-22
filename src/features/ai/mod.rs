@@ -7,6 +7,7 @@
 //! messages). Requests are blocking and stream their answer through a callback: callers run them
 //! on a thread of their own ([`spawn_chat`]).
 
+pub mod chat;
 pub mod inline;
 
 use std::sync::mpsc::Receiver;

@@ -763,10 +763,10 @@ fn git_plugin_windows_render_on_this_repository() {
     let tools = ide.tool_windows();
     assert_eq!(
         tools.len(),
-        16,
+        17,
         "Commit, Git, Kubernetes, Docker, HTTP Client, Search, Problems, TODO, Structure, \
-         Services, Tests, Debug, Coverage, Profiler, AI sessions and Runtimes: no npm, Maven or \
-         Gradle here"
+         Services, Tests, Debug, Coverage, Profiler, AI Assistant, AI sessions and Runtimes: no \
+         npm, Maven or Gradle here"
     );
     for tool in tools {
         ide.open_tool(tool);

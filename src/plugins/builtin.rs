@@ -410,6 +410,18 @@ pub trait Host {
     /// Puts `text` in place of the selection of the active editor (at its caret), as an edit
     /// that can be undone.
     fn insert_text(&mut self, _text: &str) {}
+    /// The text of the active document and the bytes of its selection (an empty range at the
+    /// caret). None without a document of text.
+    fn active_text(&self) -> Option<(String, std::ops::Range<usize>)> {
+        None
+    }
+    /// The files of the project whose name matches `query` as Go to File finds them, the
+    /// closest first.
+    fn find_files(&mut self, _query: &str) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    /// Opens Settings on the page of the AI assistant (Tools > AI Assistant).
+    fn open_ai_settings(&mut self) {}
     /// The run configurations of the project and how their last run went (none: not run).
     fn run_configurations(&self) -> Vec<(String, Option<crate::features::services::State>)> {
         Vec::new()
@@ -662,6 +674,7 @@ pub fn all() -> Vec<Box<dyn BuiltinPlugin>> {
         Box::new(crate::features::coverage::CoveragePlugin::default()),
         Box::new(crate::features::profiler::ProfilerPlugin::default()),
         Box::new(crate::features::local_history::LocalHistoryPlugin::default()),
+        Box::new(crate::features::ai::chat::ChatPlugin::default()),
         Box::new(crate::plugins::builtins::image::ImagePlugin::default()),
         Box::new(crate::plugins::builtins::web::WebPlugin::default()),
         Box::new(crate::plugins::builtins::k8s::K8sPlugin::default()),

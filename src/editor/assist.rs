@@ -102,6 +102,8 @@ pub(super) enum Choice {
     Native(super::refactor::Native),
     /// A refactoring of the language server, that may change several files.
     Workspace(crate::languages::lsp::extras::Refactoring),
+    /// A command of a plugin, run on the active document: `(plugin, command)` (Fix with AI).
+    Command(&'static str, &'static str),
 }
 
 pub(super) struct Entry {
@@ -439,6 +441,22 @@ impl EditorState {
                             choice: Choice::Fix(fix),
                         }),
                 );
+                // A problem on the line of the caret: the AI assistant may fix it.
+                let line = self.line_of(self.cursor);
+                if (self.assist.diagnostics.iter()).any(|d| self.line_of(d.range.start) == line) {
+                    entries.push(Entry {
+                        label: crate::features::ai::chat::prompt::Action::Fix
+                            .label()
+                            .to_string(),
+                        detail: String::new(),
+                        kind: None,
+                        indent: 0,
+                        choice: Choice::Command(
+                            crate::features::ai::chat::PLUGIN,
+                            crate::features::ai::chat::prompt::Action::Fix.id(),
+                        ),
+                    });
+                }
                 // The actions of the IDE on the code, as IntelliJ's intentions list them.
                 for (label, shortcut, choice) in [
                     (tr!("refactor_this"), "Ctrl+Alt+Shift+T", Choice::Refactor),
@@ -874,6 +892,11 @@ impl EditorState {
             Choice::Surround => {
                 let language = self.language.clone();
                 self.open_surround(text, &language);
+                false
+            }
+            Choice::Command(plugin, command) => {
+                // Taken with the next frame, as an entry of the menu of the editor.
+                self.menu_command = Some((plugin, command));
                 false
             }
         }
