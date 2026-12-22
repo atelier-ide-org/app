@@ -1,6 +1,7 @@
-//! The pull request of the current branch, its reviews and the comments of its reviews, read with
-//! the GitHub CLI (`gh`), which has the account of the user.
+//! A pull request, its description, its conversation, its files, its reviews and the comments of
+//! its reviews, read with the GitHub CLI (`gh`), which has the account of the user.
 
+use super::forge::{self, Checks};
 use serde_json::Value;
 use std::{path::Path, process::Command};
 
@@ -45,6 +46,27 @@ pub struct Pull {
     pub base: String,
     pub reviews: Vec<Review>,
     pub threads: Vec<Thread>,
+    /// The description, in Markdown.
+    pub body: String,
+    /// The comments of the conversation, not on the code.
+    pub comments: Vec<Comment>,
+    pub files: Vec<FileChange>,
+    pub checks: Checks,
+    /// The commit of its head, and the one of its base (of its merge base on GitLab).
+    pub head_oid: String,
+    pub base_oid: String,
+    /// GitLab: the commit of the base the merge request started from.
+    pub start_oid: String,
+}
+
+/// A file a pull request changes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileChange {
+    pub path: String,
+    /// The name before a rename.
+    pub old_path: Option<String>,
+    pub additions: usize,
+    pub deletions: usize,
 }
 
 fn gh(root: &Path, args: &[&str]) -> Result<String, String> {
@@ -73,11 +95,11 @@ fn text(value: &Value, pointer: &str) -> String {
         .to_string()
 }
 
-/// The pull request of the branch checked out in `root`; None when it has none.
-pub fn fetch(root: &Path) -> Result<Option<Pull>, String> {
-    let fields =
-        "number,title,url,state,isDraft,reviewDecision,author,headRefName,baseRefName,reviews";
-    let view = match gh(root, &["pr", "view", "--json", fields]) {
+/// A pull request by its number, or the one of the branch checked out; None when it has none.
+pub fn fetch_number(root: &Path, number: Option<u64>) -> Result<Option<Pull>, String> {
+    let args = forge::view_args(number);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let view = match gh(root, &args) {
         Ok(view) => view,
         Err(error) if error.contains("no pull requests found") => return Ok(None),
         Err(error) => return Err(error),
@@ -131,6 +153,13 @@ pub fn read_pull(view: &Value) -> Pull {
         base: text(view, "/baseRefName"),
         reviews,
         threads: Vec::new(),
+        body: text(view, "/body"),
+        comments: forge::github_comments(view),
+        files: forge::github_files(view),
+        checks: forge::github_checks(view.get("statusCheckRollup")),
+        head_oid: text(view, "/headRefOid"),
+        base_oid: text(view, "/baseRefOid"),
+        start_oid: String::new(),
     }
 }
 
