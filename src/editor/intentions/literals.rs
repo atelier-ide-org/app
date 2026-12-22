@@ -1,11 +1,14 @@
 //! The intentions on literals: a concatenation into a template literal (JavaScript), `format!`
-//! (Rust) or an f-string (Python), `.format(…)` into an f-string, the arguments of `format!`
-//! into the string, raw strings, the base of a number and the case of its suffix.
+//! (Rust) or an f-string (Python), and a template literal back into a concatenation,
+//! `.format(…)` into an f-string, the arguments of `format!` into the string, raw strings, two
+//! strings joined, a Java text block, a character into a string and back, the base of a number,
+//! its `_` separators and the case of its suffix.
 
+use super::syntax::lowest_precedence;
 use super::syntax::{
     Kind, Token, matching_close, precedence, scan_left, scan_right, split_top, tokens,
 };
-use super::{fix, is_js, is_word, word_at};
+use super::{INDENT, fix, is_js, is_word, requote, word_at};
 use crate::languages::QuickFix;
 use std::ops::Range;
 
@@ -32,6 +35,17 @@ pub(super) fn intentions(
     }
     number_base(content, line.start, column, language, found);
     suffix_case(content, line.start, column, language, found);
+    separators(content, line.start, column, language, found);
+    join_strings(content, line.start, column, language, found);
+    if is_js(language) {
+        template_to_concatenation(content, line.start, column, found);
+    }
+    if language == "java" {
+        text_block(content, line.start, column, found);
+    }
+    if matches!(language, "java" | "rs" | "kt" | "cs") {
+        char_and_string(content, line.start, column, language, found);
+    }
 }
 
 /// The token under the caret, or just before it.
@@ -712,6 +726,343 @@ fn suffix_case(
     };
     let at = offset + end - 1;
     found.push(fix(title.to_string(), at..at + 1, other.to_string()));
+}
+
+/// The languages whose numbers may have `_` between their digits.
+fn underscores(language: &str) -> bool {
+    is_js(language) || matches!(language, "rs" | "py" | "java" | "kt" | "cs" | "go")
+}
+
+/// `1000000` becomes `1_000_000`, and `1_000_000` becomes `1000000`.
+fn separators(
+    content: &str,
+    offset: usize,
+    column: usize,
+    language: &str,
+    found: &mut Vec<QuickFix>,
+) {
+    if !underscores(language) {
+        return;
+    }
+    let Some((range, word)) = word_at(content, column) else {
+        return;
+    };
+    if !word.starts_with(|c: char| c.is_ascii_digit()) {
+        return;
+    }
+    let before = content[..range.start].chars().next_back();
+    let after = content[range.end..].chars().next();
+    if before == Some('.') || after == Some('.') {
+        return;
+    }
+    let Some((_, base, suffix)) = parse_integer(&word, language) else {
+        return;
+    };
+    let range = offset + range.start..offset + range.end;
+    if word.contains('_') {
+        found.push(fix(
+            tr!("intention_remove_separators").to_string(),
+            range,
+            word.replace('_', ""),
+        ));
+        return;
+    }
+    let prefix = if base == 10 { "" } else { &word[..2] };
+    let digits = &word[prefix.len()..word.len() - suffix.len()];
+    let group = if base == 10 { 3 } else { 4 };
+    if digits.len() <= 4 || base == 8 {
+        return;
+    }
+    let mut grouped = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % group == 0 {
+            grouped.push('_');
+        }
+        grouped.push(c);
+    }
+    found.push(fix(
+        tr!("intention_add_separators").to_string(),
+        range,
+        format!("{prefix}{grouped}{suffix}"),
+    ));
+}
+
+/// `"a" + "b"` becomes `"ab"`.
+fn join_strings(
+    content: &str,
+    offset: usize,
+    column: usize,
+    language: &str,
+    found: &mut Vec<QuickFix>,
+) {
+    let double_only = matches!(language, "java" | "cs" | "kt" | "go");
+    if !is_js(language) && language != "py" && !double_only {
+        return;
+    }
+    let all = tokens(content, language);
+    for k in 1..all.len().saturating_sub(1) {
+        if all[k].kind != Kind::Op("+") {
+            continue;
+        }
+        let (left, right) = (&all[k - 1], &all[k + 1]);
+        if column < left.range.start || column > right.range.end {
+            continue;
+        }
+        let first = &content[left.range.clone()];
+        let second = &content[right.range.clone()];
+        let (Some(quote), Some(other)) = (plain_string(first), plain_string(second)) else {
+            continue;
+        };
+        if left.kind != Kind::Literal || right.kind != Kind::Literal {
+            continue;
+        }
+        if double_only && (quote != '"' || other != '"') {
+            continue;
+        }
+        // What binds more than `+` on either side takes one of the strings.
+        let binds = |t: Option<&Token>| {
+            t.is_some_and(|t| match t.kind {
+                Kind::Op(op) => op != "+",
+                Kind::Other => true,
+                Kind::Open('(' | '[') => true,
+                _ => false,
+            })
+        };
+        if binds(k.checked_sub(2).map(|j| &all[j])) || binds(all.get(k + 2)) {
+            continue;
+        }
+        let second = if other == quote {
+            second.to_string()
+        } else {
+            requote(second, quote)
+        };
+        let inner = &first[1..first.len() - 1];
+        // `"a$" + "b"` of Kotlin would read `$b`.
+        if language == "kt" && inner.ends_with('$') {
+            continue;
+        }
+        found.push(fix(
+            tr!("intention_join_strings").to_string(),
+            offset + left.range.start..offset + right.range.end,
+            format!("{quote}{inner}{}", &second[1..]),
+        ));
+        return;
+    }
+}
+
+/// `` `a${b}c` `` becomes `'a' + b + 'c'`.
+fn template_to_concatenation(
+    content: &str,
+    offset: usize,
+    column: usize,
+    found: &mut Vec<QuickFix>,
+) {
+    let all = tokens(content, "js");
+    let Some(k) = token_at(&all, column) else {
+        return;
+    };
+    let literal = &content[all[k].range.clone()];
+    if all[k].kind != Kind::Literal
+        || !literal.starts_with('`')
+        || literal.len() < 2
+        || !literal.ends_with('`')
+    {
+        return;
+    }
+    let inner = &literal[1..literal.len() - 1];
+    // (text, whether it is a value)
+    let mut parts: Vec<(String, bool)> = Vec::new();
+    let mut piece = String::new();
+    let mut chars = inner.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => {
+                let Some((_, next)) = chars.next() else {
+                    return;
+                };
+                match next {
+                    '`' | '$' => piece.push(next),
+                    _ => {
+                        piece.push('\\');
+                        piece.push(next);
+                    }
+                }
+            }
+            '\'' => piece.push_str("\\'"),
+            '$' if chars.peek().is_some_and(|(_, n)| *n == '{') => {
+                chars.next();
+                let start = i + 2;
+                let mut depth = 1;
+                let mut end = None;
+                for (j, d) in chars.by_ref() {
+                    match d {
+                        '{' => depth += 1,
+                        '}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                end = Some(j);
+                                break;
+                            }
+                        }
+                        '`' | '\'' | '"' => return,
+                        _ => {}
+                    }
+                }
+                let Some(end) = end else {
+                    return;
+                };
+                if !piece.is_empty() {
+                    parts.push((std::mem::take(&mut piece), false));
+                }
+                let value = inner[start..end].trim();
+                if value.is_empty() {
+                    return;
+                }
+                parts.push((value.to_string(), true));
+            }
+            _ => piece.push(c),
+        }
+    }
+    if !piece.is_empty() || parts.is_empty() {
+        parts.push((piece, false));
+    }
+    let p = precedence("+").expect("an operator");
+    let mut out: Vec<String> = parts
+        .iter()
+        .map(|(part, value)| {
+            if !value {
+                format!("'{part}'")
+            } else if lowest_precedence(part, "js").is_some_and(|q| q <= p)
+                || tokens(part, "js").iter().any(|t| t.kind == Kind::Stop)
+            {
+                format!("({part})")
+            } else {
+                part.clone()
+            }
+        })
+        .collect();
+    // Two values first would be added, not joined.
+    let string_soon =
+        parts.first().is_some_and(|(_, v)| !v) || parts.get(1).is_some_and(|(_, v)| !v);
+    if !string_soon {
+        out.insert(0, "''".to_string());
+    }
+    found.push(fix(
+        tr!("intention_template_to_concat").to_string(),
+        offset + all[k].range.start..offset + all[k].range.end,
+        out.join(" + "),
+    ));
+}
+
+/// In Java, a string with `\n` becomes a text block.
+fn text_block(content: &str, offset: usize, column: usize, found: &mut Vec<QuickFix>) {
+    let all = tokens(content, "java");
+    let Some(k) = token_at(&all, column) else {
+        return;
+    };
+    let literal = &content[all[k].range.clone()];
+    if all[k].kind != Kind::Literal
+        || plain_string(literal) != Some('"')
+        || literal.starts_with("\"\"\"")
+    {
+        return;
+    }
+    let inner = &literal[1..literal.len() - 1];
+    let mut value = String::new();
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => value.push('\n'),
+                Some('"') => value.push('"'),
+                Some(next) => {
+                    value.push('\\');
+                    value.push(next);
+                }
+                None => return,
+            }
+        } else {
+            value.push(c);
+        }
+    }
+    if !value.contains('\n') || value.contains("\"\"\"") || value.ends_with('"') {
+        return;
+    }
+    let ends_line = value.ends_with('\n');
+    let body = value.strip_suffix('\n').unwrap_or(&value);
+    // A text block drops the blanks at the end of its lines.
+    if body.split('\n').any(|l| l.ends_with([' ', '\t'])) {
+        return;
+    }
+    let indent = &content[..content.len() - content.trim_start().len()];
+    let pad = format!("{indent}{INDENT}");
+    let mut out = String::from("\"\"\"");
+    for l in body.split('\n') {
+        out.push('\n');
+        if !l.is_empty() {
+            out.push_str(&pad);
+            out.push_str(l);
+        }
+    }
+    if ends_line {
+        out.push('\n');
+        out.push_str(&pad);
+    }
+    out.push_str("\"\"\"");
+    found.push(fix(
+        tr!("intention_text_block").to_string(),
+        offset + all[k].range.start..offset + all[k].range.end,
+        out,
+    ));
+}
+
+/// `'a'` becomes `"a"`, and a string of one character becomes a character.
+fn char_and_string(
+    content: &str,
+    offset: usize,
+    column: usize,
+    language: &str,
+    found: &mut Vec<QuickFix>,
+) {
+    let all = tokens(content, language);
+    let Some(k) = token_at(&all, column) else {
+        return;
+    };
+    let literal = &content[all[k].range.clone()];
+    if all[k].kind != Kind::Literal {
+        return;
+    }
+    let range = offset + all[k].range.start..offset + all[k].range.end;
+    let Some(quote) = plain_string(literal) else {
+        return;
+    };
+    let inner = &literal[1..literal.len() - 1];
+    let one = inner.chars().count() == 1 && inner != "\\"
+        || inner.len() == 2
+            && inner.starts_with('\\')
+            && matches!(&inner[1..], "n" | "t" | "r" | "0" | "\\" | "'" | "\"");
+    if !one {
+        return;
+    }
+    let (title, new_text) = if quote == '\'' {
+        let character = match inner {
+            "\\'" => "'",
+            "\"" => "\\\"",
+            _ => inner,
+        };
+        (
+            tr!("intention_to_string_literal"),
+            format!("\"{character}\""),
+        )
+    } else {
+        let character = match inner {
+            "\\\"" => "\"",
+            "'" => "\\'",
+            _ => inner,
+        };
+        (tr!("intention_to_char_literal"), format!("'{character}'"))
+    };
+    found.push(fix(title.to_string(), range, new_text));
 }
 
 #[cfg(test)]

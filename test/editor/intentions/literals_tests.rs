@@ -169,3 +169,88 @@ fn the_suffix_of_a_number_changes_case() {
             .any(|r| r.contains("0x1D"))
     );
 }
+
+/// Whether an intention gives a text that has `part`.
+fn gives(code: &str, language: &str, part: &str) -> bool {
+    results(code, language).iter().any(|r| r.contains(part))
+}
+
+#[test]
+fn long_numbers_get_separators_and_lose_them() {
+    assert!(offers("let n = 1000|000;\n", "rs", "let n = 1_000_000;\n"));
+    assert!(offers(
+        "long n = 12345|67L;\n",
+        "java",
+        "long n = 1_234_567L;\n"
+    ));
+    assert!(offers("x = 0xFFFF|FFFF\n", "py", "x = 0xFFFF_FFFF\n"));
+    assert!(offers(
+        "const n = 1_0|00_000;\n",
+        "js",
+        "const n = 1000000;\n"
+    ));
+    assert!(!gives("let n = 10|00;\n", "rs", "1_000"));
+    assert!(!gives("int n = 1000|000;\n", "c", "1_000_000"));
+}
+
+#[test]
+fn two_strings_are_joined() {
+    assert!(offers(
+        "String s = \"a\" |+ \"b\";\n",
+        "java",
+        "String s = \"ab\";\n"
+    ));
+    assert!(offers(
+        "const s = 'it' |+ \"'s\";\n",
+        "js",
+        "const s = 'it\\'s';\n"
+    ));
+    // `"b".length` takes the second string.
+    assert!(!gives("const n = 'a' |+ 'b'.length;\n", "js", "'ab'"));
+    assert!(!gives("val s = \"a$\" |+ \"b\"\n", "kt", "\"a$b\""));
+}
+
+#[test]
+fn a_template_literal_becomes_a_concatenation() {
+    assert!(offers(
+        "const s = `Hello ${name}|!`;\n",
+        "js",
+        "const s = 'Hello ' + name + '!';\n"
+    ));
+    assert!(offers(
+        "const s = `${a}${b |+ 1}`;\n",
+        "ts",
+        "const s = '' + a + (b + 1);\n"
+    ));
+    assert!(offers(
+        "const s = `it's|`;\n",
+        "js",
+        "const s = 'it\\'s';\n"
+    ));
+}
+
+#[test]
+fn a_java_string_becomes_a_text_block() {
+    assert!(offers(
+        "    String s = \"a\\nb|\\n\";\n",
+        "java",
+        "    String s = \"\"\"\n        a\n        b\n        \"\"\";\n"
+    ));
+    assert!(offers(
+        "String s = \"say \\\"hi\\\"\\nb|ye\";\n",
+        "java",
+        "String s = \"\"\"\n    say \"hi\"\n    bye\"\"\";\n"
+    ));
+    // A blank at the end of a line would be lost.
+    assert!(!gives("String s = \"a \\nb|\";\n", "java", "\"\"\""));
+    assert!(!gives("String s = \"a|b\";\n", "java", "\"\"\""));
+}
+
+#[test]
+fn a_character_becomes_a_string_and_back() {
+    assert!(offers("char c = 'x|';\n", "java", "char c = \"x\";\n"));
+    assert!(offers("let s = \"\\n|\";\n", "rs", "let s = '\\n';\n"));
+    assert!(offers("val c = \"'|\"\n", "kt", "val c = '\\''\n"));
+    assert!(offers("let c = '\"|';\n", "rs", "let c = \"\\\"\";\n"));
+    assert!(!gives("String s = \"ab|\";\n", "java", "'ab'"));
+}

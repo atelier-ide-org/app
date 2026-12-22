@@ -344,7 +344,7 @@ pub fn paren_if(expr: &str, p: u8, language: &str) -> String {
 }
 
 /// Whether `expr` is in one pair of parentheses from start to end.
-fn in_parens(expr: &str, language: &str) -> bool {
+pub fn in_parens(expr: &str, language: &str) -> bool {
     let tokens = tokens(expr, language);
     if tokens.len() < 2
         || tokens[0].kind != Kind::Open('(')
@@ -524,6 +524,27 @@ pub fn matching_open(text: &str, close: usize, language: &str) -> Option<usize> 
         false
     });
     open
+}
+
+/// The `{` of the innermost block of braces open at `at`.
+pub fn enclosing_brace(text: &str, at: usize, language: &str) -> Option<usize> {
+    let mut stack: Vec<(char, usize)> = Vec::new();
+    brackets(text, 0, language, |c, i| {
+        if i >= at {
+            return true;
+        }
+        if matches!(c, '(' | '[' | '{') {
+            stack.push((c, i));
+        } else {
+            stack.pop();
+        }
+        false
+    });
+    stack
+        .into_iter()
+        .rev()
+        .find(|(c, _)| *c == '{')
+        .map(|(_, i)| i)
 }
 
 /// The leading blanks of a line.

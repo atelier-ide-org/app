@@ -31,7 +31,7 @@ pub(super) fn intentions(
         add_await(text, line, found);
         make_async(text, line, found);
     }
-    if language == "java" {
+    if matches!(language, "java" | "cs" | "cpp") {
         for_of(text, line, language, found);
     }
     if language == "rs" {
@@ -43,12 +43,12 @@ pub(super) fn intentions(
 }
 
 /// The text of a token.
-fn of<'a>(content: &'a str, token: &Token) -> &'a str {
+pub(super) fn of<'a>(content: &'a str, token: &Token) -> &'a str {
     &content[token.range.clone()]
 }
 
 /// Whether `word` is a name a variable may have.
-fn identifier(word: &str) -> bool {
+pub(super) fn identifier(word: &str) -> bool {
     word.chars()
         .next()
         .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$')
@@ -69,7 +69,7 @@ fn stops_at_top(tokens: &[Token]) -> bool {
 }
 
 /// The `=` that assigns at the top level of a line, as a token index.
-fn assignment(tokens: &[Token], content: &str) -> Option<usize> {
+pub(super) fn assignment(tokens: &[Token], content: &str) -> Option<usize> {
     let mut depth = 0i32;
     for (k, token) in tokens.iter().enumerate() {
         match token.kind {
@@ -97,7 +97,7 @@ fn top_comma(tokens: &[Token], content: &str, from: usize) -> bool {
 
 /// The name a declaration's left side declares (`let x: T`, `const x`, `int x`, `let mut x`),
 /// and the left side to keep when the value goes to an assignment.
-fn declared(left: &str, language: &str) -> Option<(String, String)> {
+pub(super) fn declared(left: &str, language: &str) -> Option<(String, String)> {
     let words: Vec<&str> = left.split_whitespace().collect();
     let name = match language {
         "rs" => {
@@ -166,7 +166,7 @@ fn split_declaration(
 }
 
 /// The next line that is not blank.
-fn next_line(text: &str, line: &Range<usize>) -> Option<Range<usize>> {
+pub(super) fn next_line(text: &str, line: &Range<usize>) -> Option<Range<usize>> {
     let mut at = line.end + 1;
     while at < text.len() {
         let next = line_range(text, at);
@@ -270,7 +270,8 @@ pub(super) fn variable_name(expression: &str, language: &str) -> String {
 fn introduce_variable(text: &str, line: &Range<usize>, language: &str, found: &mut Vec<QuickFix>) {
     let keyword = match language {
         "rs" => "let ",
-        "java" => "var ",
+        "java" | "cs" => "var ",
+        "kt" => "val ",
         "py" => "",
         _ if is_js(language) => "const ",
         _ => return,
@@ -280,7 +281,7 @@ fn introduce_variable(text: &str, line: &Range<usize>, language: &str, found: &m
     let trimmed = content.trim();
     let (expression, semicolon) = match trimmed.strip_suffix(';') {
         Some(e) => (e.trim_end(), ";"),
-        None if language == "py" || is_js(language) => (trimmed, ""),
+        None if matches!(language, "py" | "kt") || is_js(language) => (trimmed, ""),
         None => return,
     };
     let tokens = tokens(expression, language);
@@ -682,7 +683,7 @@ pub(super) fn element_name(collection: &str) -> String {
 }
 
 /// Whether `word` is in `text` as a word of its own.
-fn has_word(text: &str, word: &str) -> bool {
+pub(super) fn has_word(text: &str, word: &str) -> bool {
     text.match_indices(word).any(|(i, _)| {
         let before = text[..i].chars().next_back();
         let after = text[i + word.len()..].chars().next();
@@ -692,7 +693,8 @@ fn has_word(text: &str, word: &str) -> bool {
 }
 
 /// `for (let i = 0; i < a.length; i++) { … a[i] … }` becomes `for (const x of a) { … x … }`;
-/// in Java, `for (var x : a)`, over `a.length` or `list.size()`.
+/// in Java, `for (var x : a)`, over `a.length` or `list.size()`; `foreach (var x in a)` in C#
+/// and `for (auto& x : a)` in C++.
 fn for_of(text: &str, line: &Range<usize>, language: &str, found: &mut Vec<QuickFix>) {
     let content = &text[line.clone()];
     let trimmed = content.trim();
@@ -708,7 +710,7 @@ fn for_of(text: &str, line: &Range<usize>, language: &str, found: &mut Vec<Quick
     let [init, condition, step] = parts[..] else {
         return;
     };
-    let index = ["let ", "var ", "int ", "long "]
+    let index = ["let ", "var ", "int ", "long ", "size_t ", "auto "]
         .iter()
         .find_map(|k| init.strip_prefix(k))
         .and_then(|r| r.strip_suffix("= 0").or_else(|| r.strip_suffix("=0")))
@@ -733,10 +735,21 @@ fn for_of(text: &str, line: &Range<usize>, language: &str, found: &mut Vec<Quick
     else {
         return;
     };
-    let (collection, access) = if let Some(c) = bound.strip_suffix(".length") {
+    let (collection, access) = if let Some(c) = bound
+        .strip_suffix(".length")
+        .filter(|_| !matches!(language, "cs" | "cpp"))
+    {
         (c, format!("{c}[{index}]"))
     } else if let Some(c) = bound.strip_suffix(".size()").filter(|_| language == "java") {
         (c, format!("{c}.get({index})"))
+    } else if let Some(c) = bound.strip_suffix(".size()").filter(|_| language == "cpp") {
+        (c, format!("{c}[{index}]"))
+    } else if let Some(c) = bound
+        .strip_suffix(".Length")
+        .or_else(|| bound.strip_suffix(".Count"))
+        .filter(|_| language == "cs")
+    {
+        (c, format!("{c}[{index}]"))
     } else {
         return;
     };
@@ -761,10 +774,11 @@ fn for_of(text: &str, line: &Range<usize>, language: &str, found: &mut Vec<Quick
         return;
     }
     let indent = indent_of(content);
-    let head = if language == "java" {
-        format!("for (var {element} : {collection}) {{")
-    } else {
-        format!("for (const {element} of {collection}) {{")
+    let head = match language {
+        "java" => format!("for (var {element} : {collection}) {{"),
+        "cs" => format!("foreach (var {element} in {collection}) {{"),
+        "cpp" => format!("for (auto& {element} : {collection}) {{"),
+        _ => format!("for (const {element} of {collection}) {{"),
     };
     found.push(fix(
         tr!("intention_for_each").to_string(),
@@ -775,7 +789,7 @@ fn for_of(text: &str, line: &Range<usize>, language: &str, found: &mut Vec<Quick
 
 /// The line that opens the function around the line starting at `from`, where `async` goes on
 /// it, and whether it is `async` already.
-fn enclosing_function(text: &str, from: usize) -> Option<(Range<usize>, usize, bool)> {
+pub(super) fn enclosing_function(text: &str, from: usize) -> Option<(Range<usize>, usize, bool)> {
     let mut closed = 0usize;
     let mut at = from;
     loop {
