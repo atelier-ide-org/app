@@ -34,6 +34,7 @@ mod disk_watch;
 mod file_index;
 mod folder_details;
 mod fonts_page;
+mod gist_sync;
 mod groups;
 pub(crate) mod history;
 mod inspect;
@@ -251,6 +252,9 @@ struct Settings {
     commit_check_off: bool,
     /// A folder that carries the settings from a machine to another (OneDrive, Dropbox…).
     sync_folder: Option<PathBuf>,
+    /// The private Gist that carries the settings from a machine to another, and what this
+    /// machine knows of it.
+    gist_sync: gist_sync::State,
     /// The fonts of the interface and of the code.
     fonts: ui::Fonts,
     /// What the user answered when offered to connect an AI to the MCP server of a project,
@@ -432,6 +436,15 @@ struct Note {
     text: String,
     error: bool,
     at: Instant,
+    /// What its balloon offers to do.
+    action: Option<NoteAction>,
+}
+
+/// What a notification offers to do.
+#[derive(Clone, Debug)]
+enum NoteAction {
+    /// Puts back the settings kept before a bundle of the Gist was taken.
+    RestoreSettings(PathBuf),
 }
 
 impl Note {
@@ -769,6 +782,8 @@ pub struct Ide {
     notes: Vec<Note>,
     /// Notifications shown as balloons, by index in `notes`.
     balloons: Vec<usize>,
+    /// The settings synced through a private Gist.
+    gist: gist_sync::Gist,
     pending: Option<Pending>,
     /// Project waiting for the "this window / new window" choice.
     project_choice: Option<PathBuf>,
@@ -1171,6 +1186,7 @@ impl Ide {
             logged_status: tr!("ready").into(),
             notes: Vec::new(),
             balloons: Vec::new(),
+            gist: Default::default(),
             pending: None,
             project_choice: None,
             terminal_close: None,
@@ -1257,6 +1273,7 @@ impl Ide {
             crate::plugins::builtins::markdown::remote_svg::RemoteSvg::default(),
         ));
         ide.sync_in(&cc.egui_ctx);
+        ide.gist_start(&cc.egui_ctx);
         // `atelier <folder|file>`: a folder is the project, a file opens in the current one.
         if let Some(path) = target.clone().filter(|p| p.is_dir()) {
             ide.switch_project(path);
@@ -1472,6 +1489,7 @@ impl Ide {
             text,
             error,
             at: Instant::now(),
+            action: None,
         });
         if self.notes.len() > 200 {
             self.notes.remove(0);
@@ -1482,6 +1500,20 @@ impl Ide {
         }
         if balloon {
             self.balloons.push(self.notes.len() - 1);
+        }
+    }
+
+    /// A notification with a balloon that offers `action`.
+    fn push_note_action(&mut self, title: &str, text: String, action: NoteAction) {
+        self.push_note(title, text, false, true);
+        if let Some(note) = self.notes.last_mut() {
+            note.action = Some(action);
+        }
+    }
+
+    fn run_note_action(&mut self, action: NoteAction, ctx: &egui::Context) {
+        match action {
+            NoteAction::RestoreSettings(backup) => self.gist_undo(&backup, ctx),
         }
     }
 
@@ -5582,9 +5614,11 @@ impl Ide {
     fn balloons(&mut self, ctx: &egui::Context) {
         let t = self.theme(ctx);
         self.balloons.retain(|&i| {
-            self.notes
-                .get(i)
-                .is_some_and(|n| n.error || n.at.elapsed() < Duration::from_secs(6))
+            self.notes.get(i).is_some_and(|n| {
+                // One that offers something stays long enough to be read.
+                let shown = if n.action.is_some() { 20 } else { 6 };
+                n.error || n.at.elapsed() < Duration::from_secs(shown)
+            })
         });
         if self.balloons.is_empty() {
             return;
@@ -5592,6 +5626,7 @@ impl Ide {
         ctx.request_repaint_after(Duration::from_millis(500));
         let mut close = None;
         let mut open_log = false;
+        let mut act = None;
         egui::Area::new(egui::Id::unique("balloons"))
             .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -(STATUS_HEIGHT + 12.0)))
             .order(egui::Order::Foreground)
@@ -5627,12 +5662,21 @@ impl Ide {
                             if note.error && ui.link(tr!("show_notifications")).clicked() {
                                 open_log = true;
                             }
+                            if note.action.is_some() && ui.link(tr!("undo")).clicked() {
+                                act = Some(index);
+                            }
                         });
                     ui.add_space(8.0);
                 }
             });
         if let Some(index) = close {
             self.balloons.retain(|&i| i != index);
+        }
+        if let Some(index) = act {
+            self.balloons.retain(|&i| i != index);
+            if let Some(action) = self.notes.get_mut(index).and_then(|n| n.action.take()) {
+                self.run_note_action(action, ctx);
+            }
         }
         if open_log {
             self.show_tool(&NOTIFICATIONS_TOOL);
@@ -9017,6 +9061,7 @@ impl eframe::App for Ide {
         }
         self.each_builtin(|plugin, ide| plugin.update(ctx, ide));
         self.follow_plugin_languages();
+        self.gist_poll(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && !self.can_quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.request(Pending::Quit);

@@ -189,8 +189,18 @@ impl Ide {
     ) -> Result<usize> {
         let text = fs::read_to_string(path).with_context(|| path.display().to_string())?;
         let bundle: Value = serde_json::from_str(&text).context(tr!("not_a_settings_file"))?;
+        self.import_settings_bundle(&bundle, ctx)
+    }
+
+    /// Takes a bundle: the options change at once, the templates, the dictionary and the
+    /// themes are written. Returns how many options changed.
+    pub(super) fn import_settings_bundle(
+        &mut self,
+        bundle: &Value,
+        ctx: &egui::Context,
+    ) -> Result<usize> {
         let mut settings = serde_json::to_value(&self.settings)?;
-        let imported = apply(&bundle, &mut settings)?;
+        let imported = apply(bundle, &mut settings)?;
         self.settings = serde_json::from_value(settings).context(tr!("not_a_settings_file"))?;
         let data = crate::cli::data_dir();
         fs::create_dir_all(&data)?;
@@ -214,7 +224,7 @@ impl Ide {
                     .collect::<String>(),
             )?;
         }
-        if write_theme_files(&bundle, &crate::theme::dir())? > 0 {
+        if write_theme_files(bundle, &crate::theme::dir())? > 0 {
             self.reload_themes();
         }
         // What the dialog shows, and what the window does with it.
@@ -232,6 +242,8 @@ impl Ide {
 
     /// Writes the bundle to the sync folder, when there is one.
     pub(super) fn sync_out(&mut self) {
+        // Or to the Gist, a little later.
+        self.gist_changed();
         let Some(folder) = self.settings.sync_folder.clone() else {
             return;
         };
