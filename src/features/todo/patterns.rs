@@ -73,11 +73,14 @@ fn file() -> PathBuf {
     crate::cli::data_dir().join("todo.json")
 }
 
-static USER: RwLock<Option<(Arc<Vec<Pattern>>, Arc<Regex>)>> = RwLock::new(None);
+/// The patterns of the user and the one regex they make.
+type Compiled = (Arc<Vec<Pattern>>, Arc<Regex>);
+
+static USER: RwLock<Option<Compiled>> = RwLock::new(None);
 /// Counts the changes of the patterns: the TODO window reads the project again after one.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-fn current() -> (Arc<Vec<Pattern>>, Arc<Regex>) {
+fn current() -> Compiled {
     if let Some(current) = USER.read().ok().and_then(|g| g.clone()) {
         return current;
     }

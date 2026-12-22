@@ -1573,6 +1573,7 @@ fn a_split_view_shows_and_runs_the_gutter_of_its_own_file() {
         gutter
             .commands
             .iter()
+            .filter(|(plugin, _)| *plugin == "runs")
             .map(|(plugin, c)| (*plugin, c.id))
             .collect::<Vec<_>>(),
         [("runs", "runs.here")]

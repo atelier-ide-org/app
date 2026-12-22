@@ -3086,8 +3086,8 @@ impl EditorState {
                     .filter(|_| !opt.read_only)
                     .and_then(|line| rollback::revert_at(opt.marks, line));
                 let reverts = revert.is_some();
-                if let Some(revert) = revert {
-                    if crate::ui::menu_item(
+                if let Some(revert) = revert
+                    && crate::ui::menu_item(
                         ui,
                         None,
                         tr!("editor_menu.rollback_lines"),
@@ -3095,10 +3095,9 @@ impl EditorState {
                         false,
                     )
                     .clicked()
-                    {
-                        self.rollback.chosen = Some(revert);
-                        ui.close();
-                    }
+                {
+                    self.rollback.chosen = Some(revert);
+                    ui.close();
                 }
                 let bookmark = (self.rollback.gutter_line)
                     .filter(|line| opt.bookmarks.iter().any(|(l, _, _)| l == line));

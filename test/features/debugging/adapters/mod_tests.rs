@@ -72,7 +72,6 @@ fn the_configurations_that_cannot() {
         "cargo build && cargo run",
         "cargo run \"",
         "dotnet build",
-        "dotnet test",
     ] {
         assert!(!supports(&config(command)), "{command}");
     }

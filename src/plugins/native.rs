@@ -425,8 +425,11 @@ pub struct NativePlugin {
     tools: Option<Arc<NativeTools>>,
     /// For the Database plugin, its saved connections as the Services window lists them, read
     /// again when the time its file was modified changes.
-    databases: Mutex<(Option<std::time::SystemTime>, Vec<(String, &'static str)>)>,
+    databases: Mutex<SavedDatabases>,
 }
+
+/// The modified time of the Database plugin's file, and the connections read from it (name, kind).
+type SavedDatabases = (Option<std::time::SystemTime>, Vec<(String, &'static str)>);
 
 impl NativePlugin {
     /// Asks the plugin what it brings, in the language of the interface.
