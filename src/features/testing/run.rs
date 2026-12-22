@@ -219,6 +219,25 @@ fn run(
         return Ok(());
     }
     send(Event::Started(plan.places.dir.clone()));
+    // The build first (C and C++): the tests run once it went well.
+    for (program, args) in &plan.before {
+        let step = Plan {
+            program: program.clone(),
+            args: args.clone(),
+            before: Vec::new(),
+            ..plan.clone()
+        };
+        send(Event::Line(step.shown()));
+        let code = run_step(&step, stop, running, send)?;
+        if stop.load(Ordering::Relaxed) {
+            send(Event::Ended(None));
+            return Ok(());
+        }
+        if code != Some(0) {
+            send(Event::Ended(code));
+            return Ok(());
+        }
+    }
     send(Event::Line(plan.shown()));
     send(Event::Line(String::new()));
     // A report older than the run is the one of another run. Some file systems keep seconds.
@@ -300,6 +319,47 @@ fn run(
     }
     send(Event::Ended(code.filter(|_| !stopped)));
     Ok(())
+}
+
+/// Runs a step before the tests, its output shown as it comes. Its exit code; none when it was
+/// killed.
+fn run_step(
+    plan: &Plan,
+    stop: &AtomicBool,
+    running: &Mutex<Option<u32>>,
+    send: &dyn Fn(Event),
+) -> Result<Option<i32>, String> {
+    let (mut child, reader) = spawn(plan)?;
+    *running.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
+    if stop.load(Ordering::Relaxed) {
+        kill(child.id());
+    }
+    let (tx, lines) = mpsc::channel();
+    std::thread::spawn(move || read(reader, tx));
+    // A program left behind (the nodes of MSBuild) keeps the pipe open: the step ends with its
+    // own process, once nothing more comes.
+    let mut ended: Option<(Option<i32>, Instant)> = None;
+    loop {
+        match lines.recv_timeout(Duration::from_millis(50)) {
+            Ok(line) => send(Event::Line(line)),
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => match &ended {
+                Some((_, at)) if at.elapsed() > Duration::from_millis(400) => break,
+                Some(_) => {}
+                None => {
+                    if let Ok(Some(status)) = child.try_wait() {
+                        ended = Some((status.code(), Instant::now()));
+                    }
+                }
+            },
+        }
+    }
+    let code = match ended {
+        Some((code, _)) => code,
+        None => child.wait().ok().and_then(|s| s.code()),
+    };
+    running.lock().unwrap_or_else(|e| e.into_inner()).take();
+    Ok(code)
 }
 
 /// The cases of the reports the run wrote.

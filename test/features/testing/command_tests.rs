@@ -347,3 +347,94 @@ fn dotnet_takes_the_tests_by_their_full_name() {
     );
     assert_eq!(csharp_source("Other.CalcTests", &project.0), None);
 }
+
+#[test]
+fn ctest_runs_the_tests_of_a_cmake_project_once_built() {
+    let test = "#include <gtest/gtest.h>\nTEST(Math, Adds) {}\nTEST(Text, Trims) {}\n";
+    let project = Project::new(
+        "ctest",
+        &[
+            (
+                "CMakeLists.txt",
+                "project(x)\nenable_testing()\nadd_subdirectory(tests)\n",
+            ),
+            ("tests/CMakeLists.txt", "add_executable(t math_test.cpp)\n"),
+            ("tests/math_test.cpp", test),
+        ],
+    );
+    let pick = project.pick("tests/math_test.cpp", &["Math", "Adds"], false, false);
+    let plan = project.plan(vec![pick]).expect("plan");
+    assert_eq!(plan.program, "ctest");
+    assert_eq!(plan.places.dir, project.0);
+    assert_eq!(
+        plan.args[..6],
+        [
+            "--test-dir",
+            "build",
+            "-C",
+            "Debug",
+            "--output-on-failure",
+            "--output-junit"
+        ]
+    );
+    assert_eq!(plan.args[7..], ["-R", "^Math\\.Adds$"]);
+    assert!(matches!(plan.report, Report::Junit(_, Flavor::Ctest)));
+    // Configured, then built.
+    assert_eq!(plan.before.len(), 2);
+    assert_eq!(plan.before[1].1, ["--build", "build", "--config", "Debug"]);
+    let file = project.pick("tests/math_test.cpp", &[], true, false);
+    let plan = project.plan(vec![file]).expect("plan");
+    assert_eq!(plan.args[7..], ["-R", "^Math\\.|^Text\\."]);
+}
+
+#[test]
+fn the_filters_of_ctest_and_googletest() {
+    let pick = |path: &[&str], many: bool, id: Option<&str>| Pick {
+        file: PathBuf::from("/p/t.cpp"),
+        path: path.iter().map(|p| p.to_string()).collect(),
+        suite: path.len() < 2,
+        many,
+        id: id.map(str::to_string),
+    };
+    let suites = |_: &Path| vec!["A".to_string(), "B".to_string()];
+    let none = |_: &Path| Vec::new();
+    let test = pick(&["A", "b"], false, None);
+    let suite = pick(&["A"], false, None);
+    let file = pick(&[], false, None);
+    let param = pick(&["P", "each"], true, None);
+    let known = pick(&["A", "b"], false, Some("A.b"));
+    assert_eq!(ctest_filter(&[&test], &suites).as_deref(), Some("^A\\.b$"));
+    assert_eq!(ctest_filter(&[&suite], &suites).as_deref(), Some("^A\\."));
+    assert_eq!(
+        ctest_filter(&[&file], &suites).as_deref(),
+        Some("^A\\.|^B\\.")
+    );
+    assert_eq!(ctest_filter(&[&file], &none), None);
+    assert_eq!(
+        ctest_filter(&[&param], &none).as_deref(),
+        Some("P\\.each(/|$)")
+    );
+    assert_eq!(
+        ctest_filter(&[&known, &suite], &none).as_deref(),
+        Some("^A\\.b$|^A\\.")
+    );
+    assert_eq!(ctest_filter(&[], &none), None);
+    assert_eq!(gtest_filter(&[&test], &suites).as_deref(), Some("A.b"));
+    assert_eq!(
+        gtest_filter(&[&suite, &param], &suites).as_deref(),
+        Some("A.*:*P.each*")
+    );
+    assert_eq!(gtest_filter(&[&file], &suites).as_deref(), Some("A.*:B.*"));
+    assert_eq!(gtest_filter(&[&file], &none), None);
+    assert_eq!(
+        gtest_suites("TEST(A, x) {}\nTEST_F(B, y) {}\nTEST(A, z) {}\n"),
+        ["A", "B"]
+    );
+}
+
+#[test]
+fn a_c_file_outside_of_cmake_has_no_runner() {
+    let project = Project::new("nocmake", &[("main.c", "int main() {}\n")]);
+    let pick = project.pick("main.c", &[], true, false);
+    assert!(project.plan(vec![pick]).is_err());
+}

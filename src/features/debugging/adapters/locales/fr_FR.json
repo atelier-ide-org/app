@@ -1,8 +1,8 @@
 {
   "debugging.adapters.wsl": "Le débogage n'est pas encore disponible pour un projet ouvert dans WSL.",
   "debugging.adapters.nothing": "Rien à déboguer : ouvrez un fichier ou choisissez une configuration d'exécution.",
-  "debugging.adapters.unsupported_file": "{file} ne peut pas être débogué : Atelier débogue les fichiers Rust, JavaScript, TypeScript, Python, Java et Go.",
-  "debugging.adapters.unsupported_command": "« {command} » ne peut pas être débogué. Atelier débogue : cargo run, cargo test, node fichier.js, npm run script (aussi pnpm, yarn, bun run, npx), tsx fichier.ts, python fichier.py, python -m module, go run, go test et un programme compilé depuis C ou C++ (./build/app).",
+  "debugging.adapters.unsupported_file": "{file} ne peut pas être débogué : Atelier débogue les fichiers Rust, JavaScript, TypeScript, Python, Java, Kotlin, Go, C, C++ et C#.",
+  "debugging.adapters.unsupported_command": "« {command} » ne peut pas être débogué. Atelier débogue : cargo run, cargo test, node fichier.js, npm run script (aussi pnpm, yarn, bun run, npx), tsx fichier.ts, python fichier.py, python -m module, go run, go test, dotnet run et un programme compilé depuis C ou C++ (./build/app).",
   "debugging.adapters.open_quote": "La commande a un guillemet qui n'est pas fermé.",
   "debugging.adapters.shell": "La commande utilise « {word} », que seul un shell comprend : Atelier débogue un seul programme.",
   "debugging.adapters.unsupported_system": "{name} n'a pas de version pour ce système.",
@@ -29,5 +29,13 @@
   "debugging.adapters.no_inspector": "Le processus Node.js {pid} n'a pas pu ouvrir son inspecteur : {error}",
   "debugging.adapters.no_go": "Go est introuvable : installez-le depuis https://go.dev/dl.",
   "debugging.adapters.no_delve": "Delve est introuvable : installez-le avec go install github.com/go-delve/delve/cmd/dlv@latest.",
-  "debugging.adapters.installing_delve": "Installation de Delve…"
+  "debugging.adapters.installing_delve": "Installation de Delve…",
+  "debugging.adapters.building_native": "Compilation : {command}",
+  "debugging.adapters.building_dotnet": "Compilation avec dotnet…",
+  "debugging.adapters.no_dotnet": "dotnet est introuvable : installez le SDK .NET (https://dot.net).",
+  "debugging.adapters.no_dotnet_project": "Aucun projet .NET (.csproj) ne contient ce fichier.",
+  "debugging.adapters.dotnet_tests": "Ce projet n'est pas un programme : Atelier débogue les projets qui s'exécutent (OutputType Exe, web), pas encore les tests .NET.",
+  "debugging.adapters.building_kotlin": "Compilation du programme Kotlin…",
+  "debugging.adapters.no_class_path": "La compilation n'a pas donné le class path du programme.",
+  "debugging.adapters.no_kotlinc": "kotlinc est introuvable : installez Kotlin (https://kotlinlang.org), ou construisez le projet avec Gradle ou Maven."
 }

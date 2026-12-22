@@ -14,6 +14,7 @@ fn plan(program: &str, args: &[&str]) -> Plan {
         },
         only: None,
         coverage: None,
+        before: Vec::new(),
     }
 }
 

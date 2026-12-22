@@ -230,6 +230,32 @@ fn adapter(
 pub fn prepare(target: &Target, progress: &dyn Fn(String)) -> Result<Adapter, String> {
     let request =
         request(target).ok_or_else(|| tr!("debugging.java.unsupported_target").to_string())?;
+    prepare_request(target, request, progress)
+}
+
+/// A class built elsewhere (from Kotlin), started from its class path, in `cwd`.
+pub fn prepare_class(
+    target: &Target,
+    class: String,
+    class_paths: Vec<PathBuf>,
+    cwd: PathBuf,
+    progress: &dyn Fn(String),
+) -> Result<Adapter, String> {
+    let request = Request {
+        main: Main::Class(class),
+        cwd,
+        args: Vec::new(),
+        vm_args: Vec::new(),
+        class_paths,
+    };
+    prepare_request(target, request, progress)
+}
+
+fn prepare_request(
+    target: &Target,
+    request: Request,
+    progress: &dyn Fn(String),
+) -> Result<Adapter, String> {
     let server = debug_server(&target.root, &|step| {
         progress(
             match step {

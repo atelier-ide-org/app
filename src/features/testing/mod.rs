@@ -373,6 +373,9 @@ fn run_main(path: &Path, target: &Target, host: &mut dyn Host) {
         crate::languages::csharp::run_project(&project, host);
         return;
     }
+    if matches!(crate::project::language(path), "c" | "cpp") {
+        return crate::languages::cpp::run_program(path, host);
+    }
     host.run_active_file();
 }
 

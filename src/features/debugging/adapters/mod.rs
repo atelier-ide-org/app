@@ -1,13 +1,15 @@
 //! The debug adapters: the programs that speak the Debug Adapter Protocol for a language
-//! (codelldb for Rust and C/C++, js-debug for Node.js, debugpy for Python, java-debug for Java,
-//! Delve for Go), how the
-//! IDE gets them, and what each is asked to debug.
+//! (codelldb for Rust and C/C++, js-debug for Node.js, debugpy for Python, java-debug for Java
+//! and Kotlin, Delve for Go, netcoredbg for C#), how the IDE gets them, and what each is asked to
+//! debug.
 
 pub mod attach;
 mod command;
+mod csharp;
 mod go;
 pub(crate) mod install;
 pub mod java;
+mod kotlin;
 mod native;
 mod node;
 mod python;
@@ -77,6 +79,10 @@ enum Language {
     Node,
     Python,
     Go,
+    /// C and C++, built first.
+    Native,
+    CSharp,
+    Kotlin,
 }
 
 /// The language of the program a command starts with (`cargo`, `npm`, `python3`…).
@@ -89,6 +95,8 @@ fn language_of_program(name: &str) -> Option<Language> {
         Some(Language::Python)
     } else if go::is_program(name) {
         Some(Language::Go)
+    } else if csharp::is_program(name) {
+        Some(Language::CSharp)
     } else {
         None
     }
@@ -102,6 +110,9 @@ fn language_of_file(file: &Path) -> Option<Language> {
         "js" | "mjs" | "cjs" | "ts" | "mts" | "cts" | "tsx" => Some(Language::Node),
         "py" => Some(Language::Python),
         "go" => Some(Language::Go),
+        "c" | "cpp" | "cc" | "cxx" => Some(Language::Native),
+        "cs" => Some(Language::CSharp),
+        "kt" => Some(Language::Kotlin),
         _ => None,
     }
 }
@@ -115,6 +126,8 @@ pub fn supports(target: &Target) -> bool {
                 Some(Language::Node) => node::parse(&line.words).is_ok(),
                 Some(Language::Python) => python::parse(&line.words).is_ok(),
                 Some(Language::Go) => go::parse(&line.words).is_ok(),
+                Some(Language::CSharp) => csharp::parse(&line.words).is_ok(),
+                Some(Language::Native | Language::Kotlin) => false,
                 None => native_program(target, config, &line).is_some(),
             }
         }),
@@ -187,6 +200,8 @@ pub fn prepare(target: &Target, progress: &dyn Fn(String)) -> Result<Adapter, St
                 Language::Node => node::prepare(&start, node::parse(&line.words)?),
                 Language::Python => python::prepare(&start, python::parse(&line.words)?),
                 Language::Go => go::prepare(&start, go::parse(&line.words)?),
+                Language::CSharp => csharp::prepare_command(start, csharp::parse(&line.words)?),
+                Language::Native | Language::Kotlin => Err(unsupported(&line.words)),
             }
         }
         (None, Some(file)) => {
@@ -211,6 +226,9 @@ pub fn prepare(target: &Target, progress: &dyn Fn(String)) -> Result<Adapter, St
                 Language::Node => node::prepare_file(start, file),
                 Language::Python => python::prepare_file(start, file),
                 Language::Go => go::prepare_file(start, file),
+                Language::Native => native::prepare_file(start, file),
+                Language::CSharp => csharp::prepare_file(start, file),
+                Language::Kotlin => kotlin::prepare_file(target, file, progress),
             }
         }
         (None, None) => Err(tr!("debugging.adapters.nothing").into()),

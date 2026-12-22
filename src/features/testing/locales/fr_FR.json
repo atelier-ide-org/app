@@ -17,6 +17,7 @@
   "testing.no_js_runner": "Aucun lanceur de tests reconnu dans package.json : Vitest, Jest, node:test ou Bun",
   "testing.no_output": "Ce test n'a rien à signaler",
   "testing.no_runner": "Aucun lanceur de tests reconnu dans ce projet",
+  "testing.no_test_program": "Le programme de ces tests est inconnu : compilez le projet avec CMake une fois",
   "testing.no_tests": "Aucun test trouvé",
   "testing.not_a_module": "{file} n'est déclaré comme module dans aucune cible du paquet : cargo ne le compile pas",
   "testing.not_installed": "Le lanceur de tests n'est pas installé : lancez l'installation des dépendances (npm install)",

@@ -2,7 +2,7 @@
 //! tree-sitter, for the icons of the gutter and to find a test of the results again.
 
 use crate::languages::ItemKind;
-use crate::languages::{csharp, go, java, javascript, kotlin, lexical::Decl, python, rust};
+use crate::languages::{cpp, csharp, go, java, javascript, kotlin, lexical::Decl, python, rust};
 use std::path::Path;
 use tree_sitter::Node;
 
@@ -115,9 +115,60 @@ pub fn find(path: &Path, language: &str, text: &str) -> Vec<Target> {
                 out.sort_by_key(|t| t.line);
             }
         }
+        "c" | "cpp" if text.contains("main") || text.contains("TEST") => cpp_items(text, &mut out),
         _ => {}
     }
     out
+}
+
+// ---- C and C++ ---------------------------------------------------------------------------
+
+/// A test of GoogleTest declared on a line (`TEST(Suite, Name)`, `TEST_F`, `TEST_P`,
+/// `TYPED_TEST`): its suite, its name, and whether it runs as several.
+pub fn gtest_test(line: &str) -> Option<(String, String, bool)> {
+    let (call, rest) = line.trim_start().split_once('(')?;
+    let many = match call.trim_end() {
+        "TEST" | "TEST_F" => false,
+        "TEST_P" | "TYPED_TEST" | "TYPED_TEST_P" => true,
+        _ => return None,
+    };
+    let (suite, name) = rest.split(')').next()?.split_once(',')?;
+    let word = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let (suite, name) = (suite.trim(), name.trim());
+    (word(suite) && word(name)).then(|| (suite.to_string(), name.to_string(), many))
+}
+
+/// The `main` of a C or C++ file, and its tests of GoogleTest.
+fn cpp_items(text: &str, out: &mut Vec<Target>) {
+    if text.contains("main")
+        && let Some(tree) = cpp::analysis::parse(text)
+    {
+        for node in children(tree.root_node()) {
+            if node.kind() == "function_definition"
+                && let Some(declarator) = node.child_by_field_name("declarator")
+                && cpp::analysis::declared_name(declarator)
+                    .is_some_and(|n| slice(n, text) == "main")
+            {
+                out.push(Target {
+                    line: node.start_position().row,
+                    kind: Kind::Main,
+                    path: vec!["main".into()],
+                    many: false,
+                });
+            }
+        }
+    }
+    for (line, content) in text.lines().enumerate() {
+        if let Some((suite, name, many)) = gtest_test(content) {
+            out.push(Target {
+                line,
+                kind: Kind::Test,
+                path: vec![suite, name],
+                many,
+            });
+        }
+    }
+    out.sort_by_key(|t| t.line);
 }
 
 // ---- Kotlin and C# -----------------------------------------------------------------------

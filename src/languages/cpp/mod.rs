@@ -1,5 +1,5 @@
 //! C and C++ support: syntax errors, structure, completion, navigation, hover, rename, quick
-//! fixes, inlay hints and Reformat Code.
+//! fixes, inlay hints and Reformat Code; the program of a file built and run (`build`).
 //!
 //! clangd (`server`) knows the project as the compiler does, from its `compile_commands.json`:
 //! the types, the headers, clang-tidy's checks, and formats with clang-format. Until it runs, or
@@ -7,6 +7,7 @@
 //! the structure, the names of the file and where they are declared.
 
 pub(crate) mod analysis;
+pub mod build;
 pub(crate) mod server;
 
 use crate::languages::{
@@ -89,6 +90,25 @@ pub type Cpp = LspProvider<CppLanguage>;
 
 pub fn provider(root: &Path, repaint: Arc<dyn Fn() + Send + Sync>) -> Cpp {
     LspProvider::new(CppLanguage, root, repaint)
+}
+
+/// Runs the program of a C or C++ file in a run console: built as its project builds (CMake,
+/// make, Meson), else compiled alone (`build`).
+pub fn run_program(file: &Path, host: &mut dyn Host) {
+    if !host.save_files() {
+        return;
+    }
+    let root = crate::project::simplify(host.root());
+    let file = crate::project::simplify(file);
+    match build::plan(&file, &root) {
+        Ok(build) => {
+            let name = (file.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            host.run_configuration(name, build::run_line(&build, &root, cfg!(windows)));
+        }
+        Err(error) => host.balloon("C/C++", error, true),
+    }
 }
 
 /// The commands of C/C++ support in Search Everywhere, and the files saved for clangd.

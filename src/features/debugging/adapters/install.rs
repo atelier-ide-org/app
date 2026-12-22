@@ -1,5 +1,5 @@
-//! Getting the adapters the IDE downloads: codelldb and js-debug from their releases on GitHub,
-//! debugpy from PyPI. Each is unpacked once in the data folder of the IDE (`debug/<name>/
+//! Getting the adapters the IDE downloads: codelldb, js-debug and netcoredbg from their releases
+//! on GitHub, debugpy from PyPI. Each is unpacked once in the data folder of the IDE (`debug/<name>/
 //! <version>`), never in the project, and its archive is checked against the SHA-256 written
 //! here: a newer adapter comes with a newer IDE.
 
@@ -74,6 +74,39 @@ const DEBUGPY_VERSION: &str = "1.8.22";
 const DEBUGPY_URL: &str = "https://files.pythonhosted.org/packages/56/3d/c7dc9f35bc9e22cdb53679f844bee40fd5cff871862f60595869a433400d/debugpy-1.8.22-py2.py3-none-any.whl";
 const DEBUGPY_SHA256: &str = "a9e9d3550e15ca479c59333e90845029190531f0cacfedab3b815a57bd913947";
 
+const NETCOREDBG_VERSION: &str = "3.2.0-1092";
+/// The archive of netcoredbg for each system, with its SHA-256; a zip or a `.tar.gz`.
+const NETCOREDBG_ASSETS: [(&str, &str, &str, &str, bool); 4] = [
+    (
+        "windows",
+        "x86_64",
+        "netcoredbg-win64.zip",
+        "3c410a45fa502415203a94fcb88654af65bf8e3dac158a5527a722e7a6b9274a",
+        true,
+    ),
+    (
+        "linux",
+        "x86_64",
+        "netcoredbg-linux-amd64.tar.gz",
+        "080eb3b2d2152465f599d3b33d1ee6e747794e11cc0a3773ec689f5e5f2c5afa",
+        false,
+    ),
+    (
+        "linux",
+        "aarch64",
+        "netcoredbg-linux-arm64.tar.gz",
+        "065ff49badec8a695dbea2de6ab6a330c774a191e426a217ab8cc05250627ccb",
+        false,
+    ),
+    (
+        "macos",
+        "aarch64",
+        "netcoredbg-osx-arm64.zip",
+        "f4fa33b3ff874910cc184b4bb3b9c56d0abdf5c6521cee0b144d7c6e4a6e59ea",
+        true,
+    ),
+];
+
 /// Where the adapters are kept.
 pub fn dir() -> PathBuf {
     crate::cli::data_dir().join("debug")
@@ -116,6 +149,42 @@ pub fn debugpy_archive() -> Archive {
         sha256: DEBUGPY_SHA256,
         zip: true,
     }
+}
+
+/// The archive of netcoredbg for a system, when Samsung builds one.
+pub fn netcoredbg_archive(os: &str, arch: &str) -> Option<Archive> {
+    let (_, _, file, sha256, zip) = NETCOREDBG_ASSETS
+        .iter()
+        .find(|(o, a, _, _, _)| *o == os && *a == arch)?;
+    Some(Archive {
+        name: "netcoredbg",
+        version: NETCOREDBG_VERSION,
+        url: format!(
+            "https://github.com/Samsung/netcoredbg/releases/download/{NETCOREDBG_VERSION}/{file}"
+        ),
+        sha256,
+        zip: *zip,
+    })
+}
+
+/// The program of netcoredbg in its unpacked archive.
+pub fn netcoredbg_program(home: &Path) -> PathBuf {
+    let name = if cfg!(windows) {
+        "netcoredbg.exe"
+    } else {
+        "netcoredbg"
+    };
+    home.join("netcoredbg").join(name)
+}
+
+/// The program of netcoredbg, downloaded the first time.
+pub fn netcoredbg(progress: &dyn Fn(String)) -> Result<PathBuf, String> {
+    let archive = netcoredbg_archive(std::env::consts::OS, std::env::consts::ARCH)
+        .ok_or_else(|| trf!("debugging.adapters.unsupported_system", name = "netcoredbg"))?;
+    let marker = netcoredbg_program(Path::new(""));
+    let home = ensure(&dir(), &archive, &marker, progress, &download)?;
+    make_executable(&home.join("netcoredbg"));
+    Ok(netcoredbg_program(&home))
 }
 
 /// The program of codelldb in its unpacked `.vsix`.
