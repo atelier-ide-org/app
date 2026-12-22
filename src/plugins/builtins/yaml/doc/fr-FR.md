@@ -16,6 +16,10 @@ Seule la mise en page change ; les commentaires, les guillemets et l'ordre des c
 
 Le fichier est lu avant et après : quand la nouvelle mise en page changerait ses données, ou quand le fichier a une erreur de syntaxe, rien ne change et la barre d'état dit pourquoi.
 
+## Serveur de langage du TOML
+
+Avec **taplo**, les fichiers TOML ont les erreurs, la complétion des clés et les infobulles. `Cargo.toml`, `pyproject.toml`, `rust-toolchain.toml` et `.cargo/config.toml` sont vérifiés d'après leurs schémas de SchemaStore. Un `taplo` sur le PATH passe en premier ; sinon installez-le depuis Rechercher partout (**TOML : installer le serveur de langage**) : l'IDE télécharge sa version dans `~/.atelier/lsp/taplo` et la vérifie. Sans lui, l'IDE montre les erreurs de syntaxe et complète les tables et les clés d'un `Cargo.toml`.
+
 ## Convertir en JSON
 
 Dans l'arbre du projet, le menu contextuel d'un fichier `.yaml` ou `.yml` propose **Convertir en JSON** : le JSON du fichier est écrit à côté (`config.yml` donne `config.json`) puis ouvert. Les ancres, les alias et les clés de fusion (`<<: *defaults`) sont résolus ; un fichier de plusieurs documents (`---`) donne un tableau de ces documents. Un fichier JSON déjà présent n'est jamais écrasé.

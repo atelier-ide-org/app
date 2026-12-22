@@ -506,6 +506,104 @@ fn case(
     }
 }
 
+// ---- .NET --------------------------------------------------------------------------------
+
+/// `00:00:01.2500000` in seconds.
+fn trx_seconds(duration: &str) -> Option<f64> {
+    let mut parts = duration.split(':').rev();
+    let seconds: f64 = parts.next()?.parse().ok()?;
+    let minutes: f64 = parts.next().map_or(Ok(0.0), str::parse).ok()?;
+    let hours: f64 = parts.next().map_or(Ok(0.0), str::parse).ok()?;
+    Some(hours * 3600.0 + minutes * 60.0 + seconds)
+}
+
+/// The tests of a report (`id` → class and method) and its results.
+fn trx_walk<'a>(
+    parent: &'a Element,
+    tests: &mut HashMap<String, (String, String)>,
+    results: &mut Vec<&'a Element>,
+) {
+    for element in &parent.children {
+        match element.name.as_str() {
+            "UnitTest" => {
+                if let Some(method) = element.children.iter().find(|m| m.name == "TestMethod") {
+                    // MSTest may add the assembly after a comma.
+                    let class = method.get("className").split(',').next().unwrap_or("");
+                    tests.insert(
+                        element.get("id").to_string(),
+                        (class.trim().to_string(), method.get("name").to_string()),
+                    );
+                }
+            }
+            "UnitTestResult" => results.push(element),
+            _ => trx_walk(element, tests, results),
+        }
+    }
+}
+
+/// The text of the first element named `name` under `parent`, at any depth.
+fn trx_text<'a>(parent: &'a Element, name: &str) -> Option<&'a str> {
+    parent.children.iter().find_map(|c| {
+        if c.name == name {
+            Some(c.text.trim())
+        } else {
+            trx_text(c, name)
+        }
+    })
+}
+
+/// The cases of the report of `dotnet test` (`--logger trx`). The files of the classes are found
+/// afterwards (`command::csharp_source`).
+pub fn trx(text: &str) -> Result<Vec<Case>, String> {
+    let document = elements(text.trim_start_matches('\u{feff}'))?;
+    let mut tests = HashMap::new();
+    let mut results = Vec::new();
+    trx_walk(&document, &mut tests, &mut results);
+    let mut out = Vec::new();
+    for result in results {
+        let (class, method) = tests.get(result.get("testId")).cloned().unwrap_or_default();
+        let test_name = result.get("testName");
+        // xUnit names a test in full (`Acme.CalcTests.Adds(a: 1)`), NUnit and MSTest by its method.
+        let shown_name = test_name
+            .strip_prefix(&format!("{class}."))
+            .unwrap_or(test_name)
+            .to_string();
+        let method = match method.is_empty() {
+            true => shown_name.split('(').next().unwrap_or("").to_string(),
+            false => method,
+        };
+        let simple = class.rsplit('.').next().unwrap_or(&class);
+        let mut path: Vec<String> = simple
+            .split('+')
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect();
+        path.push(shown_name.clone());
+        let status = match result.get("outcome") {
+            "Passed" => Status::Passed,
+            "Failed" | "Error" | "Timeout" | "Aborted" => Status::Failed,
+            _ => Status::Skipped,
+        };
+        let parts: Vec<&str> = ["Message", "StackTrace", "StdOut"]
+            .iter()
+            .filter_map(|n| trx_text(result, n))
+            .filter(|t| !t.is_empty())
+            .collect();
+        out.push(Case {
+            shown: vec![class.clone(), shown_name],
+            file: None,
+            path,
+            id: format!("{class}.{method}"),
+            status,
+            seconds: trx_seconds(result.get("duration")),
+            message: plain(&parts.join("\n\n")),
+            line: None,
+        });
+    }
+    distinct(&mut out);
+    Ok(out)
+}
+
 // ---- pytest ------------------------------------------------------------------------------
 
 /// A line of `pytest -v`: the tests show as they end, before the report.

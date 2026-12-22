@@ -4,7 +4,7 @@
 
 pub mod attach;
 mod command;
-mod install;
+pub(crate) mod install;
 pub mod java;
 mod node;
 mod python;

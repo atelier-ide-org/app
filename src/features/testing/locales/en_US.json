@@ -11,6 +11,7 @@
   "testing.failed_tests": "Failed tests",
   "testing.go_to_source": "Go to source",
   "testing.no_cargo": "This file is in no Cargo package of the project",
+  "testing.no_dotnet_project": "Tests of .NET need a project (.csproj) or a solution (.sln)",
   "testing.no_java_build": "Java tests need a Maven or Gradle project",
   "testing.no_js_runner": "No known test runner in package.json: Vitest, Jest, node:test or Bun",
   "testing.no_output": "This test has nothing to report",

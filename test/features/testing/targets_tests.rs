@@ -148,3 +148,77 @@ class AppTest {
         vec![one(1, Kind::Main, "App > main", false)]
     );
 }
+
+#[test]
+fn kotlin_main_and_tests_are_found() {
+    let text = "\
+package com.acme
+
+class CalcTest {
+    @Test
+    fun adds() {}
+
+    @ParameterizedTest
+    fun many(n: Int) {}
+
+    fun helper() {}
+}
+
+fun main() {
+    println(\"hi\")
+}
+";
+    assert_eq!(
+        found("CalcTest.kt", text),
+        [
+            one(2, Kind::Suite, "CalcTest", false),
+            one(4, Kind::Test, "CalcTest > adds", false),
+            one(7, Kind::Test, "CalcTest > many", true),
+            one(12, Kind::Main, "main", false),
+        ]
+    );
+}
+
+#[test]
+fn csharp_main_and_tests_are_found() {
+    let text = "\
+namespace Acme;
+
+public class CalcTests
+{
+    [Fact]
+    public void Adds() {}
+
+    [Theory]
+    [InlineData(1)]
+    public void Many(int n) {}
+
+    public class Inner
+    {
+        [Test]
+        public void Deep() {}
+    }
+}
+
+class Program
+{
+    static void Main(string[] args) {}
+}
+";
+    assert_eq!(
+        found("CalcTests.cs", text),
+        [
+            one(2, Kind::Suite, "CalcTests", false),
+            one(5, Kind::Test, "CalcTests > Adds", false),
+            one(9, Kind::Test, "CalcTests > Many", true),
+            one(11, Kind::Suite, "CalcTests > Inner", false),
+            one(14, Kind::Test, "CalcTests > Inner > Deep", false),
+            one(20, Kind::Main, "Program > Main", false),
+        ]
+    );
+    let program = "using System;\n\nConsole.WriteLine(\"hi\");\n";
+    assert_eq!(
+        found("Program.cs", program),
+        [one(2, Kind::Main, "Main", false)]
+    );
+}

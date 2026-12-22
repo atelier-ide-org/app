@@ -1,7 +1,8 @@
 //! What can be run in a file: its tests, the groups they are in, and its `main`. Read with
 //! tree-sitter, for the icons of the gutter and to find a test of the results again.
 
-use crate::languages::{java, javascript, python, rust};
+use crate::languages::ItemKind;
+use crate::languages::{csharp, java, javascript, kotlin, lexical::Decl, python, rust};
 use std::path::Path;
 use tree_sitter::Node;
 
@@ -61,9 +62,106 @@ pub fn find(path: &Path, language: &str, text: &str) -> Vec<Target> {
                 java_classes(tree.root_node(), text, &mut Vec::new(), &mut out);
             }
         }
+        "kt" if text.contains('@') || text.contains("main") => {
+            let decls = kotlin::analysis::declarations(text);
+            declared(&decls, text, &mut out, |d| {
+                if d.name == "main" && d.parents.is_empty() && d.kind == ItemKind::Function {
+                    return Some((Kind::Main, false));
+                }
+                let many = d
+                    .annotations
+                    .iter()
+                    .filter_map(|a| kotlin::analysis::test_annotation(a))
+                    .reduce(|a, b| a | b)?;
+                (d.kind == ItemKind::Method).then_some((Kind::Test, many))
+            });
+        }
+        "cs" => {
+            let decls = csharp::analysis::declarations(text);
+            declared(&decls, text, &mut out, |d| {
+                let many = d
+                    .annotations
+                    .iter()
+                    .filter_map(|a| csharp::analysis::test_attribute(a))
+                    .reduce(|a, b| a | b);
+                match many {
+                    Some(many) if d.kind == ItemKind::Method => Some((Kind::Test, many)),
+                    None if d.name == "Main"
+                        && d.kind == ItemKind::Method
+                        && d.modifiers.iter().any(|m| m == "static") =>
+                    {
+                        Some((Kind::Main, false))
+                    }
+                    _ => None,
+                }
+            });
+            if !out.iter().any(|t| t.kind == Kind::Main)
+                && let Some(line) = csharp::analysis::top_level_statement(text)
+            {
+                out.insert(
+                    0,
+                    Target {
+                        line,
+                        kind: Kind::Main,
+                        path: vec!["Main".into()],
+                        many: false,
+                    },
+                );
+                out.sort_by_key(|t| t.line);
+            }
+        }
         _ => {}
     }
     out
+}
+
+// ---- Kotlin and C# -----------------------------------------------------------------------
+
+/// The tests and the `main` of the declarations of a file read without a parser: `kind` says
+/// what a declaration is. A class with tests is their group.
+fn declared(
+    decls: &[Decl],
+    text: &str,
+    out: &mut Vec<Target>,
+    kind: impl Fn(&Decl) -> Option<(Kind, bool)>,
+) {
+    let line = |d: &Decl| crate::languages::lsp::to_position(text, d.range.start).0;
+    let mut found: Vec<Target> = Vec::new();
+    for decl in decls {
+        if let Some((kind, many)) = kind(decl) {
+            let mut path = decl.parents.clone();
+            path.push(decl.name.clone());
+            found.push(Target {
+                line: line(decl),
+                kind,
+                path,
+                many,
+            });
+        }
+    }
+    // The classes, before their tests.
+    for decl in decls.iter().filter(|d| {
+        matches!(
+            d.kind,
+            ItemKind::Class | ItemKind::Interface | ItemKind::Enum
+        )
+    }) {
+        let mut path = decl.parents.clone();
+        path.push(decl.name.clone());
+        let has_tests = found.iter().any(|t| {
+            t.kind == Kind::Test && t.path.len() > path.len() && t.path.starts_with(&path)
+        });
+        if has_tests {
+            found.push(Target {
+                line: line(decl),
+                kind: Kind::Suite,
+                path,
+                many: false,
+            });
+        }
+    }
+    found.sort_by_key(|t| (t.line, t.kind != Kind::Suite));
+    out.extend(found);
 }
 
 fn slice<'a>(node: Node, text: &'a str) -> &'a str {

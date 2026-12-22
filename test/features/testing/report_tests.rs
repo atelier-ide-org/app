@@ -292,3 +292,50 @@ fn a_name_of_the_source_takes_the_ones_made_from_it() {
 fn colors_go() {
     assert_eq!(plain("\u{1b}[1;31mred\u{1b}[0m\r\n"), "red\n");
 }
+
+#[test]
+fn dotnet_writes_a_trx_report() {
+    let report = "\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?>
+<TestRun xmlns=\"http://microsoft.com/schemas/VisualStudio/TeamTest/2010\">
+  <Results>
+    <UnitTestResult testId=\"1\" testName=\"Acme.CalcTests.Adds\" outcome=\"Passed\" duration=\"00:00:01.5000000\" />
+    <UnitTestResult testId=\"2\" testName=\"Acme.CalcTests.Many(n: 2)\" outcome=\"Failed\" duration=\"00:00:00.0100000\">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure</Message>
+          <StackTrace>at Acme.CalcTests.Many(Int32 n) in CalcTests.cs:line 12</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult testId=\"3\" testName=\"Skipped\" outcome=\"NotExecuted\" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name=\"Acme.CalcTests.Adds\" id=\"1\"><TestMethod className=\"Acme.CalcTests\" name=\"Adds\" /></UnitTest>
+    <UnitTest name=\"Acme.CalcTests.Many(n: 2)\" id=\"2\"><TestMethod className=\"Acme.CalcTests\" name=\"Many\" /></UnitTest>
+    <UnitTest name=\"Skipped\" id=\"3\"><TestMethod className=\"Acme.Outer+Inner, Acme.Tests, Version=1.0\" name=\"Skipped\" /></UnitTest>
+  </TestDefinitions>
+</TestRun>";
+    let cases = trx(report).expect("report");
+    assert_eq!(
+        brief(&cases),
+        vec![
+            one("Acme.CalcTests > Adds", Status::Passed, ""),
+            one(
+                "Acme.CalcTests > Many(n: 2)",
+                Status::Failed,
+                "Assert.Equal() Failure"
+            ),
+            one("Acme.Outer+Inner > Skipped", Status::Skipped, ""),
+        ]
+    );
+    assert_eq!(cases[0].seconds, Some(1.5));
+    assert_eq!(cases[1].path, ["CalcTests", "Many(n: 2)"]);
+    assert_eq!(cases[1].id, "Acme.CalcTests.Many");
+    assert!(belongs(
+        &cases[1].path,
+        &["CalcTests".into(), "Many".into()],
+        true
+    ));
+    assert_eq!(cases[2].path, ["Outer", "Inner", "Skipped"]);
+    assert!(cases[1].message.contains("line 12"));
+}

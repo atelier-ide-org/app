@@ -1,5 +1,6 @@
 //! YAML built-in plugin: the coloring and Reformat Code (Ctrl+Alt+L) of YAML and TOML files,
-//! and the conversion of a YAML file to JSON from the project tree menu.
+//! the commands of taplo (the language server of TOML, `languages::toml`), and the conversion of a
+//! YAML file to JSON from the project tree menu.
 
 mod format;
 
@@ -53,6 +54,33 @@ impl BuiltinPlugin for YamlPlugin {
     }
     fn formatters(&self) -> &'static [(&'static str, Formatter)] {
         &[("yaml", yaml), ("toml", toml)]
+    }
+
+    fn update(&mut self, _ctx: &eframe::egui::Context, host: &mut dyn Host) {
+        for (text, error) in crate::languages::toml::messages() {
+            host.balloon("TOML", text, error);
+        }
+    }
+
+    fn file_saved(&mut self, path: &Path) {
+        if path.extension().is_some_and(|e| e == "toml") {
+            crate::languages::toml::saved(path);
+        }
+    }
+
+    /// Installing and restarting taplo, the language server of TOML.
+    fn commands(&self) -> Vec<Command> {
+        crate::languages::toml::commands()
+            .into_iter()
+            .map(|(id, label)| Command {
+                id,
+                label: label.into(),
+            })
+            .collect()
+    }
+
+    fn run_command(&mut self, id: &str, host: &mut dyn Host) {
+        crate::languages::toml::run_command(id, &mut |message| host.notify(message));
     }
 
     fn file_commands(&self, path: &Path) -> Vec<Command> {

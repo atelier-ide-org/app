@@ -139,6 +139,7 @@ const PLUGIN_SYNTAXES: &[&str] = &[
     crate::plugins::builtins::yaml::TOML_SYNTAX,
     crate::plugins::builtins::docker::DOCKERFILE_SYNTAX,
     crate::plugins::builtins::http::SYNTAX,
+    crate::languages::kotlin::SYNTAX,
 ];
 
 /// Loads the syntaxes and themes in the background, so that the first file shown does not wait

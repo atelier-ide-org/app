@@ -1,0 +1,8 @@
+{
+  "toml.cannot_install_server": "Impossible d'installer taplo : {e}",
+  "toml.command_install": "TOML : installer le serveur de langage (taplo)",
+  "toml.command_restart": "TOML : redémarrer le serveur de langage",
+  "toml.installing_server": "Installation de taplo…",
+  "toml.needs_server": "Cette action demande taplo, le serveur de langage de TOML : installez-le depuis Rechercher partout (« TOML : installer le serveur de langage »)",
+  "toml.server_installed": "taplo installé"
+}

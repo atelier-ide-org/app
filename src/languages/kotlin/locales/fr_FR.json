@@ -1,0 +1,10 @@
+{
+  "kotlin.cannot_install_server": "Impossible d'installer kotlin-language-server : {e}",
+  "kotlin.command_install": "Kotlin : installer le serveur de langage (kotlin-language-server)",
+  "kotlin.command_restart": "Kotlin : redémarrer le serveur de langage",
+  "kotlin.installing_server": "Installation de kotlin-language-server…",
+  "kotlin.java_missing": "kotlin-language-server demande Java {min} ou plus récent : installez un JDK et définissez JAVA_HOME",
+  "kotlin.java_too_old": "kotlin-language-server demande Java {min} ou plus récent, et le Java trouvé est la version {version} : définissez JAVA_HOME sur un JDK plus récent",
+  "kotlin.needs_server": "Cette action demande le serveur de langage de Kotlin : installez-le depuis Rechercher partout (« Kotlin : installer le serveur de langage »)",
+  "kotlin.server_installed": "kotlin-language-server installé"
+}

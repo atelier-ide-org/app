@@ -308,6 +308,20 @@ fn finish(plan: &Plan, request: &Request, since: SystemTime) -> Result<Vec<Case>
             }
             all
         }
+        Report::Trx(path) => {
+            let mut cases = report::trx(&text(path)?)?;
+            let mut sources: std::collections::HashMap<String, Option<PathBuf>> =
+                std::collections::HashMap::new();
+            for case in &mut cases {
+                if let Some(class) = case.shown.first() {
+                    case.file = sources
+                        .entry(class.clone())
+                        .or_insert_with(|| command::csharp_source(class, &plan.places.root))
+                        .clone();
+                }
+            }
+            cases
+        }
     };
     // Jest and Vitest list as skipped the tests of the file that were not asked for.
     let asked = |case: &Case| {

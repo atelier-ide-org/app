@@ -11,6 +11,7 @@
   "testing.failed_tests": "Tests en échec",
   "testing.go_to_source": "Aller au code",
   "testing.no_cargo": "Ce fichier n'est dans aucun paquet Cargo du projet",
+  "testing.no_dotnet_project": "Les tests .NET demandent un projet (.csproj) ou une solution (.sln)",
   "testing.no_java_build": "Les tests Java demandent un projet Maven ou Gradle",
   "testing.no_js_runner": "Aucun lanceur de tests reconnu dans package.json : Vitest, Jest, node:test ou Bun",
   "testing.no_output": "Ce test n'a rien à signaler",

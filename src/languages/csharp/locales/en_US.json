@@ -1,0 +1,12 @@
+{
+  "csharp.cannot_install_server": "Cannot install csharp-ls: {e}",
+  "csharp.command_install": "C#: Install the Language Server (dotnet tool csharp-ls)",
+  "csharp.command_restart": "C#: Restart the Language Server",
+  "csharp.command_run": "C#: Run the Project (dotnet run)",
+  "csharp.dotnet_not_found": "dotnet cannot be found: install the .NET SDK from https://dot.net",
+  "csharp.installing_server": "Installing csharp-ls…",
+  "csharp.needs_server": "This action needs the language server of C#: install it from Search Everywhere ('C#: Install the Language Server')",
+  "csharp.no_project": "No .NET project to run: no .csproj that makes a program",
+  "csharp.run_project": "Run with dotnet run",
+  "csharp.server_installed": "csharp-ls installed"
+}

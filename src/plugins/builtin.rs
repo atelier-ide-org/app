@@ -572,6 +572,8 @@ pub fn all() -> Vec<Box<dyn BuiltinPlugin>> {
         Box::new(crate::languages::css::CssPlugin),
         Box::new(crate::languages::html::HtmlPlugin),
         Box::new(crate::languages::python::PythonPlugin),
+        Box::new(crate::languages::kotlin::KotlinPlugin),
+        Box::new(crate::languages::csharp::CSharpPlugin),
         Box::new(crate::features::search::SearchPlugin::default()),
         Box::new(crate::features::problems::ProblemsPlugin::default()),
         Box::new(crate::features::todo::TodoPlugin::default()),
