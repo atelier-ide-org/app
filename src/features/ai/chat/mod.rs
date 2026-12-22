@@ -105,6 +105,14 @@ struct Apply {
     code: String,
 }
 
+/// A button of a code block: its icon, its label and the action it makes from the block's
+/// language and code.
+type BlockButton = (
+    &'static str,
+    &'static str,
+    fn(String, String) -> BlockAction,
+);
+
 /// A button of a code block.
 enum BlockAction {
     Copy(String),
@@ -1036,7 +1044,7 @@ fn answer(
                         return;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let buttons: [(&str, &str, fn(String, String) -> BlockAction); 5] = [
+                        let buttons: [BlockButton; 5] = [
                             ("openNewTab", tr!("ai_chat.new_file"), |l, c| {
                                 BlockAction::NewFile(l, c)
                             }),

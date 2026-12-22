@@ -2783,7 +2783,6 @@ impl EditorState {
                             horizontal_arrows: true,
                             vertical_arrows: true,
                             escape,
-                            ..Default::default()
                         },
                     )
                 });

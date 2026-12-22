@@ -441,9 +441,11 @@ impl EditorState {
                             choice: Choice::Fix(fix),
                         }),
                 );
-                // A problem on the line of the caret: the AI assistant may fix it.
+                // A problem on the line of the caret: the AI assistant may fix it, once it is set up.
                 let line = self.line_of(self.cursor);
-                if (self.assist.diagnostics.iter()).any(|d| self.line_of(d.range.start) == line) {
+                if crate::features::ai::for_use(crate::features::ai::Use::Actions).is_some()
+                    && (self.assist.diagnostics.iter()).any(|d| self.line_of(d.range.start) == line)
+                {
                     entries.push(Entry {
                         label: crate::features::ai::chat::prompt::Action::Fix
                             .label()

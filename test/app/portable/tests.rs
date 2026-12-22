@@ -91,8 +91,10 @@ fn a_bundle_has_the_ai_providers_but_never_a_key() {
         .keys
         .0
         .insert("anthropic".into(), "sk-ant-never-exported".into());
-    let mut ide = super::super::Settings::default();
-    ide.ai = draft.settings.clone();
+    let ide = super::super::Settings {
+        ai: draft.settings.clone(),
+        ..Default::default()
+    };
     let bundle = bundle(&serde_json::to_value(&ide).unwrap(), "[]", "");
     assert_eq!(
         bundle["settings"]["ai"]["providers"][0]["kind"],
