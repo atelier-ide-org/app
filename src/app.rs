@@ -138,51 +138,19 @@ fn debug_action(plugin: &str, command: &str) -> bool {
     plugin == DEBUGGER && DEBUG_ACTIONS.iter().any(|(_, _, id)| *id == command)
 }
 
-/// The shortcuts the keymap does not change (the editor's own keys, the bookmark numbers, the
-/// switcher, double Shift): Settings > Keymap lists them, read-only. (keys, action)
-const SHORTCUTS: [(Text, Text); 36] = [
-    (Text("ctrl_w_ctrl_shift_w"), Text("extend_shrink_selection")),
-    (Text("ctrl_z"), Text("undo")),
-    (Text("ctrl_shift_z"), Text("redo")),
-    (Text("ctrl_y"), Text("delete_line")),
-    (Text("ctrl_shift_j"), Text("join_lines")),
-    (Text("f2_shift_f2"), Text("next_previous_problem")),
-    (Text("ctrl_shift_u"), Text("toggle_case")),
-    (Text("alt_shift_up_down"), Text("move_line")),
+/// The shortcuts the keymap does not change (moving the caret and selecting, the bookmark
+/// numbers, the switcher, double Shift): Settings > Keymap lists them, read-only. The commands
+/// of the editor are actions of the keymap. (keys, action)
+const SHORTCUTS: [(Text, Text); 9] = [
     (Text("double_shift_ctrl_p"), Text("search_everywhere")),
-    (Text("ctrl_space"), Text("code_completion")),
-    (Text("shift_f6"), Text("rename")),
-    (Text("ctrl_click_ctrl_b"), Text("go_declaration_usages")),
-    (
-        Text("ctrl_shift_b_ctrl_alt"),
-        Text("type_declaration_implementations"),
-    ),
-    (Text("alt_f7"), Text("usages")),
-    (Text("ctrl_f12"), Text("file_structure")),
-    (Text("alt_enter"), Text("quick_actions_import")),
     (Text("ctrl_shift_m"), Text("matching_bracket_brace")),
-    (Text("ctrl_ctrl"), Text("collapse_expand_code")),
-    (
-        Text("ctrl_shift_ctrl_shift"),
-        Text("collapse_all_expand_all"),
-    ),
     (Text("f7_shift_f7"), Text("next_previous_difference")),
     (Text("esc"), Text("give_keyboard_back_ide_terminal")),
     (Text("ctrl_tab"), Text("switch_file")),
     (Text("ctrl_shift_1_9"), Text("numbered_bookmark")),
     (Text("ctrl_1_9"), Text("go_numbered_bookmark")),
-    (Text("alt_j"), Text("add_next_occurrence")),
-    (Text("ctrl_alt_shift_j"), Text("select_all_occurrences")),
     (Text("alt_shift_click"), Text("add_remove_caret")),
-    (Text("alt_shift_insert"), Text("column_selection")),
-    (Text("ctrl_shift_up_down"), Text("move_statement")),
-    (Text("ctrl_alt_t"), Text("surround_with")),
-    (Text("ctrl_p"), Text("parameter_info")),
-    (Text("ctrl_q"), Text("quick_documentation")),
-    (Text("ctrl_shift_i"), Text("quick_definition")),
-    (Text("ctrl_h_ctrl_alt"), Text("hierarchies")),
-    (Text("ctrl_alt_shift_t"), Text("refactor_this")),
-    (Text("ctrl_f6"), Text("change_signature")),
+    (Text("ctrl_click"), Text("go_declaration_usages")),
 ];
 
 /// What to select once a document is open.

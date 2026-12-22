@@ -203,6 +203,17 @@ pub enum BreakState {
     Verified,
     /// The adapter could not place it (no code on this line).
     Unverified,
+    /// Turned off by the user, kept with its settings: a hollow dot.
+    Disabled,
+    /// On, but every breakpoint is muted: a grey dot.
+    Muted,
+}
+
+impl BreakState {
+    /// Whether the program may stop there, and its line is tinted.
+    pub fn active(self) -> bool {
+        matches!(self, BreakState::Set | BreakState::Verified)
+    }
 }
 
 /// What a breakpoint does besides stopping, which its dot shows.

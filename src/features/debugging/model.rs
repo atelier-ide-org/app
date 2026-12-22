@@ -71,6 +71,10 @@ pub struct Breakpoint {
     /// The program does not stop: this message is written, `{expression}` replaced by its value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_message: Option<String>,
+    /// Kept, with its settings, but off: the adapter is not told of it, the program does not
+    /// stop there. Its dot is hollow.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
 }
 
 impl Breakpoint {

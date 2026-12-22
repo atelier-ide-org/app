@@ -7,8 +7,14 @@
 //! What the user changed is [`Overrides`], kept in the settings. Menus, tooltips and Find Action
 //! show [`shortcut`]: the binding in effect.
 //!
-//! The keys the editor handles itself (moving the caret, typing, Ctrl+W, Ctrl+Y…), the bookmark
-//! numbers (Ctrl+1…9), the switcher (Ctrl+Tab) and double Shift are not here: they stay fixed.
+//! The commands of the editor (Duplicate Line, Comment, Extend Selection, the carets, Go to
+//! Declaration…) are actions too (`editor.*`, `code.*`): the editor asks [`bound`] for them.
+//! Moving the caret and typing, the bookmark numbers (Ctrl+1…9), the switcher (Ctrl+Tab) and
+//! double Shift are not here: they stay fixed.
+//!
+//! A keymap ([`KEYMAPS`]) is the default bindings of [`ACTIONS`] with those of its table on top:
+//! IntelliJ for Windows and Linux (no table), IntelliJ for macOS, VS Code, Eclipse. The user
+//! changes each keymap on its own: what they changed in the others is kept aside.
 
 use crate::i18n::Text;
 use crate::plugins::builtin::{Command, ToolWindow};
@@ -20,11 +26,19 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-/// The keymap the IDE starts from, and the only one so far.
+/// The keymap the IDE starts from: the bindings of [`ACTIONS`] as they are.
 pub const INTELLIJ_WINDOWS: &str = "intellij_windows";
+pub const INTELLIJ_MACOS: &str = "intellij_macos";
+pub const VSCODE: &str = "vscode";
+pub const ECLIPSE: &str = "eclipse";
 
 /// The keymaps the user can choose: their id and the key of their name.
-pub const KEYMAPS: [(&str, Text); 1] = [(INTELLIJ_WINDOWS, Text("intellij_windows"))];
+pub const KEYMAPS: [(&str, Text); 4] = [
+    (INTELLIJ_WINDOWS, Text("intellij_windows")),
+    (INTELLIJ_MACOS, Text("keymap.intellij_macos")),
+    (VSCODE, Text("keymap.vscode")),
+    (ECLIPSE, Text("keymap.eclipse")),
+];
 
 /// An action with a shortcut.
 pub struct Action {
@@ -110,6 +124,107 @@ pub const ACTIONS: &[Action] = &[
     ide("code.optimize_imports", "optimize_imports", "Ctrl+Alt+O"),
     ide("code.override_methods", "override_methods", "Ctrl+O"),
     ide("code.implement_methods", "implement_methods", "Ctrl+I"),
+    // The commands of the editor.
+    ide("editor.undo", "undo", "Ctrl+Z"),
+    ide("editor.redo", "redo", "Ctrl+Shift+Z"),
+    ide("editor.duplicate", "keymap.duplicate_line", "Ctrl+D"),
+    ide("editor.delete_line", "delete_line", "Ctrl+Y"),
+    ide("editor.join_lines", "join_lines", "Ctrl+Shift+J"),
+    ide("editor.toggle_case", "toggle_case", "Ctrl+Shift+U"),
+    ide("editor.comment", "keymap.comment_line", "Ctrl+/"),
+    ide(
+        "editor.extend_selection",
+        "keymap.extend_selection",
+        "Ctrl+W",
+    ),
+    ide(
+        "editor.shrink_selection",
+        "keymap.shrink_selection",
+        "Ctrl+Shift+W",
+    ),
+    ide("editor.move_line_up", "keymap.move_line_up", "Alt+Shift+Up"),
+    ide(
+        "editor.move_line_down",
+        "keymap.move_line_down",
+        "Alt+Shift+Down",
+    ),
+    ide(
+        "editor.move_statement_up",
+        "keymap.move_statement_up",
+        "Ctrl+Shift+Up",
+    ),
+    ide(
+        "editor.move_statement_down",
+        "keymap.move_statement_down",
+        "Ctrl+Shift+Down",
+    ),
+    ide("editor.add_next_occurrence", "add_next_occurrence", "Alt+J"),
+    ide(
+        "editor.unselect_occurrence",
+        "keymap.unselect_occurrence",
+        "Alt+Shift+J",
+    ),
+    ide(
+        "editor.select_all_occurrences",
+        "select_all_occurrences",
+        "Ctrl+Alt+Shift+J",
+    ),
+    ide(
+        "editor.column_selection",
+        "column_selection",
+        "Alt+Shift+Insert",
+    ),
+    ide("editor.collapse", "keymap.collapse", "Ctrl+-"),
+    ide("editor.expand", "keymap.expand", "Ctrl+=, Ctrl+Plus"),
+    ide("editor.collapse_all", "collapse_all", "Ctrl+Shift+-"),
+    ide("editor.expand_all", "keymap.expand_all", "Ctrl+Shift+="),
+    ide("editor.toggle_fold", "keymap.toggle_fold", "Ctrl+."),
+    ide("code.completion", "code_completion", "Ctrl+Space"),
+    ide(
+        "code.context_actions",
+        "keymap.context_actions",
+        "Alt+Enter",
+    ),
+    ide("code.rename", "rename", "Shift+F6"),
+    ide("code.declaration", "keymap.go_to_declaration", "Ctrl+B"),
+    ide(
+        "code.type_declaration",
+        "keymap.go_to_type_declaration",
+        "Ctrl+Shift+B",
+    ),
+    ide(
+        "code.implementation",
+        "keymap.go_to_implementation",
+        "Ctrl+Alt+B",
+    ),
+    ide("code.usages", "keymap.find_usages", "Alt+F7"),
+    ide("code.file_structure", "file_structure", "Ctrl+F12"),
+    ide("code.next_problem", "keymap.next_problem", "F2"),
+    ide(
+        "code.previous_problem",
+        "keymap.previous_problem",
+        "Shift+F2",
+    ),
+    ide("code.parameter_info", "parameter_info", "Ctrl+P"),
+    ide("code.quick_documentation", "quick_documentation", "Ctrl+Q"),
+    ide("code.quick_definition", "quick_definition", "Ctrl+Shift+I"),
+    ide("code.type_hierarchy", "keymap.type_hierarchy", "Ctrl+H"),
+    ide("code.call_hierarchy", "keymap.call_hierarchy", "Ctrl+Alt+H"),
+    ide("code.surround_with", "surround_with", "Ctrl+Alt+T"),
+    ide("code.refactor_this", "refactor_this", "Ctrl+Alt+Shift+T"),
+    ide("code.change_signature", "change_signature", "Ctrl+F6"),
+    ide(
+        "code.extract_variable",
+        "keymap.extract_variable",
+        "Ctrl+Alt+V",
+    ),
+    ide(
+        "code.extract_constant",
+        "keymap.extract_constant",
+        "Ctrl+Alt+C",
+    ),
+    ide("code.extract_method", "keymap.extract_method", "Ctrl+Alt+M"),
+    ide("code.inline", "keymap.inline_variable", "Ctrl+Alt+N"),
     // View > Appearance: no shortcut in IntelliJ either.
     ide(
         "view.presentation_mode",
@@ -239,6 +354,9 @@ const TOOL_ACTIONS: [(&str, &str); 1] = [("search.results", "find.in_files")];
 pub struct Combo {
     /// Ctrl, or Cmd on macOS.
     pub ctrl: bool,
+    /// The other one: Ctrl on macOS (the keymap of IntelliJ for macOS has both), the Windows
+    /// or Super key elsewhere, which egui does not tell: never pressed there.
+    pub meta: bool,
     pub alt: bool,
     pub shift: bool,
     pub key: Key,
@@ -252,6 +370,7 @@ impl Combo {
         let key = parts.pop().filter(|k| !k.is_empty())?;
         let mut combo = Combo {
             ctrl: false,
+            meta: false,
             alt: false,
             shift: false,
             key: key_from_name(key)?,
@@ -259,6 +378,7 @@ impl Combo {
         for part in parts {
             match part.to_ascii_lowercase().as_str() {
                 "ctrl" | "control" | "cmd" | "command" => combo.ctrl = true,
+                "meta" | "super" | "win" => combo.meta = true,
                 "alt" | "option" => combo.alt = true,
                 "shift" | "maj" => combo.shift = true,
                 _ => return None,
@@ -280,8 +400,15 @@ impl Combo {
                 | Key::SuperLeft
                 | Key::SuperRight
         );
+        // On macOS Cmd is the Ctrl of the keymaps, and Ctrl the other one.
+        let (ctrl, meta) = if cfg!(target_os = "macos") {
+            (modifiers.command || modifiers.mac_cmd, modifiers.ctrl)
+        } else {
+            (modifiers.ctrl || modifiers.command, false)
+        };
         (!modifier).then_some(Combo {
-            ctrl: modifiers.ctrl || modifiers.command,
+            ctrl,
+            meta,
             alt: modifiers.alt,
             shift: modifiers.shift,
             key,
@@ -293,6 +420,9 @@ impl Combo {
         if self.ctrl {
             modifiers |= Modifiers::COMMAND;
         }
+        if self.meta && cfg!(target_os = "macos") {
+            modifiers |= Modifiers::CTRL;
+        }
         if self.alt {
             modifiers |= Modifiers::ALT;
         }
@@ -302,9 +432,21 @@ impl Combo {
         modifiers
     }
 
-    /// In the language of the interface: `Ctrl+Maj+F` in French.
+    /// In the language of the interface: `Ctrl+Maj+F` in French; on macOS, Cmd for Ctrl and
+    /// Ctrl for Meta.
     pub fn display(self) -> String {
-        crate::i18n::shortcut(&self.to_string())
+        let text = self.to_string();
+        if !cfg!(target_os = "macos") {
+            return crate::i18n::shortcut(&text);
+        }
+        let mac: Vec<&str> = (text.split('+'))
+            .map(|part| match part {
+                "Ctrl" => "Cmd",
+                "Meta" => "Ctrl",
+                other => other,
+            })
+            .collect();
+        crate::i18n::shortcut(&mac.join("+"))
     }
 }
 
@@ -313,6 +455,7 @@ impl std::fmt::Display for Combo {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for (on, name) in [
             (self.ctrl, "Ctrl"),
+            (self.meta, "Meta"),
             (self.alt, "Alt"),
             (self.shift, "Shift"),
         ] {
@@ -359,6 +502,9 @@ pub struct Overrides {
     /// The bindings of the actions the user changed, by the id of the action, with the English
     /// names of the keys. An empty list: the action has no shortcut.
     pub bindings: BTreeMap<String, Vec<String>>,
+    /// What the user changed in the other keymaps, by keymap: it comes back with them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub others: BTreeMap<String, BTreeMap<String, Vec<String>>>,
 }
 
 impl Overrides {
@@ -369,6 +515,23 @@ impl Overrides {
         } else {
             &self.keymap
         }
+    }
+
+    /// Uses another keymap: what was changed in this one is kept aside, what was changed in
+    /// that one comes back.
+    pub fn choose(&mut self, keymap: &str) {
+        if keymap == self.keymap() {
+            return;
+        }
+        let mine = std::mem::take(&mut self.bindings);
+        if !mine.is_empty() {
+            self.others.insert(self.keymap().to_string(), mine);
+        }
+        self.bindings = self.others.remove(keymap).unwrap_or_default();
+        self.keymap = match keymap {
+            INTELLIJ_WINDOWS => String::new(),
+            other => other.to_string(),
+        };
     }
 
     /// The bindings of an action whose default ones are `default`.
@@ -442,13 +605,12 @@ pub fn conflicts<'a>(
 
 /// Takes the presses of `combo` out of `events`, its modifiers exactly: F8 is not Shift+F8.
 pub fn consume(events: &mut Vec<Event>, combo: Combo) -> bool {
-    let wanted = combo.modifiers();
     let before = events.len();
     events.retain(|event| {
         !matches!(
             event,
             Event::Key { key, pressed: true, modifiers, .. }
-                if *key == combo.key && modifiers.matches_exact(wanted)
+                if Combo::of(*key, *modifiers) == Some(combo)
         )
     });
     events.len() != before
@@ -501,8 +663,23 @@ pub fn tool_action(tool: &ToolWindow) -> String {
         .map_or_else(|| format!("window.{}", tool.id), |(_, a)| a.to_string())
 }
 
-/// The default bindings of an action.
+/// The default bindings of an action in the keymap in use.
+#[cfg(test)]
 pub fn default_keys(id: &str) -> &'static str {
+    let keymap = CURRENT
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .keymap()
+        .to_string();
+    default_in(&keymap, id)
+}
+
+/// The default bindings of an action in a keymap: those of its table, else those of
+/// [`ACTIONS`] or of the tool window.
+pub fn default_in(keymap: &str, id: &str) -> &'static str {
+    if let Some((_, keys)) = table(keymap).iter().find(|(action, _)| *action == id) {
+        return keys;
+    }
     if let Some(action) = ACTIONS.iter().find(|a| a.id == id) {
         return action.keys;
     }
@@ -514,11 +691,8 @@ pub fn default_keys(id: &str) -> &'static str {
 
 /// The bindings of an action in effect.
 pub fn bindings(id: &str) -> Vec<Combo> {
-    let default = default_keys(id);
-    CURRENT
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .effective(id, default)
+    let current = CURRENT.read().unwrap_or_else(|e| e.into_inner());
+    current.effective(id, default_in(current.keymap(), id))
 }
 
 /// Whether a key pressed with these modifiers is a binding of the action, for the keys a
@@ -602,29 +776,243 @@ pub fn command_label(plugin: &str, command: &Command) -> (String, String) {
     (label.to_string(), keys)
 }
 
-/// The actions Settings > Keymap lists: those of [`ACTIONS`], then the tool windows.
-pub fn entries() -> Vec<Entry> {
+/// The actions Settings > Keymap lists for a keymap, with its default bindings: those of
+/// [`ACTIONS`], then the tool windows.
+pub fn entries(keymap: &str) -> Vec<Entry> {
     let mut all: Vec<Entry> = ACTIONS
         .iter()
         .map(|a| Entry {
             id: a.id.to_string(),
             label: bare(a.label.get()).to_string(),
-            keys: a.keys,
+            keys: default_in(keymap, a.id),
         })
         .collect();
-    let tools = TOOLS.read().unwrap_or_else(|e| e.into_inner());
-    for tool in tools.iter() {
+    let tools: Vec<&ToolWindow> = TOOLS.read().unwrap_or_else(|e| e.into_inner()).clone();
+    for tool in tools {
         let id = tool_action(tool);
         if id.starts_with("window.") {
             all.push(Entry {
+                keys: default_in(keymap, &id),
                 id,
                 label: trf!("keymap.tool_window", name = tool.title.get()),
-                keys: tool.shortcut,
             });
         }
     }
     all
 }
+
+// ---- The other keymaps --------------------------------------------------------------------
+
+/// The bindings a keymap gives instead of those of [`ACTIONS`]: `(action, keys)`. An action it
+/// does not name keeps its binding; `""`: none.
+pub fn table(keymap: &str) -> &'static [(&'static str, &'static str)] {
+    match keymap {
+        INTELLIJ_MACOS => MACOS_TABLE,
+        VSCODE => VSCODE_TABLE,
+        ECLIPSE => ECLIPSE_TABLE,
+        _ => &[],
+    }
+}
+
+/// IntelliJ for macOS: Ctrl is Cmd there, Meta is Ctrl.
+const MACOS_TABLE: &[(&str, &str)] = &[
+    ("file.new", "Ctrl+N"),
+    ("file.close_tab", "Ctrl+W"),
+    ("file.settings", "Ctrl+Comma"),
+    ("file.project_structure", "Ctrl+;"),
+    ("find.replace", "Ctrl+R"),
+    ("find.next", "Ctrl+G"),
+    ("find.previous", "Ctrl+Shift+G"),
+    ("navigate.file", "Ctrl+Shift+O"),
+    ("navigate.symbol", "Ctrl+O"),
+    ("navigate.line", "Ctrl+L"),
+    ("navigate.back", "Ctrl+["),
+    ("navigate.forward", "Ctrl+]"),
+    ("bookmarks.toggle", "F3"),
+    ("bookmarks.show", "Ctrl+F3"),
+    ("code.optimize_imports", "Meta+Alt+O"),
+    ("code.override_methods", "Meta+O"),
+    ("code.implement_methods", "Meta+I"),
+    ("run.run", "Meta+R"),
+    ("run.test_at_caret", "Meta+Shift+R"),
+    ("debug.debug", "Meta+D"),
+    ("debug.attach", "Meta+Alt+F5"),
+    ("debug.resume", "Ctrl+Alt+R"),
+    ("editor.delete_line", "Ctrl+Backspace"),
+    ("editor.extend_selection", "Alt+Up"),
+    ("editor.shrink_selection", "Alt+Down"),
+    ("editor.add_next_occurrence", "Meta+G"),
+    ("editor.unselect_occurrence", "Meta+Shift+G"),
+    ("editor.select_all_occurrences", "Ctrl+Meta+G"),
+    ("editor.column_selection", "Ctrl+Shift+8"),
+    ("editor.join_lines", "Meta+Shift+J"),
+    ("code.completion", "Meta+Space"),
+    ("code.quick_documentation", "F1"),
+    ("code.quick_definition", "Alt+Space"),
+    ("code.type_hierarchy", "Meta+H"),
+    ("code.call_hierarchy", "Meta+Alt+H"),
+    ("code.refactor_this", "Meta+T"),
+];
+
+/// VS Code, as its keyboard shortcuts for Windows and Linux are.
+const VSCODE_TABLE: &[(&str, &str)] = &[
+    ("file.new", "Ctrl+N"),
+    ("file.open", "Ctrl+O"),
+    ("file.close_tab", "Ctrl+W, Ctrl+F4"),
+    ("file.settings", "Ctrl+Comma"),
+    ("file.project_structure", ""),
+    ("find.replace", "Ctrl+H"),
+    ("navigate.find_action", "Ctrl+Shift+P, F1"),
+    ("navigate.file", "Ctrl+P"),
+    ("navigate.symbol", "Ctrl+T"),
+    ("navigate.recent_files", "Ctrl+E"),
+    ("navigate.recent_locations", ""),
+    ("navigate.back", "Alt+Left"),
+    ("navigate.forward", "Alt+Right"),
+    ("bookmarks.toggle", "Ctrl+Alt+K"),
+    ("bookmarks.show", ""),
+    ("code.reformat", "Alt+Shift+F"),
+    ("code.reformat_file", ""),
+    ("code.optimize_imports", "Alt+Shift+O"),
+    ("code.override_methods", ""),
+    ("code.implement_methods", ""),
+    ("run.run", "Ctrl+F5"),
+    ("run.stop", "Shift+F5"),
+    ("run.rerun", "Ctrl+Shift+F5"),
+    ("run.test_at_caret", ""),
+    ("debug.debug", "F5"),
+    ("debug.toggle_breakpoint", "F9"),
+    ("debug.view_breakpoints", ""),
+    ("debug.attach", ""),
+    ("debug.step_over", "F10"),
+    ("debug.step_into", "F11"),
+    ("debug.step_out", "Shift+F11"),
+    // F5 starts the debugger, and goes on once it stopped.
+    ("debug.resume", "F5"),
+    ("git.commit", ""),
+    ("git.push", ""),
+    ("git.update", ""),
+    ("editor.redo", "Ctrl+Y, Ctrl+Shift+Z"),
+    ("editor.duplicate", "Alt+Shift+Down"),
+    ("editor.delete_line", "Ctrl+Shift+K"),
+    ("editor.join_lines", ""),
+    ("editor.toggle_case", ""),
+    ("editor.extend_selection", "Alt+Shift+Right"),
+    ("editor.shrink_selection", "Alt+Shift+Left"),
+    ("editor.move_line_up", "Alt+Up"),
+    ("editor.move_line_down", "Alt+Down"),
+    ("editor.move_statement_up", ""),
+    ("editor.move_statement_down", ""),
+    ("editor.add_next_occurrence", "Ctrl+D"),
+    ("editor.unselect_occurrence", "Ctrl+U"),
+    ("editor.select_all_occurrences", "Ctrl+Shift+L"),
+    ("editor.column_selection", ""),
+    ("editor.collapse", "Ctrl+Shift+["),
+    ("editor.expand", "Ctrl+Shift+]"),
+    ("editor.collapse_all", ""),
+    ("editor.expand_all", ""),
+    ("editor.toggle_fold", ""),
+    ("code.context_actions", "Ctrl+."),
+    ("code.rename", "F2"),
+    ("code.declaration", "F12"),
+    ("code.type_declaration", ""),
+    ("code.implementation", "Ctrl+F12"),
+    ("code.usages", "Shift+F12"),
+    ("code.file_structure", "Ctrl+Shift+O"),
+    ("code.next_problem", "F8"),
+    ("code.previous_problem", "Shift+F8"),
+    ("code.parameter_info", "Ctrl+Shift+Space"),
+    ("code.quick_documentation", ""),
+    ("code.quick_definition", "Alt+F12"),
+    ("code.type_hierarchy", ""),
+    ("code.call_hierarchy", "Alt+Shift+H"),
+    ("code.surround_with", ""),
+    ("code.refactor_this", "Ctrl+Shift+R"),
+    ("code.change_signature", ""),
+    ("code.extract_variable", ""),
+    ("code.extract_constant", ""),
+    ("code.extract_method", ""),
+    ("code.inline", ""),
+    ("window.project", "Ctrl+B, Ctrl+Shift+E"),
+    ("window.terminal", "Ctrl+`"),
+    ("window.problems.list", "Ctrl+Shift+M"),
+    ("window.git.commit", "Ctrl+Shift+G"),
+    ("window.debugging.debug", "Ctrl+Shift+D"),
+];
+
+/// Eclipse.
+const ECLIPSE_TABLE: &[(&str, &str)] = &[
+    ("file.new", "Ctrl+N"),
+    ("file.close_tab", "Ctrl+W, Ctrl+F4"),
+    ("find.replace", ""),
+    ("find.next", "Ctrl+K"),
+    ("find.previous", "Ctrl+Shift+K"),
+    ("find.in_files", "Ctrl+H"),
+    ("navigate.file", "Ctrl+Shift+R"),
+    ("navigate.symbol", "Ctrl+Shift+T"),
+    ("navigate.line", "Ctrl+L"),
+    ("navigate.recent_locations", ""),
+    ("navigate.back", "Alt+Left"),
+    ("navigate.forward", "Alt+Right"),
+    ("bookmarks.toggle", ""),
+    ("bookmarks.show", ""),
+    ("code.reformat", "Ctrl+Shift+F"),
+    ("code.reformat_file", ""),
+    ("code.optimize_imports", "Ctrl+Shift+O"),
+    ("code.override_methods", ""),
+    ("code.implement_methods", ""),
+    ("run.run", "Ctrl+F11"),
+    ("run.test_at_caret", ""),
+    ("debug.debug", "F11"),
+    ("debug.toggle_breakpoint", "Ctrl+Shift+B"),
+    ("debug.step_over", "F6"),
+    ("debug.step_into", "F5"),
+    ("debug.step_out", "F7"),
+    ("debug.resume", "F8"),
+    ("git.commit", ""),
+    ("git.push", ""),
+    ("git.update", ""),
+    ("editor.redo", "Ctrl+Y"),
+    ("editor.duplicate", "Ctrl+Alt+Down"),
+    ("editor.delete_line", "Ctrl+D"),
+    ("editor.join_lines", "Ctrl+Alt+J"),
+    ("editor.toggle_case", "Ctrl+Shift+Y"),
+    ("editor.extend_selection", "Alt+Shift+Up"),
+    ("editor.shrink_selection", "Alt+Shift+Down"),
+    ("editor.move_line_up", "Alt+Up"),
+    ("editor.move_line_down", "Alt+Down"),
+    ("editor.move_statement_up", ""),
+    ("editor.move_statement_down", ""),
+    ("editor.add_next_occurrence", ""),
+    ("editor.unselect_occurrence", ""),
+    ("editor.select_all_occurrences", ""),
+    ("editor.column_selection", "Alt+Shift+A"),
+    ("editor.collapse", "Ctrl+-"),
+    ("editor.expand", "Ctrl+Plus, Ctrl+="),
+    ("editor.collapse_all", "Ctrl+Shift+/"),
+    ("editor.expand_all", ""),
+    ("editor.toggle_fold", ""),
+    ("code.rename", "Alt+Shift+R"),
+    ("code.declaration", "F3"),
+    ("code.type_declaration", ""),
+    ("code.implementation", ""),
+    ("code.usages", "Ctrl+Shift+G"),
+    ("code.file_structure", "Ctrl+O"),
+    ("code.next_problem", "Ctrl+."),
+    ("code.previous_problem", "Ctrl+Comma"),
+    ("code.parameter_info", "Ctrl+Shift+Space"),
+    ("code.quick_documentation", "F2"),
+    ("code.quick_definition", ""),
+    ("code.type_hierarchy", "F4"),
+    ("code.call_hierarchy", "Ctrl+Alt+H"),
+    ("code.surround_with", "Alt+Shift+Z"),
+    ("code.refactor_this", "Alt+Shift+T"),
+    ("code.change_signature", "Alt+Shift+C"),
+    ("code.extract_variable", "Alt+Shift+L"),
+    ("code.extract_constant", ""),
+    ("code.extract_method", "Alt+Shift+M"),
+    ("code.inline", "Alt+Shift+I"),
+];
 
 #[cfg(test)]
 #[path = "../test/keymap/tests.rs"]

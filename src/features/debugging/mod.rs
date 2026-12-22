@@ -63,6 +63,8 @@ pub struct DebuggingPlugin {
     view: view::View,
     breakpoints_dialog: Option<BreakpointsDialog>,
     attach_dialog: Option<AttachDialog>,
+    /// The file and the line (0-based) of the caret, for the menu of the gutter.
+    caret: Option<(PathBuf, usize)>,
 }
 
 impl DebuggingPlugin {
@@ -136,7 +138,7 @@ impl DebuggingPlugin {
         self.session = Some(Session::start(
             title,
             prepare,
-            self.breakpoints.all().clone(),
+            self.told_all(),
             self.settings.chosen(),
             Arc::new(move || ctx.request_repaint()),
         ));
@@ -219,11 +221,49 @@ impl DebuggingPlugin {
         let Self {
             session,
             breakpoints,
+            settings,
             ..
         } = self;
+        let told = if settings.muted() {
+            Vec::new()
+        } else {
+            breakpoints.enabled(path)
+        };
         if let Some(session) = session.as_mut().filter(|s| *s.state() != State::Ended) {
-            session.set_breakpoints(path, breakpoints.get(path));
+            session.set_breakpoints(path, &told);
         }
+    }
+
+    /// The breakpoints the adapter is given when a session starts: those that are on, none
+    /// while they are muted.
+    fn told_all(&self) -> std::collections::HashMap<PathBuf, Vec<model::Breakpoint>> {
+        if self.settings.muted() {
+            return std::collections::HashMap::new();
+        }
+        self.breakpoints.all_enabled()
+    }
+
+    /// Mutes the breakpoints, or gives them back, and tells the program being debugged.
+    fn mute(&mut self, muted: bool) {
+        self.settings.set_muted(muted);
+        let paths: Vec<PathBuf> = self.breakpoints.all().keys().cloned().collect();
+        for path in paths {
+            self.tell(&path);
+        }
+    }
+
+    /// Turns the breakpoint of a line on or off, and tells the program being debugged.
+    fn enable(&mut self, path: &Path, line: usize, enabled: bool) {
+        let path = simplify(path);
+        if self.breakpoints.set_enabled(&path, line, enabled) {
+            self.tell(&path);
+        }
+    }
+
+    /// The breakpoint of the line of the caret, when there is one.
+    fn at_caret(&self) -> Option<(&PathBuf, &model::Breakpoint)> {
+        let (path, line) = self.caret.as_ref()?;
+        Some((path, self.breakpoints.at(path, *line)?))
     }
 
     /// The breakpoint at the caret is edited in the Breakpoints dialog; without one, the dialog
@@ -259,6 +299,8 @@ impl DebuggingPlugin {
                 }
             }
             Change::Show(path, line) => host.open_at(path, line, 0, 0),
+            Change::Enable(path, line, enabled) => self.enable(&path, line, enabled),
+            Change::Mute(muted) => self.mute(muted),
         }
     }
 
@@ -378,12 +420,20 @@ impl BuiltinPlugin for DebuggingPlugin {
             self.last = None;
             self.view.reset();
         }
+        self.caret = host
+            .editor_state()
+            .and_then(|s| Some((simplify(&s.path?), s.line.saturating_sub(1))));
         self.poll(host);
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
         // The keymap matches the modifiers exactly: F8 alone is not Shift+F8.
         let pressed = |id| crate::keymap::pressed(ctx, id);
+        // Resume first: a keymap may give it the key of Debug (F5 in VS Code's).
+        if self.is_stopped() && pressed("debug.resume") {
+            self.go(Session::resume);
+            return;
+        }
         if pressed("debug.debug") {
             self.debug(host);
         }
@@ -412,9 +462,6 @@ impl BuiltinPlugin for DebuggingPlugin {
         if pressed("debug.step_out") {
             self.go(Session::step_out);
         }
-        if pressed("debug.resume") {
-            self.go(Session::resume);
-        }
     }
 
     fn commands(&self) -> Vec<Command> {
@@ -431,6 +478,11 @@ impl BuiltinPlugin for DebuggingPlugin {
                 "debug.view_breakpoints",
             ),
             command("attach", "debugging.attach_to_process", "debug.attach"),
+            if self.settings.muted() {
+                command("mute_breakpoints", "debugging.unmute_breakpoints", "")
+            } else {
+                command("mute_breakpoints", "debugging.mute_breakpoints", "")
+            },
         ];
         if self.last.is_some() {
             all.push(command("rerun", "debugging.rerun", ""));
@@ -464,6 +516,13 @@ impl BuiltinPlugin for DebuggingPlugin {
             "toggle_breakpoint" => self.toggle_at_caret(host),
             "view_breakpoints" | "edit_breakpoint" => self.edit_at_caret(host),
             "attach" => self.attach_dialog = Some(AttachDialog::open(&self.ctx)),
+            "mute_breakpoints" => self.mute(!self.settings.muted()),
+            "enable_breakpoint" | "disable_breakpoint" => {
+                if let Some((path, breakpoint)) = self.at_caret() {
+                    let (path, line, on) = (path.clone(), breakpoint.line, breakpoint.disabled);
+                    self.enable(&path, line, on);
+                }
+            }
             _ => {}
         }
     }
@@ -481,6 +540,16 @@ impl BuiltinPlugin for DebuggingPlugin {
                 "debugging.edit_breakpoint",
                 "debug.view_breakpoints",
             ));
+        }
+        // The Enabled check of IntelliJ's popup: the breakpoint of the caret, on or off.
+        if let Some((at, breakpoint)) = self.at_caret()
+            && same_file(at, &simplify(path))
+        {
+            all.push(if breakpoint.disabled {
+                command("enable_breakpoint", "debugging.enable_breakpoint", "")
+            } else {
+                command("disable_breakpoint", "debugging.disable_breakpoint", "")
+            });
         }
         let file = Target {
             root: simplify(&self.root),
@@ -500,13 +569,20 @@ impl BuiltinPlugin for DebuggingPlugin {
             self.tell(path);
         }
         let session = self.session.as_ref().filter(|_| self.is_live());
+        let muted = self.settings.muted();
         (self.breakpoints.get(path).iter())
             .map(|breakpoint| BreakMark {
                 line: breakpoint.line,
-                state: match session.and_then(|s| s.verified(path, breakpoint.line)) {
-                    Some(true) => BreakState::Verified,
-                    Some(false) => BreakState::Unverified,
-                    None => BreakState::Set,
+                state: if breakpoint.disabled {
+                    BreakState::Disabled
+                } else if muted {
+                    BreakState::Muted
+                } else {
+                    match session.and_then(|s| s.verified(path, breakpoint.line)) {
+                        Some(true) => BreakState::Verified,
+                        Some(false) => BreakState::Unverified,
+                        None => BreakState::Set,
+                    }
                 },
                 kind: kind_of(breakpoint),
             })
@@ -550,7 +626,9 @@ impl BuiltinPlugin for DebuggingPlugin {
     fn tool_window(&mut self, _id: &str, ui: &mut egui::Ui, host: &mut dyn Host) {
         let again = self.last.is_some();
         let watches = self.settings.watches().to_vec();
+        self.view.muted = self.settings.muted();
         match self.view.show(ui, self.session.as_mut(), &watches, again) {
+            Some(view::Action::Mute(muted)) => self.mute(muted),
             Some(view::Action::Rerun) => self.rerun(host),
             Some(view::Action::Stop) => self.stop(),
             Some(view::Action::Resume) => self.go(Session::resume),

@@ -25,6 +25,10 @@ pub enum Change {
     Exception(String, String, bool),
     /// Opens the file of a breakpoint at its line.
     Show(PathBuf, usize),
+    /// A breakpoint of a file turned on or off.
+    Enable(PathBuf, usize, bool),
+    /// Mute Breakpoints turned on or off.
+    Mute(bool),
 }
 
 /// The fields of a breakpoint as they are typed.
@@ -54,6 +58,7 @@ impl Fields {
             condition: some(&self.condition),
             hit_condition: some(&self.hit_condition),
             log_message: if self.log { some(&self.message) } else { None },
+            disabled: false,
         }
     }
 }
@@ -120,9 +125,13 @@ impl BreakpointsDialog {
     /// The breakpoint shown, when its settings were changed.
     fn edited(&self, breakpoints: &Breakpoints) -> Option<Change> {
         let (path, line) = self.selected.clone()?;
-        let now = self.fields.breakpoint(line);
-        (breakpoints.at(&path, line).is_some_and(|b| *b != now))
-            .then_some(Change::Update(path, now))
+        let before = breakpoints.at(&path, line)?;
+        // Whether it is on is changed by its check, at once, not by the fields.
+        let now = Breakpoint {
+            disabled: before.disabled,
+            ..self.fields.breakpoint(line)
+        };
+        (*before != now).then_some(Change::Update(path, now))
     }
 
     /// Draws the dialog. `supports` tells whether the adapter of the session that runs has a
@@ -161,20 +170,42 @@ impl BreakpointsDialog {
                                 let on = self.selected.as_ref()
                                     == Some(&((*path).clone(), breakpoint.line));
                                 let (rect, response) = ui::row(ui, on);
+                                // The check of the row turns the breakpoint on or off.
+                                let mut enabled = !breakpoint.disabled;
+                                let check = egui::Rect::from_center_size(
+                                    pos2(rect.left() + 14.0, rect.center().y),
+                                    egui::vec2(16.0, 16.0),
+                                );
+                                if ui
+                                    .put(check, egui::Checkbox::without_text(&mut enabled))
+                                    .on_hover_text(tr!("debugging.enabled"))
+                                    .changed()
+                                {
+                                    changes.push(Change::Enable(
+                                        (*path).clone(),
+                                        breakpoint.line,
+                                        enabled,
+                                    ));
+                                }
                                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                                 let mut text = format!("{name}:{}", breakpoint.line + 1);
                                 let more = summary(breakpoint);
                                 if !more.is_empty() {
                                     text = format!("{text}  {more}");
                                 }
-                                let width = rect.width() - 16.0;
+                                let width = rect.width() - 40.0;
                                 let font = egui::FontId::proportional(12.5);
-                                let galley = ui::elided(ui, &text, font, t.text, width);
+                                let color = if breakpoint.disabled {
+                                    t.text_secondary
+                                } else {
+                                    t.text
+                                };
+                                let galley = ui::elided(ui, &text, font, color, width);
                                 let at = pos2(
-                                    rect.left() + 8.0,
+                                    rect.left() + 30.0,
                                     rect.center().y - galley.size().y / 2.0,
                                 );
-                                ui.painter().galley(at, galley, t.text);
+                                ui.painter().galley(at, galley, color);
                                 let response = response.on_hover_text(path.display().to_string());
                                 if response.clicked() {
                                     pick = Some(((*path).clone(), breakpoint.line));
@@ -182,6 +213,13 @@ impl BreakpointsDialog {
                                 if response.double_clicked() {
                                     changes.push(Change::Show((*path).clone(), breakpoint.line));
                                 }
+                            }
+                            ui.add_space(4.0);
+                            let mut muted = settings.muted();
+                            if ui::checkbox(ui, &mut muted, tr!("debugging.mute_breakpoints"))
+                                .clicked()
+                            {
+                                changes.push(Change::Mute(muted));
                             }
                             ui.add_space(10.0);
                             ui::section(ui, tr!("debugging.exception_breakpoints"));
@@ -214,7 +252,7 @@ impl BreakpointsDialog {
                 ui.separator();
                 ui.vertical(|ui| {
                     ui.set_width(390.0);
-                    self.editor(ui, supports, &mut changes);
+                    self.editor(ui, breakpoints, supports, &mut changes);
                 });
             });
             let (ok, cancel) = ui::dialog_buttons(ui, tr!("debugging.done"));
@@ -236,6 +274,7 @@ impl BreakpointsDialog {
     fn editor(
         &mut self,
         ui: &mut egui::Ui,
+        breakpoints: &Breakpoints,
         supports: Option<&dyn Fn(&str) -> bool>,
         changes: &mut Vec<Change>,
     ) {
@@ -255,6 +294,10 @@ impl BreakpointsDialog {
                 }
             });
         });
+        let mut enabled = breakpoints.at(&path, line).is_some_and(|b| !b.disabled);
+        if ui::checkbox(ui, &mut enabled, tr!("debugging.enabled")).clicked() {
+            changes.push(Change::Enable(path.clone(), line, enabled));
+        }
         ui.add_space(6.0);
         // What the adapter of the session does not take is said, not hidden: it is kept for
         // the adapters that do.

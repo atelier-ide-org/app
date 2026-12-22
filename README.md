@@ -21,14 +21,15 @@
 
 ## Features
 
-- **A clean, modern interface**: tool window rails, Search Everywhere, run widget and the IntelliJ (Windows) shortcuts, each of which you can change in Settings > Keymap. Interface in English and French.
+- **A clean, modern interface**: tool window rails, Search Everywhere, run widget and the shortcuts of IntelliJ (Windows/Linux or macOS), VS Code or Eclipse, chosen in Settings > Keymap, where each one, editor commands included, can be changed. Interface in English and French.
 - **View › Appearance** as in IntelliJ: full screen, distraction-free mode (the editor alone, its text in a centered column), Zen mode (both) and presentation mode (full screen, larger font, set in Settings › Appearance). Esc leaves a mode and puts the tool windows back.
 - **Themes**: Islands, Material and Cuboid, each in a dozen color schemes, light or dark with the system. A theme of your own is a JSON file: colors, components (buttons, tabs, menus, windows…), fonts and icons.
 - **Code intelligence** for JavaScript, TypeScript, Rust and Java: tree-sitter right away, then tsserver, rust-analyzer or jdtls (completion, navigation, rename, quick actions, reformat).
 - **Git**: commit window, log with branch graph, branch widget, diff, conflict resolution, blame.
 - **Tests**: run a test, a group or a file from the editor gutter, with the results as a tree (Cargo, Vitest, Jest, Node.js, Bun, pytest, Maven, Gradle).
 - **Coverage and profiler**: Run with Coverage for tests and run configurations (cargo-llvm-cov, Vitest, Jest, Node.js, Bun, c8, pytest-cov, coverage.py, JaCoCo), with green, yellow and red bars in the gutter and a Coverage window of files and folders; Profile a run configuration (Node.js `--cpu-prof`, py-spy, samply) and see a flame graph and the hot functions.
-- **Debugger**: breakpoints in the gutter, stepping, frames, variables and a console, through the Debug Adapter Protocol (codelldb for Rust, js-debug for Node.js, debugpy for Python, java-debug for Java).
+- **Debugger**: breakpoints in the gutter (turned off without being removed, or all muted at once), stepping, frames, variables and a console, through the Debug Adapter Protocol (codelldb for Rust, js-debug for Node.js, debugpy for Python, java-debug for Java).
+- **Project Structure** (Ctrl+Alt+Shift+S): the modules of Maven, Gradle, Cargo and npm builds, where the language level, the SDK, the dependencies and the source folders are changed in the build file itself, with a preview, and undone in the editor; the Gradle version catalog (`libs.versions.toml`) is read.
 - **Project tools**: terminal, run configurations, npm, Maven, Gradle, translations, Kubernetes, and viewers for Markdown, Mermaid, SVG, CSV and images.
 - **Docker**: containers, images, volumes and networks of the local daemon in a tool window and in Services (Alt+8): start, stop, logs, shell, inspect, run, pull and remove; Compose up and down, a service from the gutter of `compose.yaml`; Dockerfile coloring and image build. It drives the installed `docker` command.
 - **HTTP Client**: run the requests of `.http` and `.rest` files as in IntelliJ, from a green icon in the gutter or Ctrl+Enter, with `{{variables}}`, the environments of `http-client.env.json`, and the responses (status, time, headers, JSON indented) kept in a window with their history.

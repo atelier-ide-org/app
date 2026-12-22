@@ -132,7 +132,13 @@ fn the_commands_are_those_of_the_state() {
     let mut plugin = DebuggingPlugin::default();
     assert_eq!(
         ids(&plugin.commands()),
-        ["debug", "toggle_breakpoint", "view_breakpoints", "attach"]
+        [
+            "debug",
+            "toggle_breakpoint",
+            "view_breakpoints",
+            "attach",
+            "mute_breakpoints"
+        ]
     );
     assert!(plugin.commands()[0].label.ends_with("F9"));
     assert!(!plugin.is_live() && !plugin.is_stopped());
@@ -180,4 +186,37 @@ fn the_breakpoints_are_those_of_the_document() {
     assert_eq!(plugin.breakpoints(path, &longer), [set(2)]);
     // No program is stopped anywhere.
     assert_eq!(plugin.execution_line(path), None);
+}
+
+#[test]
+fn a_breakpoint_is_turned_off_from_the_gutter_and_all_are_muted() {
+    let path = Path::new("/p/a.rs");
+    let text = "fn a() {}\nfn b() {}\n";
+    let mut plugin = DebuggingPlugin::default();
+    let mut host = FakeHost {
+        editor: Some((path.to_path_buf(), 2)),
+        ..FakeHost::default()
+    };
+    plugin.toggle_breakpoint(path, 1, &mut host);
+    plugin.caret = Some((path.to_path_buf(), 1));
+    let mark = |state| BreakMark {
+        line: 1,
+        state,
+        kind: BreakKind::Line,
+    };
+    // The menu of the gutter offers to turn off the breakpoint of the caret.
+    assert!(ids(&plugin.gutter_commands(path)).contains(&"disable_breakpoint"));
+    plugin.run_command("disable_breakpoint", &mut host);
+    assert_eq!(plugin.breakpoints(path, text), [mark(BreakState::Disabled)]);
+    assert!(ids(&plugin.gutter_commands(path)).contains(&"enable_breakpoint"));
+    assert!(plugin.told_all().is_empty());
+    plugin.run_command("enable_breakpoint", &mut host);
+    assert_eq!(plugin.breakpoints(path, text), [mark(BreakState::Set)]);
+    assert_eq!(plugin.told_all().len(), 1);
+    // Muted, none is told, and each keeps whether it is on.
+    plugin.run_command("mute_breakpoints", &mut host);
+    assert_eq!(plugin.breakpoints(path, text), [mark(BreakState::Muted)]);
+    assert!(plugin.told_all().is_empty());
+    plugin.run_command("mute_breakpoints", &mut host);
+    assert_eq!(plugin.breakpoints(path, text), [mark(BreakState::Set)]);
 }

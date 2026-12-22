@@ -74,3 +74,16 @@ fn the_settings_are_kept_for_their_project() {
     assert!(Settings::load(&base, Path::new("/q")).watches().is_empty());
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn muting_the_breakpoints_is_kept() {
+    let base = folder("muted");
+    let root = Path::new("/p");
+    let mut settings = Settings::load(&base, root);
+    assert!(!settings.muted());
+    settings.set_muted(true);
+    assert!(Settings::load(&base, root).muted());
+    settings.set_muted(false);
+    assert!(!Settings::load(&base, root).muted());
+    let _ = fs::remove_dir_all(&base);
+}
