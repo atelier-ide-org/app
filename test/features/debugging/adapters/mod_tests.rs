@@ -49,6 +49,8 @@ fn the_configurations_that_can_be_debugged() {
         "python app.py",
         "python3 -m http.server",
         "uv run app.py",
+        "dotnet run",
+        "dotnet run --project src/App/App.csproj -- a",
     ] {
         let powershell = command.starts_with('&') || command.starts_with("Set-");
         if powershell == cfg!(windows) || !command.contains('\'') {
@@ -69,6 +71,8 @@ fn the_configurations_that_cannot() {
         "docker compose up",
         "cargo build && cargo run",
         "cargo run \"",
+        "dotnet build",
+        "dotnet test",
     ] {
         assert!(!supports(&config(command)), "{command}");
     }
@@ -84,10 +88,14 @@ fn the_files_that_can_be_debugged() {
         "app.ts",
         "app.MTS",
         "app.py",
+        "main.c",
+        "src/app.cpp",
+        "Program.cs",
+        "Main.kt",
     ] {
         assert!(supports(&file(name)), "{name}");
     }
-    for name in ["notes.txt", "style.css", "Makefile"] {
+    for name in ["notes.txt", "style.css", "Makefile", "app.h"] {
         assert!(!supports(&file(name)), "{name}");
     }
     let nothing = Target {

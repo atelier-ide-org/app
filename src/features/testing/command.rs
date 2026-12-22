@@ -80,6 +80,9 @@ pub struct Plan {
     pub only: Option<PathBuf>,
     /// The coverage report the run writes, when run with coverage.
     pub coverage: Option<crate::features::coverage::Spec>,
+    /// What runs first in the same folder, each once the one before went well: the build of a
+    /// project of C or C++.
+    pub before: Vec<(String, Vec<String>)>,
 }
 
 impl Plan {
@@ -96,6 +99,7 @@ impl Plan {
             },
             only: None,
             coverage: None,
+            before: Vec::new(),
         }
     }
 
@@ -181,6 +185,7 @@ fn for_file(request: &Request, file: &Path) -> Result<Plan, String> {
         "java" | "kt" | "kts" => java(request, file),
         "go" => go(request, file),
         "cs" | "csproj" => dotnet(request, Some(file)),
+        "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => cpp(request, file),
         _ => Err(tr!("testing.no_runner").into()),
     }
 }
@@ -208,6 +213,8 @@ fn whole_project(request: &Request) -> Result<Plan, String> {
         || !crate::languages::csharp::projects(root).is_empty()
     {
         dotnet(request, None)
+    } else if crate::languages::cpp::build::enables_testing(root, &root.join("CMakeLists.txt")) {
+        cpp(request, &root.join("CMakeLists.txt"))
     } else if root.join("tests").is_dir() {
         python(request, None)
     } else {
@@ -986,6 +993,148 @@ pub fn csharp_source(class: &str, root: &Path) -> Option<PathBuf> {
         }
     }
     None
+}
+
+// ---- C and C++ ---------------------------------------------------------------------------
+
+/// The suites of GoogleTest a file declares, in their order.
+pub fn gtest_suites(text: &str) -> Vec<String> {
+    let mut suites: Vec<String> = Vec::new();
+    for (suite, _, _) in text.lines().filter_map(super::targets::gtest_test) {
+        if !suites.contains(&suite) {
+            suites.push(suite);
+        }
+    }
+    suites
+}
+
+/// A name in a regular expression of CTest.
+fn ctest_escape(name: &str) -> String {
+    name.chars()
+        .map(|c| match c.is_alphanumeric() || c == '_' {
+            true => c.to_string(),
+            false => format!("\\{c}"),
+        })
+        .collect()
+}
+
+/// The expression of `ctest -R` for the picks, by the names `gtest_discover_tests` gives
+/// (`Suite.Name`); `suites` reads the suites of a file. None: all the tests.
+pub fn ctest_filter(picks: &[&Pick], suites: &dyn Fn(&Path) -> Vec<String>) -> Option<String> {
+    let mut parts = Vec::new();
+    for pick in picks {
+        if let Some(id) = &pick.id {
+            parts.push(format!("^{}$", ctest_escape(id)));
+            continue;
+        }
+        match pick.path.as_slice() {
+            [] => {
+                let found = suites(&pick.file);
+                if found.is_empty() {
+                    return None;
+                }
+                parts.extend(found.iter().map(|s| format!("^{}\\.", ctest_escape(s))));
+            }
+            [suite] => parts.push(format!("^{}\\.", ctest_escape(suite))),
+            // A parameterized test is `Prefix/Suite.Name/0`.
+            [suite, name, ..] if pick.many => parts.push(format!(
+                "{}\\.{}(/|$)",
+                ctest_escape(suite),
+                ctest_escape(name)
+            )),
+            [suite, name, ..] => parts.push(format!(
+                "^{}\\.{}$",
+                ctest_escape(suite),
+                ctest_escape(name)
+            )),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("|"))
+}
+
+/// The `--gtest_filter` of the picks; None: all the tests of the program.
+pub fn gtest_filter(picks: &[&Pick], suites: &dyn Fn(&Path) -> Vec<String>) -> Option<String> {
+    let mut parts = Vec::new();
+    for pick in picks {
+        if let Some(id) = &pick.id {
+            parts.push(id.clone());
+            continue;
+        }
+        match pick.path.as_slice() {
+            [] => {
+                let found = suites(&pick.file);
+                if found.is_empty() {
+                    return None;
+                }
+                parts.extend(found.iter().map(|s| format!("{s}.*")));
+            }
+            [suite] => parts.push(format!("{suite}.*")),
+            [suite, name, ..] if pick.many => parts.push(format!("*{suite}.{name}*")),
+            [suite, name, ..] => parts.push(format!("{suite}.{name}")),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(":"))
+}
+
+/// The tests of a CMake project: CTest when it has them (`enable_testing()`), else the program
+/// of GoogleTest that holds the file. Built first, in Debug.
+fn cpp(request: &Request, file: &Path) -> Result<Plan, String> {
+    use crate::languages::cpp::build::{self, System};
+    let root = &request.root;
+    let System::CMake { source, build } = build::system_of(file, root) else {
+        return Err(tr!("testing.no_runner").into());
+    };
+    let picks: Vec<&Pick> = request.picks.iter().collect();
+    let suites = |f: &Path| gtest_suites(&std::fs::read_to_string(f).unwrap_or_default());
+    build::query_targets(&build);
+    let mut steps = build::cmake_steps(&source, &build);
+    let (name, report) = report_file(root, "xml");
+    if build::enables_testing(&source, file) {
+        let mut args = vec!["--test-dir".to_string(), relative(&build, &source)];
+        args.extend(words(&[
+            "-C",
+            "Debug",
+            "--output-on-failure",
+            "--output-junit",
+        ]));
+        args.push(name);
+        if let Some(filter) = ctest_filter(&picks, &suites) {
+            args.push("-R".into());
+            args.push(filter);
+        }
+        let mut plan = Plan::new("ctest", args, &source, root);
+        plan.before = steps.into_iter().map(|s| (s.program, s.args)).collect();
+        plan.report = Report::Junit(report, Flavor::Ctest);
+        return Ok(plan);
+    }
+    if suites(file).is_empty() {
+        return Err(tr!("testing.no_runner").into());
+    }
+    // The program of the tests is known once the project is configured.
+    if steps.len() > 1 {
+        let configure = steps.remove(0);
+        let output = build::quiet(&configure.program)
+            .args(&configure.args)
+            .current_dir(&configure.dir)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("{}: {e}", configure.program))?;
+        if !output.status.success() {
+            let said = String::from_utf8_lossy(&output.stderr);
+            let lines: Vec<&str> = said.lines().collect();
+            return Err(lines[lines.len().saturating_sub(12)..].join("\n"));
+        }
+    }
+    let program = build::cmake_program(&source, &build, file)
+        .ok_or_else(|| tr!("testing.no_test_program").to_string())?;
+    let mut args = vec![format!("--gtest_output=xml:{name}")];
+    if let Some(filter) = gtest_filter(&picks, &suites) {
+        args.push(format!("--gtest_filter={filter}"));
+    }
+    let mut plan = Plan::new(program.to_string_lossy(), args, &source, root);
+    plan.before = steps.into_iter().map(|s| (s.program, s.args)).collect();
+    plan.report = Report::Junit(report, Flavor::Gtest);
+    Ok(plan)
 }
 
 #[cfg(test)]

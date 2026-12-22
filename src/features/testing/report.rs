@@ -358,6 +358,10 @@ pub enum Flavor {
     Nested,
     /// Maven and Gradle: the name of the class.
     Java,
+    /// CTest: a name for each test, `Suite.Name` for those of GoogleTest.
+    Ctest,
+    /// A program of GoogleTest (`--gtest_output=xml`): the suite, then the test.
+    Gtest,
 }
 
 /// The cases of a JUnit report. `only` is the file of the run when there is one, for the
@@ -492,6 +496,25 @@ fn case(
             shown = vec![class.to_string(), name.clone()];
             names.push(name);
             path = names;
+        }
+        Flavor::Ctest => {
+            // `Suite.Name`, as `gtest_discover_tests` names the tests of GoogleTest.
+            let names: Vec<String> = match name.split_once('.') {
+                Some((suite, test)) if !suite.contains('/') && !test.contains(['/', '.']) => {
+                    vec![suite.to_string(), test.to_string()]
+                }
+                _ => vec![name.clone()],
+            };
+            id = name;
+            shown = names.clone();
+            path = names;
+        }
+        Flavor::Gtest => {
+            // GoogleTest counts from 1.
+            line = line.map(|l| l.saturating_sub(1));
+            id = format!("{class}.{name}");
+            shown = vec![class.to_string(), name.clone()];
+            path = vec![class.to_string(), name];
         }
     }
     Case {

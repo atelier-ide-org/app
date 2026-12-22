@@ -388,3 +388,55 @@ fn dotnet_writes_a_trx_report() {
     assert_eq!(cases[2].path, ["Outer", "Inner", "Skipped"]);
     assert!(cases[1].message.contains("line 12"));
 }
+
+#[test]
+fn ctest_names_the_tests_of_googletest_by_their_suite() {
+    let report = r#"<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="host" tests="3" failures="1" disabled="0" skipped="0" hostname="" time="0" timestamp="2026-01-01T00:00:00">
+  <testcase name="Math.Adds" classname="Math.Adds" time="0.01" status="run">
+    <system-out>[ OK ] Math.Adds</system-out>
+  </testcase>
+  <testcase name="Math.Breaks" classname="Math.Breaks" time="0.02" status="fail">
+    <failure message="Failed"/>
+    <system-out>expected 3</system-out>
+  </testcase>
+  <testcase name="smoke" classname="smoke" time="0" status="run"/>
+</testsuite>"#;
+    let file = places().dir.join("math_test.cpp");
+    let cases = junit(report, Flavor::Ctest, &places(), Some(&file)).expect("report");
+    assert_eq!(
+        brief(&cases),
+        vec![
+            one("Math > Adds", Status::Passed, "[ OK ] Math.Adds"),
+            one("Math > Breaks", Status::Failed, "Failed"),
+            one("smoke", Status::Passed, ""),
+        ]
+    );
+    assert_eq!(cases[1].path, ["Math", "Breaks"]);
+    assert_eq!(cases[1].id, "Math.Breaks");
+    assert_eq!(cases[0].file.as_deref(), Some(file.as_path()));
+}
+
+#[test]
+fn googletest_writes_the_file_and_the_line() {
+    let report = r#"<testsuites tests="2" failures="1" name="AllTests">
+  <testsuite name="Math" tests="2">
+    <testcase name="Adds" file="src/math_test.cpp" line="3" status="run" result="completed" time="0" classname="Math"/>
+    <testcase name="Breaks" file="src/math_test.cpp" line="7" status="run" result="completed" time="0.001" classname="Math">
+      <failure message="src/math_test.cpp:8&#x0A;Expected equality" type=""><![CDATA[src/math_test.cpp:8
+Expected equality]]></failure>
+    </testcase>
+  </testsuite>
+</testsuites>"#;
+    let cases = junit(report, Flavor::Gtest, &places(), None).expect("report");
+    assert_eq!(
+        brief(&cases),
+        vec![
+            one("Math > Adds", Status::Passed, ""),
+            one("Math > Breaks", Status::Failed, "src/math_test.cpp:8"),
+        ]
+    );
+    assert_eq!(cases[1].id, "Math.Breaks");
+    assert_eq!(cases[1].line, Some(6));
+    assert_eq!(cases[1].file, Some(places().path("src/math_test.cpp")));
+}

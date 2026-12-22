@@ -1,8 +1,8 @@
 {
   "debugging.adapters.wsl": "Debugging is not available yet for a project opened through WSL.",
   "debugging.adapters.nothing": "Nothing to debug: open a file or choose a run configuration.",
-  "debugging.adapters.unsupported_file": "{file} cannot be debugged: Atelier debugs Rust, JavaScript, TypeScript, Python, Java and Go files.",
-  "debugging.adapters.unsupported_command": "“{command}” cannot be debugged. Atelier debugs: cargo run, cargo test, node file.js, npm run script (also pnpm, yarn, bun run, npx), tsx file.ts, python file.py, python -m module, go run, go test and a program built from C or C++ (./build/app).",
+  "debugging.adapters.unsupported_file": "{file} cannot be debugged: Atelier debugs Rust, JavaScript, TypeScript, Python, Java, Kotlin, Go, C, C++ and C# files.",
+  "debugging.adapters.unsupported_command": "“{command}” cannot be debugged. Atelier debugs: cargo run, cargo test, node file.js, npm run script (also pnpm, yarn, bun run, npx), tsx file.ts, python file.py, python -m module, go run, go test, dotnet run and a program built from C or C++ (./build/app).",
   "debugging.adapters.open_quote": "The command has a quote that is not closed.",
   "debugging.adapters.shell": "The command uses “{word}”, which only a shell understands: Atelier debugs a single program.",
   "debugging.adapters.unsupported_system": "{name} has no version for this system.",
@@ -29,5 +29,13 @@
   "debugging.adapters.no_inspector": "Node.js process {pid} could not open its inspector: {error}",
   "debugging.adapters.no_go": "Go was not found: install it from https://go.dev/dl.",
   "debugging.adapters.no_delve": "Delve was not found: install it with go install github.com/go-delve/delve/cmd/dlv@latest.",
-  "debugging.adapters.installing_delve": "Installing Delve…"
+  "debugging.adapters.installing_delve": "Installing Delve…",
+  "debugging.adapters.building_native": "Building: {command}",
+  "debugging.adapters.building_dotnet": "Building with dotnet…",
+  "debugging.adapters.no_dotnet": "dotnet was not found: install the .NET SDK (https://dot.net).",
+  "debugging.adapters.no_dotnet_project": "No .NET project (.csproj) holds this file.",
+  "debugging.adapters.dotnet_tests": "This project is not a program: Atelier debugs the projects that run (OutputType Exe, web), not the tests of .NET yet.",
+  "debugging.adapters.building_kotlin": "Building the Kotlin program…",
+  "debugging.adapters.no_class_path": "The build did not give the class path of the program.",
+  "debugging.adapters.no_kotlinc": "kotlinc was not found: install Kotlin (https://kotlinlang.org), or build the project with Gradle or Maven."
 }

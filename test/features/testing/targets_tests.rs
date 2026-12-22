@@ -269,3 +269,47 @@ class Program
         [one(2, Kind::Main, "Main", false)]
     );
 }
+
+#[test]
+fn c_and_cpp_have_their_main_and_their_googletest_tests() {
+    let program = "\
+#include <stdio.h>
+
+static int helper(void) { return 1; }
+
+int
+main(int argc, char **argv) {
+    return helper();
+}
+";
+    assert_eq!(
+        found("hello.c", program),
+        vec![one(4, Kind::Main, "main", false)]
+    );
+    let tests = "\
+#include <gtest/gtest.h>
+
+TEST(Math, Adds) {
+    EXPECT_EQ(2, 1 + 1);
+}
+
+  TEST_F(Fixture, Works) {}
+TEST_P(Params, Each) {}
+// TEST(Not, Code) in a comment.
+TESTING(No, Test) {}
+";
+    assert_eq!(
+        found("math_test.cpp", tests),
+        vec![
+            one(2, Kind::Test, "Math > Adds", false),
+            one(6, Kind::Test, "Fixture > Works", false),
+            one(7, Kind::Test, "Params > Each", true),
+        ]
+    );
+    assert_eq!(
+        gtest_test("TEST(A, b)"),
+        Some(("A".into(), "b".into(), false))
+    );
+    assert_eq!(gtest_test("TEST(A, b c)"), None);
+    assert_eq!(gtest_test("int main()"), None);
+}

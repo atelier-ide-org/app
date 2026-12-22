@@ -17,6 +17,7 @@
   "testing.no_js_runner": "No known test runner in package.json: Vitest, Jest, node:test or Bun",
   "testing.no_output": "This test has nothing to report",
   "testing.no_runner": "No known test runner in this project",
+  "testing.no_test_program": "The program of these tests is unknown: build the project with CMake once",
   "testing.no_tests": "No tests found",
   "testing.not_a_module": "{file} is not declared as a module in any target of the package: cargo does not compile it",
   "testing.not_installed": "The test runner is not installed: install the dependencies (npm install)",

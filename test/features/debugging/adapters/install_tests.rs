@@ -245,3 +245,25 @@ fn an_archive_without_the_program_is_an_error() {
     .expect_err("no program");
     assert!(error.contains("tool"), "{error}");
 }
+
+#[test]
+fn netcoredbg_has_an_archive_for_the_systems_samsung_builds() {
+    let windows = netcoredbg_archive("windows", "x86_64").expect("windows");
+    assert_eq!(
+        windows.url,
+        "https://github.com/Samsung/netcoredbg/releases/download/3.2.0-1092/netcoredbg-win64.zip"
+    );
+    assert!(windows.zip);
+    let linux = netcoredbg_archive("linux", "aarch64").expect("linux");
+    assert!(linux.url.ends_with("/netcoredbg-linux-arm64.tar.gz"));
+    assert!(!linux.zip);
+    assert!(netcoredbg_archive("macos", "aarch64").is_some());
+    assert_eq!(netcoredbg_archive("macos", "x86_64"), None);
+    let mut sums: Vec<&str> = NETCOREDBG_ASSETS.iter().map(|a| a.3).collect();
+    sums.sort_unstable();
+    sums.dedup();
+    assert_eq!(sums.len(), NETCOREDBG_ASSETS.len());
+    assert!(sums.iter().all(|s| s.len() == 64));
+    let program = netcoredbg_program(Path::new("home"));
+    assert!(program.starts_with(Path::new("home").join("netcoredbg")));
+}

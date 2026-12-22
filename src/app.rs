@@ -2154,6 +2154,10 @@ impl Ide {
             let language = doc.language.clone();
             return self.run_in_wsl(&language, wsl);
         }
+        if matches!(doc.language.as_str(), "c" | "cpp") {
+            let path = path.clone();
+            return crate::languages::cpp::run_program(&path, self);
+        }
         let path = path.to_string_lossy().into_owned();
         let command = match doc.language.as_str() {
             "rs" => plugins::shell_command("cargo", &["run".into()]),
