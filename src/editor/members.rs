@@ -4,23 +4,35 @@
 //! them in a dialog, the ones checked are written by jdtls where the caret is. In Rust and in
 //! TypeScript and JavaScript, the server only offers a code action that writes them all: it is
 //! applied at once, or chosen in a list when there are several (a class with two interfaces).
-//! See [`crate::languages::lsp::members`].
+//! See [`crate::languages::lsp::members`]. tsserver has no action that overrides methods: Ctrl+O
+//! in TypeScript and JavaScript reads the base classes itself, see
+//! [`crate::languages::javascript::overrides`].
 
 use super::{
     EditorState, Options,
     assist::{Choice, Chooser, Entry},
 };
 use crate::languages::{
-    Oneshot,
+    Location, Oneshot, TextEdit,
+    javascript::{
+        analysis::{Dialect, use_dialect},
+        navigate,
+        overrides::{self, ClassDecl, Member, StubStyle},
+    },
     lsp::{
         Client,
         extras::Refactoring,
+        from_position,
         members::{self, Members, Method},
     },
 };
 use eframe::egui::{self, Align2, Key, RichText, Ui, vec2};
 use serde_json::Value;
-use std::{sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 /// What is awaited before the methods are shown or written.
 pub(super) enum Start {
@@ -33,13 +45,42 @@ pub(super) enum Start {
     },
     /// The code actions of the server that write the methods.
     Actions(Members, Oneshot<Vec<Refactoring>>),
+    /// Override Methods in TypeScript and JavaScript: where the base class is declared.
+    Script(Box<ScriptStart>),
+}
+
+/// A class and its members, the bases of a class the closest first.
+type Level = (String, Vec<Member>);
+
+/// Override Methods in TypeScript and JavaScript, waiting for the language service to tell
+/// where the base class is declared.
+pub(super) struct ScriptStart {
+    text: String,
+    path: Option<PathBuf>,
+    language: String,
+    /// The `class` keyword of the subclass.
+    class_start: usize,
+    own: Vec<Member>,
+    chain: Vec<Level>,
+    style: StubStyle,
+    answer: Oneshot<Vec<Location>>,
+}
+
+/// Who writes the methods checked.
+enum Target {
+    /// jdtls, given back the `CodeActionParams` of the caret.
+    Java { client: Arc<Client>, context: Value },
+    /// The IDE, the stubs of these members (in the order of the list) into the class at the caret.
+    Script {
+        members: Vec<Member>,
+        style: StubStyle,
+    },
 }
 
 /// The methods of the supertypes, to check the ones to write.
 pub(super) struct Dialog {
     kind: Members,
-    client: Arc<Client>,
-    context: Value,
+    target: Target,
     methods: Vec<Method>,
     checked: Vec<bool>,
     adding: Option<Oneshot<Result<(), String>>>,
@@ -51,12 +92,11 @@ pub(super) struct Dialog {
 }
 
 impl Dialog {
-    fn new(kind: Members, client: Arc<Client>, context: Value, methods: Vec<Method>) -> Self {
+    fn new(kind: Members, target: Target, methods: Vec<Method>) -> Self {
         let checked = initial_checks(kind, methods.len());
         Self {
             kind,
-            client,
-            context,
+            target,
             methods,
             checked,
             adding: None,
@@ -104,6 +144,10 @@ impl EditorState {
 
     /// Ctrl+O or Ctrl+I: asks the language server.
     pub(super) fn members_start(&mut self, text: &str, opt: &Options, kind: Members) {
+        if kind == Members::Override && matches!(opt.language, "js" | "ts" | "jsx" | "tsx") {
+            self.script_overrides_start(text, opt);
+            return;
+        }
         let Some(assist) = &opt.assist else { return };
         let Some((client, uri)) = assist.service.lsp_target(&assist.doc) else {
             self.assist.message = Some(tr!("members_not_supported").into());
@@ -152,8 +196,11 @@ impl EditorState {
                         } else {
                             self.assist.popup = None;
                             self.assist.chooser = None;
-                            self.intel.members_dialog =
-                                Some(Box::new(Dialog::new(kind, client, context, methods)));
+                            self.intel.members_dialog = Some(Box::new(Dialog::new(
+                                kind,
+                                Target::Java { client, context },
+                                methods,
+                            )));
                         }
                     }
                     Some(Err(message)) => {
@@ -183,6 +230,13 @@ impl EditorState {
                             self.assist.chooser = Some(Chooser::new(title(kind), entries, true));
                         }
                     },
+                },
+                Start::Script(start) => match start.answer.take() {
+                    None => {
+                        self.intel.members_start = Some(Start::Script(start));
+                        wait();
+                    }
+                    Some(locations) => self.script_overrides_found(*start, &locations),
                 },
             }
         }
@@ -221,7 +275,7 @@ impl EditorState {
     }
 
     /// Draws the dialog. Takes the keyboard while it is open.
-    pub(super) fn members_paint(&mut self, ui: &Ui, opt: &Options) {
+    pub(super) fn members_paint(&mut self, ui: &Ui, text: &str, opt: &Options) {
         let Some(dialog) = &mut self.intel.members_dialog else {
             return;
         };
@@ -297,16 +351,243 @@ impl EditorState {
             if methods.is_empty() {
                 self.close_members_dialog(ui);
             } else {
-                dialog.error = None;
-                dialog.adding = Some(members::java_add(
-                    &dialog.client,
-                    dialog.context.clone(),
-                    &methods,
-                    title(dialog.kind).trim_end_matches('…'),
-                ));
+                match &dialog.target {
+                    Target::Java { client, context } => {
+                        dialog.error = None;
+                        dialog.adding = Some(members::java_add(
+                            client,
+                            context.clone(),
+                            &methods,
+                            title(dialog.kind).trim_end_matches('…'),
+                        ));
+                    }
+                    Target::Script { members, style } => {
+                        let picked: Vec<&Member> = members
+                            .iter()
+                            .zip(&dialog.checked)
+                            .filter(|(_, c)| **c)
+                            .map(|(m, _)| m)
+                            .collect();
+                        let edit = script_stubs(text, self.cursor, &picked, *style);
+                        self.assist.apply = edit.map(|e| vec![e]);
+                        self.close_members_dialog(ui);
+                    }
+                }
             }
         }
     }
+
+    /// Ctrl+O in TypeScript and JavaScript: the bases of the class at the caret, as the file and
+    /// its imports tell; the language service is asked where the base is when they do not.
+    fn script_overrides_start(&mut self, text: &str, opt: &Options) {
+        let Some(assist) = &opt.assist else { return };
+        let Some(class) = overrides::class_at(text, self.cursor) else {
+            self.assist.message = Some(nothing(Members::Override).into());
+            return;
+        };
+        if class.base.is_none() {
+            self.assist.message = Some(nothing(Members::Override).into());
+            return;
+        }
+        let path = assist.doc.path.clone();
+        let language = assist.doc.language.clone();
+        let typed = Dialect::of(path.as_deref(), &language).is_ts() || language == "tsx";
+        let style = StubStyle {
+            typed,
+            override_keyword: typed && no_implicit_override(path.as_deref()),
+        };
+        let own = overrides::members(text, &class);
+        let mut chain = Vec::new();
+        match follow(text, path.as_deref(), &language, &class, &mut chain) {
+            Some(at) if chain.is_empty() => {
+                self.intel.members_start = Some(Start::Script(Box::new(ScriptStart {
+                    answer: assist.service.definition(&assist.doc, text, at),
+                    text: text.to_string(),
+                    path,
+                    language,
+                    class_start: class.start,
+                    own,
+                    chain,
+                    style,
+                })));
+            }
+            _ => self.script_overrides_open(own, chain, style),
+        }
+    }
+
+    /// The language service told where the base class is declared.
+    fn script_overrides_found(&mut self, start: ScriptStart, locations: &[Location]) {
+        let ScriptStart {
+            text,
+            path,
+            language,
+            class_start,
+            own,
+            mut chain,
+            style,
+            ..
+        } = start;
+        for location in locations {
+            let (text, path) = match &location.path {
+                Some(file) => match read_source(file) {
+                    Some(source) => (source, Some(file.clone())),
+                    None => continue,
+                },
+                None => (text.clone(), path.clone()),
+            };
+            let offset = from_position(&text, location.line, location.column);
+            let Some(base) = overrides::class_at(&text, offset)
+                .filter(|c| location.path.is_some() || c.start != class_start)
+            else {
+                continue;
+            };
+            chain.push(level(&text, &base));
+            follow(&text, path.as_deref(), &language, &base, &mut chain);
+            break;
+        }
+        self.script_overrides_open(own, chain, style);
+    }
+
+    /// The dialog of the members of the bases the class may override.
+    fn script_overrides_open(&mut self, own: Vec<Member>, chain: Vec<Level>, style: StubStyle) {
+        if chain.is_empty() {
+            self.assist.message = Some(tr!("members_base_not_found").into());
+            return;
+        }
+        let found = overrides::overridable_members(&own, &chain);
+        if found.is_empty() {
+            self.assist.message = Some(nothing(Members::Override).into());
+            return;
+        }
+        let methods = found
+            .iter()
+            .map(|(class, m)| Method {
+                name: overrides::display_name(m),
+                parameters: overrides::param_list(m, style.typed),
+                declaring: class.clone(),
+                unimplemented: m.is_abstract,
+                raw: Value::Null,
+            })
+            .collect();
+        let target = Target::Script {
+            members: found.into_iter().map(|(_, m)| m).collect(),
+            style,
+        };
+        self.assist.popup = None;
+        self.assist.chooser = None;
+        self.intel.members_dialog = Some(Box::new(Dialog::new(Members::Override, target, methods)));
+    }
+}
+
+/// The bases a chain follows at most (a loop of imports ends there).
+const MAX_BASES: usize = 16;
+
+/// A source file the IDE reads to find a base class, not a huge one.
+fn read_source(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path)
+        .ok()
+        .filter(|t| t.len() <= 4_000_000)
+}
+
+fn level(text: &str, class: &ClassDecl) -> Level {
+    (
+        class.name.clone().unwrap_or_else(|| "class".into()),
+        overrides::members(text, class),
+    )
+}
+
+/// Follows the bases of `class` (in `text`, of the file `path`) as far as the files and their
+/// relative imports tell, adding them to `chain`. The base of `class` itself, when they do not
+/// tell where it is: where its name is written, to ask the language service.
+fn follow(
+    text: &str,
+    path: Option<&Path>,
+    language: &str,
+    class: &ClassDecl,
+    chain: &mut Vec<Level>,
+) -> Option<usize> {
+    let mut source = (text.to_string(), path.map(Path::to_path_buf));
+    let mut class = class.clone();
+    for depth in 0..MAX_BASES {
+        let (name, at) = class.base.clone()?;
+        let (text, path) = &source;
+        if let Some(base) = overrides::find_class(text, &name).filter(|b| b.start != class.start) {
+            chain.push(level(text, &base));
+            class = base;
+            continue;
+        }
+        let found = {
+            let _dialect = use_dialect(Dialect::of(path.as_deref(), language));
+            navigate::definition(text, at, path.as_deref())
+        };
+        let elsewhere = found.into_iter().find_map(|l| {
+            let file = l.path.clone()?;
+            let source = read_source(&file)?;
+            let base = overrides::class_at(&source, from_position(&source, l.line, l.column))?;
+            Some((source, file, base))
+        });
+        match elsewhere {
+            Some((text, file, base)) => {
+                chain.push(level(&text, &base));
+                source = (text, Some(file));
+                class = base;
+            }
+            None => return (depth == 0).then_some(at),
+        }
+    }
+    None
+}
+
+/// The stubs of `picked` written in the class at the caret.
+fn script_stubs(
+    text: &str,
+    cursor: usize,
+    picked: &[&Member],
+    style: StubStyle,
+) -> Option<TextEdit> {
+    let class = overrides::class_at(text, cursor)?;
+    let own = overrides::members(text, &class);
+    let unit = overrides::indent_unit(text);
+    let stubs: Vec<Vec<String>> = picked
+        .iter()
+        .map(|m| overrides::stub(m, style, &unit))
+        .collect();
+    let (range, new_text) = overrides::insertion(text, &class, &own, cursor, &stubs, &unit);
+    Some(TextEdit { range, new_text })
+}
+
+/// Whether the closest `tsconfig.json` above the file, or one it extends, sets
+/// `noImplicitOverride`: then `override` is written.
+fn no_implicit_override(path: Option<&Path>) -> bool {
+    let Some(dir) = path.and_then(Path::parent) else {
+        return false;
+    };
+    dir.ancestors()
+        .map(|d| d.join("tsconfig.json"))
+        .find(|p| p.is_file())
+        .and_then(|config| config_flag(&config, 0))
+        .unwrap_or(false)
+}
+
+fn config_flag(config: &Path, depth: usize) -> Option<bool> {
+    let text = std::fs::read_to_string(config).ok()?;
+    let (flag, extends) = overrides::tsconfig_settings(&text);
+    if flag.is_some() || depth >= 5 {
+        return flag;
+    }
+    let dir = config.parent()?;
+    extends
+        .iter()
+        .rev()
+        .filter(|e| e.starts_with('.'))
+        .find_map(|e| {
+            let name = if e.ends_with(".json") {
+                e.clone()
+            } else {
+                format!("{e}.json")
+            };
+            config_flag(&dir.join(name), depth + 1)
+        })
 }
 
 #[cfg(test)]
