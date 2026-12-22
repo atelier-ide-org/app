@@ -1,5 +1,6 @@
 //! The Git built-in plugin: state, background work and the operations behind the views.
 
+mod ai_message;
 mod changelists;
 mod hunks;
 mod rebase;
@@ -326,6 +327,8 @@ pub struct GitPlugin {
     rebase: Option<rebase::Editor>,
     /// The Cherry-Pick Selected Changes dialog.
     picker: Option<rebase::Picker>,
+    /// The commit message being written by the AI assistant, and the message it replaces.
+    ai_message: Option<(crate::features::ai::chat::commit::Generation, String)>,
 }
 
 impl Default for GitPlugin {
@@ -396,6 +399,7 @@ impl Default for GitPlugin {
             github: Default::default(),
             rebase: None,
             picker: None,
+            ai_message: None,
         }
     }
 }

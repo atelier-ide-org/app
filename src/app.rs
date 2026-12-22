@@ -8668,6 +8668,25 @@ impl Host for Ide {
             doc.view.replace_range(&mut doc.text, range, text);
         }
     }
+    fn active_text(&self) -> Option<(String, std::ops::Range<usize>)> {
+        let doc = self
+            .documents
+            .get(self.active)
+            .filter(|d| d.diff.is_none())?;
+        Some((doc.text.clone(), doc.view.selection()))
+    }
+    fn find_files(&mut self, query: &str) -> Vec<PathBuf> {
+        let repaint = self.repaint.clone();
+        self.file_index.refresh(&self.root, move || repaint());
+        self.file_index.poll();
+        (self.file_hits(&query.to_lowercase()).into_iter())
+            .filter_map(|hit| hit.file)
+            .collect()
+    }
+    fn open_ai_settings(&mut self) {
+        // The page of the AI assistant comes with its settings (Tools > AI Assistant).
+        self.open_settings(self.settings_page);
+    }
     fn select_in_editor(&mut self, range: std::ops::Range<usize>) {
         if let Some(doc) = self.documents.get_mut(self.active) {
             let end = range.end.min(doc.text.len());
