@@ -15,7 +15,7 @@ use std::{fs, path::Path, time::SystemTime};
 
 /// The options that go in a bundle. Which plugins are on is not one of them: each project keeps
 /// it, in `.atelier/config.json`.
-pub const KEYS: [&str; 17] = [
+pub const KEYS: [&str; 19] = [
     "theme",
     "theme_name",
     "theme_follow_system",
@@ -28,8 +28,10 @@ pub const KEYS: [&str; 17] = [
     "sticky_lines_off",
     "breadcrumbs_off",
     "spellcheck_off",
+    "spellcheck_names_off",
     "hide_ignored",
     "commit_check_off",
+    "remote_schemas_off",
     "fonts",
     "language",
     "keymap",

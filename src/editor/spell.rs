@@ -1,6 +1,6 @@
-//! Spell checking in the editor: the misspelled words of the comments and strings are found in the
-//! background and underlined in green; Alt+Enter on one offers the words that look like it and
-//! to add it to the dictionary.
+//! Spell checking in the editor: the misspelled words of the comments, the strings and the names
+//! declared are found in the background and underlined in green; Alt+Enter on one offers the words
+//! that look like it (for a name, to rename it with them) and to add it to the dictionary.
 
 use super::{
     EditorState, Options,
@@ -26,6 +26,8 @@ pub(super) struct SpellState {
     rev: Option<u64>,
     pub(super) typos: Vec<Range<usize>>,
     answer: Option<(Receiver<Vec<Range<usize>>>, u64)>,
+    /// The language the typos were found in, to tell the words of a name from those of prose.
+    language: String,
 }
 
 impl EditorState {
@@ -68,9 +70,17 @@ impl EditorState {
         };
         let (tx, rx) = mpsc::channel();
         let (snapshot, language) = (text.to_string(), opt.language.to_string());
+        self.spell.language = language.clone();
+        let names = spelling::checks_names();
         let repaint = ui.ctx().clone();
         std::thread::spawn(move || {
-            let _ = tx.send(spelling::typos(&checker, &snapshot, &language));
+            let mut found = spelling::typos(&checker, &snapshot, &language);
+            if names {
+                found.extend(spelling::name_typos(&checker, &snapshot, &language));
+                found.sort_by_key(|r| (r.start, r.end));
+                found.dedup();
+            }
+            let _ = tx.send(found);
             repaint.request_repaint();
         });
         self.spell.answer = Some((rx, self.rev));
@@ -85,8 +95,9 @@ impl EditorState {
             .cloned()
     }
 
-    /// What Alt+Enter offers on a typo: the words that look like it, and the dictionary.
-    pub(super) fn spelling_entries(&self, text: &str) -> Vec<Entry> {
+    /// What Alt+Enter offers on a typo: the words that look like it, and the dictionary. A word
+    /// of a name is renamed with the rename of the language when `renames`.
+    pub(super) fn spelling_entries(&self, text: &str, renames: bool) -> Vec<Entry> {
         let Some(range) = self.typo_at(self.cursor) else {
             return Vec::new();
         };
@@ -94,6 +105,38 @@ impl EditorState {
             return Vec::new();
         };
         let word = text[range.clone()].to_string();
+        let in_prose = spelling::prose(text, &self.spell.language)
+            .iter()
+            .any(|r| r.start <= range.start && range.end <= r.end);
+        if !in_prose && renames {
+            let name = spelling::identifier_around(text, range.clone());
+            let identifier = &text[name.clone()];
+            let inner = range.start - name.start..range.end - name.start;
+            let mut entries: Vec<Entry> = checker
+                .suggestions(&word)
+                .into_iter()
+                .filter_map(|suggestion| spelling::renamed(identifier, inner.clone(), &suggestion))
+                .filter(|new| new != identifier)
+                .map(|new| Entry {
+                    label: trf!("spelling_rename", name = new),
+                    detail: String::new(),
+                    kind: None,
+                    indent: 0,
+                    choice: Choice::Rename {
+                        at: name.clone(),
+                        name: new,
+                    },
+                })
+                .collect();
+            entries.push(Entry {
+                label: trf!("spelling_add", word = word),
+                detail: String::new(),
+                kind: None,
+                indent: 0,
+                choice: Choice::Dictionary(word),
+            });
+            return entries;
+        }
         let mut entries: Vec<Entry> = checker
             .suggestions(&word)
             .into_iter()
@@ -129,7 +172,7 @@ impl EditorState {
         if opt.assist.is_some() || !std::mem::take(&mut self.assist.want_fixes) {
             return;
         }
-        let entries = self.spelling_entries(text);
+        let entries = self.spelling_entries(text, false);
         if !entries.is_empty() {
             self.assist.chooser = Some(Chooser::new(tr!("quick_fixes"), entries, true));
         }

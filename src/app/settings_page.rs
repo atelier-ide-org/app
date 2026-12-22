@@ -181,7 +181,9 @@ pub(super) struct Draft {
     pub sticky_lines_off: bool,
     pub breadcrumbs_off: bool,
     pub spellcheck_off: bool,
+    pub spellcheck_names_off: bool,
     pub commit_check_off: bool,
+    pub remote_schemas_off: bool,
     pub templates: Vec<crate::languages::templates::Template>,
     pub todo_patterns: Vec<crate::features::todo::patterns::Pattern>,
     pub fonts: ui::Fonts,
@@ -206,7 +208,9 @@ impl Draft {
             sticky_lines_off: settings.sticky_lines_off,
             breadcrumbs_off: settings.breadcrumbs_off,
             spellcheck_off: settings.spellcheck_off,
+            spellcheck_names_off: settings.spellcheck_names_off,
             commit_check_off: settings.commit_check_off,
+            remote_schemas_off: settings.remote_schemas_off,
             templates: crate::languages::templates::user().to_vec(),
             todo_patterns: crate::features::todo::patterns::user().to_vec(),
             fonts: settings.fonts.clone(),
@@ -232,7 +236,9 @@ impl Draft {
                     || self.sticky_lines_off != other.sticky_lines_off
                     || self.breadcrumbs_off != other.breadcrumbs_off
                     || self.spellcheck_off != other.spellcheck_off
+                    || self.spellcheck_names_off != other.spellcheck_names_off
                     || self.commit_check_off != other.commit_check_off
+                    || self.remote_schemas_off != other.remote_schemas_off
             }
             Page::LiveTemplates => self.templates != other.templates,
             Page::Todo => self.todo_patterns != other.todo_patterns,
@@ -260,7 +266,9 @@ impl Draft {
                 self.sticky_lines_off = other.sticky_lines_off;
                 self.breadcrumbs_off = other.breadcrumbs_off;
                 self.spellcheck_off = other.spellcheck_off;
+                self.spellcheck_names_off = other.spellcheck_names_off;
                 self.commit_check_off = other.commit_check_off;
+                self.remote_schemas_off = other.remote_schemas_off;
             }
             Page::LiveTemplates => self.templates = other.templates.clone(),
             Page::Todo => self.todo_patterns = other.todo_patterns.clone(),
@@ -401,7 +409,9 @@ impl Ide {
         self.settings.sticky_lines_off = draft.sticky_lines_off;
         self.settings.breadcrumbs_off = draft.breadcrumbs_off;
         self.settings.spellcheck_off = draft.spellcheck_off;
+        self.settings.spellcheck_names_off = draft.spellcheck_names_off;
         self.settings.commit_check_off = draft.commit_check_off;
+        self.settings.remote_schemas_off = draft.remote_schemas_off;
         self.settings.keymap = draft.keymap.clone();
         keymap::set(&draft.keymap);
         if draft.templates != original.templates
@@ -1128,7 +1138,9 @@ impl Ide {
                             (&mut draft.sticky_lines_off, tr!("show_sticky_lines")),
                             (&mut draft.breadcrumbs_off, tr!("show_breadcrumbs")),
                             (&mut draft.spellcheck_off, tr!("check_spelling")),
+                            (&mut draft.spellcheck_names_off, tr!("check_spelling_names")),
                             (&mut draft.commit_check_off, tr!("check_before_commit")),
+                            (&mut draft.remote_schemas_off, tr!("download_json_schemas")),
                         ] {
                             let mut on = !*off;
                             if ui::checkbox(ui, &mut on, label).changed() {

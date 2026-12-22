@@ -122,6 +122,35 @@ pub struct Command {
     pub label: String,
 }
 
+/// What the commit changes in the files it takes whole before it is made, as IntelliJ's
+/// "Before Commit" options.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CommitChecks {
+    pub reformat: bool,
+    pub optimize_imports: bool,
+    /// Applies the fixes the language servers mark as safe.
+    pub cleanup: bool,
+}
+
+impl CommitChecks {
+    pub fn any(self) -> bool {
+        self.reformat || self.optimize_imports || self.cleanup
+    }
+}
+
+/// A fix of the problems of a file, safe to apply without asking.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProblemFix {
+    pub path: PathBuf,
+    /// The 0-based line of the problem it fixes; None for the fix of all the problems of the
+    /// file.
+    pub line: Option<usize>,
+    pub title: String,
+    pub edits: Vec<crate::languages::TextEdit>,
+    /// The text the edits are for, hashed: they are applied only to that text.
+    pub stamp: u64,
+}
+
 /// An error or warning found in a document, for the Problems window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
@@ -311,6 +340,25 @@ pub trait Host {
     /// The syntax errors of these files, read now (the check before a commit).
     fn inspect_files(&self, _files: &[PathBuf]) -> Vec<Problem> {
         Vec::new()
+    }
+    /// Starts reformatting, optimizing the imports of and cleaning up these files, saved, before a
+    /// commit; false when there is nothing to do. [`Host::commit_checks_done`] tells the end.
+    fn start_commit_checks(&mut self, _files: &[PathBuf], _checks: CommitChecks) -> bool {
+        false
+    }
+    /// Once the checks started before a commit are done and their changes written: how many
+    /// files they changed.
+    fn commit_checks_done(&mut self) -> Option<usize> {
+        Some(0)
+    }
+    /// The safe fixes of the problems of these files, asked in the background.
+    fn problem_fixes(&mut self, _files: &[PathBuf]) -> crate::languages::Oneshot<Vec<ProblemFix>> {
+        crate::languages::Oneshot::ready(Vec::new())
+    }
+    /// Applies fixes to their files, those whose text did not change since, and saves them; how
+    /// many files changed.
+    fn apply_fixes(&mut self, _fixes: Vec<ProblemFix>) -> usize {
+        0
     }
     /// Opens a file with a range selected: 0-based line, column and length in characters.
     fn open_at(&mut self, path: PathBuf, _line: usize, _column: usize, _length: usize) {
