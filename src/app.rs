@@ -29,6 +29,7 @@ use std::{
 
 mod appearance;
 mod bookmarks;
+mod commit_checks;
 mod disk_watch;
 mod file_index;
 mod folder_details;
@@ -240,6 +241,10 @@ struct Settings {
     sticky_lines_off: bool,
     breadcrumbs_off: bool,
     spellcheck_off: bool,
+    /// The names declared in the code are not spell checked.
+    spellcheck_names_off: bool,
+    /// No schema of SchemaStore is downloaded for the JSON and YAML files.
+    remote_schemas_off: bool,
     /// Files that an ignore file (`.gitignore`…) names are hidden from the project tree.
     hide_ignored: bool,
     /// No check of the code before a commit.
@@ -721,6 +726,8 @@ pub struct Ide {
     comparison: Option<history::Comparison>,
     /// What Inspect Code found in the project files.
     inspection: Option<inspect::Inspection>,
+    /// The checks of a commit that change the code (Reformat, Optimize Imports, Cleanup) at work.
+    commit_checks: Option<crate::languages::Oneshot<Vec<commit_checks::Changed>>>,
     /// The lines to come back to, and the document and revision they were last matched to.
     bookmarks: Vec<bookmarks::Bookmark>,
     bookmark_rev: (usize, u64),
@@ -1137,6 +1144,7 @@ impl Ide {
             main_bar: None,
             comparison: None,
             inspection: None,
+            commit_checks: None,
             new_name: String::new(),
             tree_dialog: None,
             jump_list: Vec::new(),
@@ -8339,6 +8347,21 @@ impl Host for Ide {
     fn inspect_files(&self, files: &[PathBuf]) -> Vec<builtin::Problem> {
         self.check_before_commit(files)
     }
+    fn start_commit_checks(&mut self, files: &[PathBuf], checks: builtin::CommitChecks) -> bool {
+        Ide::start_commit_checks(self, files, checks)
+    }
+    fn commit_checks_done(&mut self) -> Option<usize> {
+        Ide::commit_checks_done(self)
+    }
+    fn problem_fixes(
+        &mut self,
+        files: &[PathBuf],
+    ) -> crate::languages::Oneshot<Vec<builtin::ProblemFix>> {
+        Ide::problem_fixes(self, files)
+    }
+    fn apply_fixes(&mut self, fixes: Vec<builtin::ProblemFix>) -> usize {
+        Ide::apply_fixes(self, fixes)
+    }
     fn active_file(&self) -> Option<PathBuf> {
         self.documents.get(self.active).and_then(|d| d.path.clone())
     }
@@ -8840,6 +8863,9 @@ impl eframe::App for Ide {
         self.debug_screenshot(ctx);
         self.apply_pending_nav();
         self.poll_inspection();
+        // Read by the checks in the background; cheap to set at each frame.
+        crate::spelling::set_check_names(!self.settings.spellcheck_names_off);
+        crate::languages::json::store::set_enabled(!self.settings.remote_schemas_off);
         self.track_recent_files();
         self.update_window_title(ctx);
         self.follow_themes(ctx);

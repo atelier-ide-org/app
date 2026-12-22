@@ -11,6 +11,7 @@ pub mod csharp;
 pub mod css;
 pub mod downloads;
 pub mod external;
+pub mod fixes;
 pub mod format;
 pub mod go;
 pub mod html;
@@ -326,6 +327,10 @@ pub trait Provider: Send {
     ) -> Oneshot<Vec<QuickFix>> {
         Oneshot::ready(Vec::new())
     }
+    /// The fixes the server marks safe for the problems of the document (Cleanup of a commit).
+    fn safe_fixes(&mut self, _doc: &DocRef, _text: &str) -> Oneshot<Vec<fixes::SafeFix>> {
+        Oneshot::ready(Vec::new())
+    }
     /// The edits that reformat the document (Reformat Code, Ctrl+Alt+L).
     fn format(&mut self, _doc: &DocRef, _text: &str) -> Oneshot<Result<Vec<TextEdit>, String>> {
         Oneshot::ready(Err(tr!("no_formatter_language").into()))
@@ -497,6 +502,7 @@ impl Service {
         service.add(Box::new(cpp::provider(root, repaint.clone())));
         service.add(Box::new(kotlin::provider(root, repaint.clone())));
         service.add(Box::new(csharp::provider(root, repaint.clone())));
+        json::store::global().set_repaint(repaint.clone());
         service.add(Box::new(toml::provider(root, repaint)));
         service.add(Box::new(json::Json::new(service.schemas.clone())));
         service
@@ -1024,6 +1030,12 @@ impl Service {
                 all
             }),
         }
+    }
+
+    /// The fixes of the problems of a document that are safe to apply without asking.
+    pub fn safe_fixes(&self, doc: &DocRef, text: &str) -> Oneshot<Vec<fixes::SafeFix>> {
+        self.with(&doc.language, |p, _| p.safe_fixes(doc, text))
+            .unwrap_or_else(|| Oneshot::ready(Vec::new()))
     }
 
     /// The problems the language servers found in the files of the project; not the ones of

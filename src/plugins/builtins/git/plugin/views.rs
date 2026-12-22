@@ -1210,14 +1210,35 @@ impl GitPlugin {
                         let r = kit::icon_toggle(
                             ui,
                             "settings",
-                            self.signoff,
+                            self.signoff || self.before_commit.any(),
                             tr!("git.commit_options"),
                         );
                         Popup::menu(&r)
                             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                             .show(|ui| {
-                                ui.set_min_width(180.0);
+                                ui.set_min_width(220.0);
                                 kit::checkbox(ui, &mut self.signoff, "Sign-off");
+                                ui.add_space(4.0);
+                                kit::section(ui, tr!("git.before_commit"));
+                                let whole = tr!("git.checks_whole_files");
+                                kit::checkbox(
+                                    ui,
+                                    &mut self.before_commit.reformat,
+                                    tr!("git.reformat_code"),
+                                )
+                                .on_hover_text(whole);
+                                kit::checkbox(
+                                    ui,
+                                    &mut self.before_commit.optimize_imports,
+                                    tr!("git.optimize_imports"),
+                                )
+                                .on_hover_text(whole);
+                                kit::checkbox(
+                                    ui,
+                                    &mut self.before_commit.cleanup,
+                                    tr!("git.cleanup"),
+                                )
+                                .on_hover_text(format!("{}\n{whole}", tr!("git.cleanup_hint")));
                             });
                     });
                 });
@@ -2330,6 +2351,7 @@ impl GitPlugin {
         let mut cancel = false;
         let mut force = false;
         let mut remove_remote = None;
+        let mut fix_now: Option<Vec<ProblemFix>> = None;
         let modal = egui::Modal::new(Id::unique("git_dialog"))
             .frame(crate::ui::dialog_frame(ctx))
             .show(ctx, |ui| {
@@ -2379,6 +2401,92 @@ impl GitPlugin {
                                 });
                         }
                         (ok, cancel) = kit::dialog_buttons(ui, tr!("git.confirm"));
+                    }
+                    Dialog::Problems {
+                        problems,
+                        count,
+                        whole,
+                        fixes,
+                        found,
+                        fixed,
+                        ..
+                    } => {
+                        if found.is_none() {
+                            *found = fixes.take().map(|list| same_paths(list, problems));
+                            if found.is_none() {
+                                ui.ctx().request_repaint_after(Duration::from_millis(100));
+                            }
+                        }
+                        kit::dialog_title(ui, tr!("git.errors_before_commit"));
+                        ui.label(trf!("git.errors_in_files_commit_anyway", count = *count));
+                        if *fixed > 0 {
+                            secondary(ui, trf!("git.fixes_applied", count = *fixed));
+                        }
+                        let root = host.root().to_path_buf();
+                        let mut wanted: Vec<ProblemFix> = Vec::new();
+                        Frame::new()
+                            .stroke(stroke(1.0, t.border))
+                            .corner_radius(t.components.card.radius)
+                            .inner_margin(4)
+                            .show(ui, |ui| {
+                                egui::ScrollArea::vertical()
+                                    .max_height(260.0)
+                                    .show(ui, |ui| {
+                                        for problem in problems.iter() {
+                                            let fix = found.as_ref().and_then(|list| {
+                                                list.iter().find(|f| {
+                                                    f.path == problem.path
+                                                        && f.line == Some(problem.line)
+                                                })
+                                            });
+                                            ui.horizontal(|ui| {
+                                                let name = problem
+                                                    .path
+                                                    .strip_prefix(&root)
+                                                    .unwrap_or(&problem.path)
+                                                    .display()
+                                                    .to_string();
+                                                if let Some(fix) = fix
+                                                    && kit::button(ui, tr!("git.fix"))
+                                                        .on_hover_text(&fix.title)
+                                                        .clicked()
+                                                {
+                                                    wanted.push(fix.clone());
+                                                }
+                                                ui.label(format!(
+                                                    "{name}:{}  {}",
+                                                    problem.line + 1,
+                                                    problem.message.lines().next().unwrap_or("")
+                                                ));
+                                            });
+                                        }
+                                    });
+                            });
+                        ui.horizontal(|ui| {
+                            let all = found.clone().unwrap_or_default();
+                            let hint = if whole.is_empty() {
+                                tr!("git.no_fix_partial_files")
+                            } else {
+                                tr!("git.checks_whole_files")
+                            };
+                            let r = ui
+                                .add_enabled_ui(!all.is_empty(), |ui| {
+                                    kit::button(ui, tr!("git.fix_all"))
+                                })
+                                .inner
+                                .on_hover_text(hint)
+                                .on_disabled_hover_text(hint);
+                            if r.clicked() {
+                                wanted = all;
+                            }
+                            if found.is_none() && !whole.is_empty() {
+                                secondary(ui, tr!("git.looking_for_fixes"));
+                            }
+                        });
+                        if !wanted.is_empty() {
+                            fix_now = Some(wanted);
+                        }
+                        (ok, cancel) = kit::dialog_buttons(ui, tr!("git.commit_anyway"));
                     }
                     Dialog::NewBranch {
                         from,
@@ -2680,6 +2788,33 @@ impl GitPlugin {
                 }
             });
         cancel |= modal.should_close();
+        if let Some(wanted) = fix_now
+            && let Dialog::Problems {
+                problems,
+                count,
+                whole,
+                fixes,
+                found,
+                fixed,
+                ..
+            } = &mut dialog
+        {
+            let changed = host.apply_fixes(wanted.clone());
+            if changed > 0 {
+                *fixed += changed;
+                // The problems a fix was applied to are gone; the fixes are asked again, for
+                // the new text.
+                let before = problems.len();
+                problems.retain(|p| {
+                    !wanted
+                        .iter()
+                        .any(|f| f.path == p.path && f.line == Some(p.line))
+                });
+                *count = count.saturating_sub(before - problems.len());
+                *found = None;
+                *fixes = host.problem_fixes(whole);
+            }
+        }
         if let Some(remote) = remove_remote {
             self.git(tr!("git.removing_remote"), &["remote", "remove", &remote]);
         }
@@ -2691,7 +2826,7 @@ impl GitPlugin {
             return;
         }
         match dialog {
-            Dialog::Confirm { pending, .. } => {
+            Dialog::Confirm { pending, .. } | Dialog::Problems { pending, .. } => {
                 self.spawn_task(pending.label, pending.after, pending.task)
             }
             Dialog::NewBranch {
@@ -3137,4 +3272,21 @@ fn conflict_block(ui: &mut Ui, t: &Theme, number: usize, c: &mut conflict::Confl
             });
         });
     ui.add_space(8.0);
+}
+
+/// The fixes with the paths of the problems they are for: the language service names the files
+/// by their canonical path, the analysis sometimes not.
+fn same_paths(mut fixes: Vec<ProblemFix>, problems: &[Problem]) -> Vec<ProblemFix> {
+    let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let known: Vec<(PathBuf, PathBuf)> = problems
+        .iter()
+        .map(|p| (canonical(&p.path), p.path.clone()))
+        .collect();
+    for fix in &mut fixes {
+        let mine = canonical(&fix.path);
+        if let Some((_, path)) = known.iter().find(|(c, _)| *c == mine) {
+            fix.path = path.clone();
+        }
+    }
+    fixes
 }

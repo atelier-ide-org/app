@@ -172,7 +172,7 @@ fn a_file_names_its_schema() {
         "{\"$schema\": \"./schemas/app.json\"}",
     );
     assert_eq!(found[0].1, trf!("json.missing_properties", keys = "port"));
-    // An address no plugin brings is not downloaded.
+    // An address no plugin brings is not downloaded in the tests (see `store`).
     let text = "{\"$schema\": \"https://example.com/s.json\", \"a\": 1}";
     assert!(problems(&mut json, "x.json", text).is_empty());
     std::fs::remove_dir_all(&dir).unwrap();

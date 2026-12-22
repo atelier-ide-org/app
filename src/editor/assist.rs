@@ -89,6 +89,11 @@ pub(super) enum Choice {
     Fix(QuickFix),
     /// A word to add to the dictionary of the user.
     Dictionary(String),
+    /// Renames the name at `at` to `name` with the rename of the language (a misspelled name).
+    Rename {
+        at: Range<usize>,
+        name: String,
+    },
     /// The refactorings of the selection (Ctrl+Alt+Shift+T).
     Refactor,
     /// The ways to surround the selection (Ctrl+Alt+T).
@@ -410,7 +415,7 @@ impl EditorState {
             if let Some(fixes) = answer.take() {
                 self.assist.fixes = None;
                 // A typo under the caret comes first.
-                let mut entries = self.spelling_entries(text);
+                let mut entries = self.spelling_entries(text, true);
                 entries.extend(fixes.into_iter().map(|fix| Entry {
                     label: fix.title.clone(),
                     detail: String::new(),
@@ -819,6 +824,17 @@ impl EditorState {
             }
             Choice::Dictionary(word) => {
                 self.word_added(text, &word);
+                false
+            }
+            Choice::Rename { at, name } => {
+                self.assist.rename = Some(Rename {
+                    word: at,
+                    name,
+                    focus: false,
+                    submit: true,
+                    error: None,
+                    answer: None,
+                });
                 false
             }
             Choice::Refactor => {

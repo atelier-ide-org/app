@@ -14,7 +14,9 @@ use super::{
         self, Branch, Change, Commit, Console, Head, Kind, LogQuery, Remote, Repo, Stash, State,
     },
 };
-use crate::plugins::builtin::{BuiltinPlugin, Command, Dock, Host, LineMark, ToolWindow};
+use crate::plugins::builtin::{
+    BuiltinPlugin, Command, CommitChecks, Dock, Host, LineMark, Problem, ProblemFix, ToolWindow,
+};
 use crate::ui::{self, Theme};
 use anyhow::{Result, bail};
 use eframe::egui::{self, Color32};
@@ -129,6 +131,19 @@ enum Dialog {
         title: String,
         text: String,
         items: Vec<String>,
+        pending: Pending,
+    },
+    /// The problems found in the code to commit, with the fixes that are safe for them.
+    Problems {
+        problems: Vec<Problem>,
+        /// How many problems there are, more than are listed.
+        count: usize,
+        /// The files the commit takes whole: the only ones that are fixed.
+        whole: Vec<PathBuf>,
+        fixes: crate::languages::Oneshot<Vec<ProblemFix>>,
+        found: Option<Vec<ProblemFix>>,
+        /// How many files the fixes applied so far changed.
+        fixed: usize,
         pending: Pending,
     },
     NewBranch {
@@ -257,6 +272,10 @@ pub struct GitPlugin {
     message: String,
     amend: bool,
     signoff: bool,
+    /// What the commit changes in the files it takes whole before it is made.
+    before_commit: CommitChecks,
+    /// The commit waits for its checks to end: whether it pushes after.
+    checking: Option<bool>,
     excluded: BTreeSet<String>,
     included_new: BTreeSet<String>,
     /// The hunks of the files, for a commit of some of the changes of a file.
@@ -332,6 +351,8 @@ impl Default for GitPlugin {
             message: String::new(),
             amend: false,
             signoff: false,
+            before_commit: CommitChecks::default(),
+            checking: None,
             excluded: BTreeSet::new(),
             included_new: BTreeSet::new(),
             hunks: Default::default(),
@@ -825,7 +846,27 @@ impl GitPlugin {
 
     // ---- Commit -------------------------------------------------------------------------
 
+    /// The files the commit takes whole and that are still there: the ones the checks before
+    /// the commit may change (a file committed in part is left as it is).
+    fn whole_files(&self, host: &dyn Host, changes: &[Change], whole_index: bool) -> Vec<PathBuf> {
+        let partial = if whole_index {
+            Vec::new()
+        } else {
+            self.partial_files()
+        };
+        changes
+            .iter()
+            .filter(|c| c.kind != Kind::Deleted && !partial.iter().any(|f| f.path == c.path))
+            .map(|c| host.root().join(&c.path))
+            .filter(|p| p.is_file())
+            .collect()
+    }
+
     fn commit(&mut self, host: &mut dyn Host, push: bool) {
+        if self.checking.is_some() {
+            self.toast(tr!("git.commit_checks_running"), true);
+            return;
+        }
         let message = self.message.trim().to_string();
         if message.is_empty() {
             self.toast(tr!("git.enter_commit_message"), true);
@@ -844,6 +885,23 @@ impl GitPlugin {
         if !host.save_files() {
             return;
         }
+        // Reformat, Optimize Imports and Cleanup first; the commit goes on when they are done.
+        if self.before_commit.any() {
+            let whole = self.whole_files(host, &changes, whole_index);
+            if host.start_commit_checks(&whole, self.before_commit) {
+                self.checking = Some(push);
+                return;
+            }
+        }
+        self.commit_checked(host, push);
+    }
+
+    /// The commit once the files are saved and checked: the analysis of the code, then the
+    /// commit itself.
+    fn commit_checked(&mut self, host: &mut dyn Host, push: bool) {
+        let message = self.message.trim().to_string();
+        let changes = self.checked();
+        let whole_index = self.snap.state != State::Clean;
         let add: Vec<String> = changes.iter().map(|c| c.path.clone()).collect();
         let mut paths = add.clone();
         paths.extend(changes.iter().filter_map(|c| c.orig.clone()));
@@ -915,30 +973,52 @@ impl GitPlugin {
             self.spawn("Commit", After::Committed { push }, task);
             return;
         }
-        let mut items: Vec<String> = Vec::new();
-        for problem in &problems {
-            let name = problem
-                .path
-                .strip_prefix(host.root())
-                .unwrap_or(&problem.path)
-                .display()
-                .to_string();
-            let line = format!(
-                "{name}:{}  {}",
-                problem.line + 1,
-                problem.message.lines().next().unwrap_or("")
-            );
-            if !items.contains(&line) && items.len() < 12 {
-                items.push(line);
+        let count = problems.len();
+        let mut listed: Vec<Problem> = Vec::new();
+        for problem in problems {
+            let same = |p: &Problem| {
+                p.path == problem.path && p.line == problem.line && p.message == problem.message
+            };
+            if !listed.iter().any(same) && listed.len() < 50 {
+                listed.push(problem);
             }
         }
-        let pending = self.pending("Commit", After::Committed { push }, task);
-        self.confirm(
-            tr!("git.errors_before_commit"),
-            trf!("git.errors_in_files_commit_anyway", count = problems.len()),
-            items,
-            pending,
-        );
+        // The fixes, for the files committed whole that have problems.
+        let whole: Vec<PathBuf> = self
+            .whole_files(host, &self.checked(), whole_index)
+            .into_iter()
+            .filter(|f| {
+                let canonical = f.canonicalize().unwrap_or_else(|_| f.clone());
+                listed.iter().any(|p| &p.path == f || p.path == canonical)
+            })
+            .collect();
+        let fixes = host.problem_fixes(&whole);
+        if let Some(pending) = self.pending("Commit", After::Committed { push }, task) {
+            self.dialog = Some(Dialog::Problems {
+                problems: listed,
+                count,
+                whole,
+                fixes,
+                found: None,
+                fixed: 0,
+                pending,
+            });
+        }
+    }
+
+    /// The commit waiting for its checks goes on once they are done.
+    fn poll_commit_checks(&mut self, host: &mut dyn Host) {
+        let Some(push) = self.checking else {
+            return;
+        };
+        let Some(changed) = host.commit_checks_done() else {
+            return;
+        };
+        self.checking = None;
+        if changed > 0 {
+            self.stale = true;
+        }
+        self.commit_checked(host, push);
     }
 
     fn toggle_amend(&mut self) {
@@ -1567,6 +1647,10 @@ impl BuiltinPlugin for GitPlugin {
 
     fn update(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
         self.poll(ctx, host);
+        self.poll_commit_checks(host);
+        if self.checking.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
