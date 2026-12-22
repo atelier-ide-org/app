@@ -2,11 +2,17 @@
 //! of a string, the operator of a comparison, `true` into `false`, `var` into `let`, put braces
 //! around the statement of an `if` or take them off, make a Rust variable mutable, split a
 //! string in two. They work on the line of the caret, whatever the language server knows. More
-//! are in the modules: conditions in [`logic`], statements in [`code`], literals in [`literals`].
+//! are in the modules: conditions in [`logic`], statements in [`code`], literals in [`literals`],
+//! ternaries, `switch` and `match` in [`conditionals`], expressions in [`expressions`], loops in
+//! [`loops`], variables, functions and items in [`declarations`].
 
 mod code;
+mod conditionals;
+mod declarations;
+mod expressions;
 mod literals;
 mod logic;
+mod loops;
 mod syntax;
 
 use super::{EditorState, INDENT, is_word};
@@ -287,6 +293,10 @@ pub fn intentions(text: &str, cursor: usize, language: &str) -> Vec<QuickFix> {
     logic::intentions(text, &line, column, language, &mut found);
     code::intentions(text, &line, column, language, &mut found);
     literals::intentions(text, &line, column, language, &mut found);
+    conditionals::intentions(text, &line, column, language, &mut found);
+    expressions::intentions(text, &line, column, language, &mut found);
+    loops::intentions(text, &line, column, language, &mut found);
+    declarations::intentions(text, &line, column, language, &mut found);
     found
 }
 

@@ -163,7 +163,7 @@ fn invert_if(text: &str, line: &Range<usize>, language: &str, found: &mut Vec<Qu
 }
 
 /// The first line of a block, and its indentation.
-fn first_inner(text: &str, open: usize, close: usize) -> Option<(usize, Range<usize>)> {
+pub(super) fn first_inner(text: &str, open: usize, close: usize) -> Option<(usize, Range<usize>)> {
     let inner = &text[open + 1..close];
     let lead = inner.len() - inner.trim_start().len();
     if lead == inner.len() {
@@ -214,7 +214,7 @@ fn merge_ifs(text: &str, line: &Range<usize>, language: &str, found: &mut Vec<Qu
 
 /// The lines of a block without the indentation of its `}`: from its `{` (left out) to the line
 /// break before `}`.
-fn block_lines(text: &str, open: usize, close: usize) -> Option<&str> {
+pub(super) fn block_lines(text: &str, open: usize, close: usize) -> Option<&str> {
     let inner = &text[open + 1..close];
     let last = inner.rfind('\n')?;
     inner[last..].trim().is_empty().then(|| &inner[..last])
@@ -300,7 +300,7 @@ fn merge_else_if(text: &str, line: &Range<usize>, language: &str, found: &mut Ve
 }
 
 /// The one statement of a block, trimmed.
-fn only_statement(text: &str, open: usize, close: usize) -> &str {
+pub(super) fn only_statement(text: &str, open: usize, close: usize) -> &str {
     text[open + 1..close].trim()
 }
 

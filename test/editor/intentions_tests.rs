@@ -38,9 +38,9 @@ fn quotes_change_and_the_inside_follows() {
     ));
     // Rust has no single-quoted strings.
     assert!(!offers(
-        "let a = \"x|\";\nlet b = 1;\n",
+        "let a = \"xy|\";\nlet b = 1;\n",
         "rs",
-        "let a = 'x';\nlet b = 1;\n"
+        "let a = 'xy';\nlet b = 1;\n"
     ));
 }
 
@@ -105,10 +105,11 @@ fn braces_are_added_and_removed() {
     ));
     // Two statements: the braces stay.
     assert!(
-        results(
+        !results(
             "    if (a|) {\n        go();\n        stop();\n    }\n",
             "js"
         )
-        .is_empty()
+        .iter()
+        .any(|r| r.contains("if (a) go();"))
     );
 }

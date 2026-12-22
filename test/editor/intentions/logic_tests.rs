@@ -169,3 +169,24 @@ fn an_else_after_a_return_is_removed() {
             .any(|r| r == "if (a) {\n    go();\n}\nx();\n")
     );
 }
+
+#[test]
+fn kotlin_csharp_go_and_c_share_the_intentions_on_conditions() {
+    assert!(offers(
+        "if a| > 1 {\n    x()\n} else {\n    y()\n}\n",
+        "go",
+        "if a <= 1 {\n    y()\n} else {\n    x()\n}\n"
+    ));
+    assert!(offers(
+        "if (ready|) {\n    go()\n} else {\n    wait()\n}\n",
+        "kt",
+        "if (!ready) {\n    wait()\n} else {\n    go()\n}\n"
+    ));
+    assert!(offers("if (a &|& b) {}\n", "cs", "if (!(!a || !b)) {}\n"));
+    assert!(offers(
+        "if (a|) {\n    if (b) {\n        go();\n    }\n}\n",
+        "cpp",
+        "if (a && b) {\n    go();\n}\n"
+    ));
+    assert!(offers("if (x <|= y) {}\n", "c", "if (y >= x) {}\n"));
+}
