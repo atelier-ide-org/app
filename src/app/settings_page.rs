@@ -743,7 +743,55 @@ impl Ide {
             }
         });
         ui.add_space(12.0);
-        group(ui, t, tr!("sync_folder"));
+        group(ui, t, tr!("sync"));
+        #[derive(Clone, Copy, PartialEq)]
+        enum Mode {
+            Off,
+            Folder,
+            Gist,
+        }
+        let mode = if self.settings.gist_sync.on {
+            Mode::Gist
+        } else if self.settings.sync_folder.is_some() || self.gist.folder_chosen {
+            Mode::Folder
+        } else {
+            Mode::Off
+        };
+        let mut chosen = mode;
+        ui.horizontal(|ui| {
+            ui::radio_value(ui, &mut chosen, Mode::Off, tr!("sync_off"));
+            ui.add_space(12.0);
+            ui::radio_value(ui, &mut chosen, Mode::Folder, tr!("sync_folder"));
+            ui.add_space(12.0);
+            ui::radio_value(ui, &mut chosen, Mode::Gist, tr!("sync_gist"));
+        });
+        if chosen != mode {
+            self.gist.folder_chosen = chosen == Mode::Folder;
+            self.settings.gist_sync.on = chosen == Mode::Gist;
+            if chosen != Mode::Folder {
+                self.settings.sync_folder = None;
+            }
+            if chosen == Mode::Gist {
+                self.gist.account = None;
+                self.gist.message = None;
+            }
+            let _ = self.persist_settings();
+            if chosen == Mode::Gist {
+                // Back to a Gist already connected: what changed meanwhile goes one way or the
+                // other.
+                self.gist_sync_now(&ctx);
+            }
+        }
+        ui.add_space(4.0);
+        match chosen {
+            Mode::Off => note(ui, t, tr!("sync_off_hint")),
+            Mode::Folder => self.sync_folder_ui(ui, t, &ctx),
+            Mode::Gist => self.sync_gist_ui(ui, t, &ctx),
+        }
+    }
+
+    /// The sync folder: where it is, and choosing another.
+    fn sync_folder_ui(&mut self, ui: &mut egui::Ui, t: &Theme, ctx: &egui::Context) {
         let shown = self.settings.sync_folder.as_ref().map_or_else(
             || tr!("no_sync_folder").to_string(),
             |p| p.display().to_string(),
@@ -755,21 +803,159 @@ impl Ide {
             {
                 self.settings.sync_folder = Some(folder);
                 // What is in the folder wins when it is newer, else this machine writes it.
-                self.sync_in(&ctx);
+                self.sync_in(ctx);
                 self.sync_out();
                 let _ = self.persist_settings();
             }
             if self.settings.sync_folder.is_some() {
                 if ui::button(ui, tr!("sync_now")).clicked() {
-                    self.sync_in(&ctx);
+                    self.sync_in(ctx);
                     self.sync_out();
                 }
                 if ui::button(ui, tr!("stop_sync")).clicked() {
                     self.settings.sync_folder = None;
+                    self.gist.folder_chosen = false;
                     let _ = self.persist_settings();
                 }
             }
         });
+    }
+
+    /// The private Gist: the GitHub account of `gh`, the Gist, and what to do with it.
+    fn sync_gist_ui(&mut self, ui: &mut egui::Ui, t: &Theme, ctx: &egui::Context) {
+        use super::gist_sync::{self, Account};
+        note(ui, t, tr!("sync_gist_hint"));
+        ui.add_space(6.0);
+        if self.gist.account.is_none() && !self.gist.checking() && !self.gist.busy() {
+            self.gist_check_account(ctx);
+        }
+        let account = self.gist.account.clone();
+        let login = match &account {
+            None => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new(tr!("gist_checking")).color(t.text_secondary));
+                });
+                return;
+            }
+            Some(Account::NoCli) => {
+                ui.label(RichText::new(tr!("gist_no_gh")).color(t.error));
+                if ui.link(tr!("gist_check_again")).clicked() {
+                    self.gist_check_account(ctx);
+                }
+                return;
+            }
+            Some(Account::SignedOut(_)) => {
+                ui.label(RichText::new(tr!("gist_signed_out")).color(t.text_secondary));
+                ui.horizontal(|ui| {
+                    if ui::button(ui, tr!("gist_run_login")).clicked() {
+                        // `gh` asks its questions in a terminal of the IDE.
+                        self.show_settings = false;
+                        self.set_terminal(true);
+                        self.start_terminal(None);
+                        self.execute("gh auth login");
+                    }
+                    if ui.link(tr!("gist_check_again")).clicked() {
+                        self.gist.account = None;
+                        self.gist_check_account(ctx);
+                    }
+                });
+                return;
+            }
+            Some(Account::SignedIn(login)) => login.clone(),
+        };
+        ui.label(RichText::new(trf!("gist_signed_in_as", login = login)).color(t.text_secondary));
+        ui.add_space(4.0);
+        let busy = self.gist.busy();
+        match self.settings.gist_sync.id.clone() {
+            Some(id) => {
+                ui.horizontal(|ui| {
+                    ui.label(tr!("gist_label"));
+                    ui.hyperlink_to(&id, gist_sync::page(&id));
+                });
+                ui.horizontal(|ui| {
+                    ui.add_enabled_ui(!busy, |ui| {
+                        if ui::button(ui, tr!("sync_now")).clicked() {
+                            self.gist_sync_now(ctx);
+                        }
+                        if ui::button(ui, tr!("gist_push")).clicked() {
+                            self.gist_push(ctx, true, false);
+                        }
+                        if ui::button(ui, tr!("gist_pull")).clicked() {
+                            self.gist_pull(ctx);
+                        }
+                        if ui::button(ui, tr!("gist_disconnect")).clicked() {
+                            self.gist_disconnect();
+                        }
+                    });
+                    if busy {
+                        ui.spinner();
+                    }
+                });
+                note(ui, t, tr!("gist_disconnect_hint"));
+            }
+            None => {
+                if self.gist.candidates.is_none() && !busy {
+                    self.gist_find(ctx);
+                }
+                ui.horizontal(|ui| {
+                    ui.add_enabled_ui(!busy, |ui| {
+                        if ui::primary_button(ui, tr!("gist_create")).clicked() {
+                            self.gist_push(ctx, true, false);
+                        }
+                    });
+                    if busy {
+                        ui.spinner();
+                    }
+                });
+                let candidates = self.gist.candidates.clone().unwrap_or_default();
+                for candidate in candidates.iter().take(3) {
+                    ui.horizontal(|ui| {
+                        let when: String = candidate
+                            .updated_at
+                            .replace('T', " ")
+                            .chars()
+                            .take(16)
+                            .collect();
+                        ui.label(
+                            RichText::new(trf!("gist_found", when = when)).color(t.text_secondary),
+                        );
+                        ui.hyperlink_to(&candidate.id, gist_sync::page(&candidate.id));
+                        if ui
+                            .add_enabled_ui(!busy, |ui| ui::button(ui, tr!("gist_use_this")))
+                            .inner
+                            .clicked()
+                        {
+                            let id = candidate.id.clone();
+                            self.gist_use(ctx, &id);
+                        }
+                    });
+                }
+                ui.add_space(4.0);
+                ui.label(tr!("gist_use_existing"));
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.gist.paste)
+                            .hint_text(tr!("gist_paste_hint"))
+                            .desired_width(320.0),
+                    );
+                    let ready = !busy && !self.gist.paste.trim().is_empty();
+                    if ui
+                        .add_enabled_ui(ready, |ui| ui::button(ui, tr!("gist_use")))
+                        .inner
+                        .clicked()
+                    {
+                        let paste = self.gist.paste.clone();
+                        self.gist_use(ctx, &paste);
+                    }
+                });
+            }
+        }
+        if let Some((message, error)) = &self.gist.message {
+            ui.add_space(4.0);
+            let color = if *error { t.error } else { t.text_secondary };
+            ui.add(egui::Label::new(RichText::new(message).color(color)).wrap());
+        }
     }
 
     pub(super) fn settings_dialog(&mut self, ctx: &egui::Context) {
