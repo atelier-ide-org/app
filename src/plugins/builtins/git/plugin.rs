@@ -1133,6 +1133,8 @@ impl GitPlugin {
         if !host.save_files() {
             return;
         }
+        // A mark in the Local History of the project, to go back to the files before the update.
+        crate::features::local_history::put_label(host.root(), tr!("local_history.before_update"));
         let mut args = vec![
             "pull",
             "--no-edit",
