@@ -47,6 +47,12 @@ pub enum Live {
         several: bool,
     },
     Pytest,
+    /// The events of `go test -json`, from the folder of the module.
+    GoTest {
+        module: PathBuf,
+        /// The path the `go.mod` declares (`example.com/app`).
+        path: String,
+    },
 }
 
 /// What is read once the runner ended.
@@ -171,6 +177,7 @@ fn for_file(request: &Request, file: &Path) -> Result<Plan, String> {
         "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" => javascript(request, file),
         "py" => python(request, Some(file)),
         "java" => java(request, file),
+        "go" => go(request, file),
         _ => Err(tr!("testing.no_runner").into()),
     }
 }
@@ -188,6 +195,8 @@ fn whole_project(request: &Request) -> Result<Plan, String> {
         rust(request, &root.join("Cargo.toml"))
     } else if has(root, MAVEN) || has(root, GRADLE) {
         java(request, &root.join("pom.xml"))
+    } else if has(root, &["go.mod"]) {
+        go(request, &root.join("go.mod"))
     } else if has(root, &["package.json"]) {
         javascript(request, &root.join("package.json"))
     } else if has(root, PYTEST) || root.join("tests").is_dir() {
@@ -546,6 +555,115 @@ fn python(request: &Request, file: Option<&Path>) -> Result<Plan, String> {
     let mut plan = Plan::new(python_program(dir, root), args, dir, root);
     plan.live = Live::Pytest;
     plan.report = Report::Junit(read, Flavor::Pytest);
+    Ok(plan)
+}
+
+// ---- Go ----------------------------------------------------------------------------------
+
+/// The `-run` (or `-bench`) expression of picks: `^(TestA|TestB)$`, or `^TestA$/^case$` for one
+/// subtest.
+pub fn go_pattern(picks: &[&Pick]) -> Option<String> {
+    let anchored = |name: &str| format!("^{}$", regex::escape(name));
+    if let [pick] = picks
+        && pick.path.len() > 1
+    {
+        // Go writes a subtest's spaces as underscores.
+        let levels: Vec<String> = (pick.path.iter())
+            .map(|n| anchored(&n.replace(' ', "_")))
+            .collect();
+        return Some(levels.join("/"));
+    }
+    let mut names: Vec<String> = Vec::new();
+    for pick in picks {
+        if let Some(first) = pick.path.first()
+            && !names.contains(first)
+        {
+            names.push(first.clone());
+        }
+    }
+    match names.as_slice() {
+        [] => None,
+        [one] => Some(anchored(one)),
+        _ => {
+            let all: Vec<String> = names.iter().map(|n| regex::escape(n)).collect();
+            Some(format!("^({})$", all.join("|")))
+        }
+    }
+}
+
+fn go(request: &Request, file: &Path) -> Result<Plan, String> {
+    let root = &request.root;
+    let module = crate::languages::go::module_dir(file, root)
+        .ok_or_else(|| tr!("testing.no_go_module").to_string())?;
+    let module_path = std::fs::read_to_string(module.join("go.mod"))
+        .ok()
+        .and_then(|text| crate::languages::go::module_path(&text).map(str::to_string))
+        .unwrap_or_default();
+    let mut args = words(&["test", "-json"]);
+    // The tests of whole files are their functions, to run only them.
+    let mut picks: Vec<Pick> = Vec::new();
+    for pick in &request.picks {
+        if pick.path.is_empty() {
+            let text = std::fs::read_to_string(&pick.file).unwrap_or_default();
+            let found = super::targets::find(&pick.file, "go", &text);
+            picks.extend(
+                found
+                    .into_iter()
+                    .filter(|t| t.kind == super::targets::Kind::Test)
+                    .map(|t| Pick {
+                        file: pick.file.clone(),
+                        path: t.path,
+                        suite: false,
+                        many: t.many,
+                        id: None,
+                    }),
+            );
+        } else {
+            picks.push(pick.clone());
+        }
+    }
+    let mut packages: Vec<String> = Vec::new();
+    for pick in &picks {
+        let dir = pick.file.parent().unwrap_or(&module);
+        let relative = relative(dir, &module);
+        let package = if relative.is_empty() {
+            ".".to_string()
+        } else {
+            format!("./{relative}")
+        };
+        if !packages.contains(&package) {
+            packages.push(package);
+        }
+    }
+    if request.picks.is_empty() {
+        packages.push("./...".into());
+    } else if picks.is_empty() {
+        return Err(tr!("testing.no_tests").into());
+    }
+    let is_bench = |p: &&Pick| {
+        p.path
+            .first()
+            .is_some_and(|n| super::targets::go_test_kind(n) == Some("Benchmark"))
+    };
+    let benchmarks: Vec<&Pick> = picks.iter().filter(is_bench).collect();
+    let others: Vec<&Pick> = picks.iter().filter(|p| !is_bench(p)).collect();
+    if !benchmarks.is_empty() {
+        args.push("-bench".into());
+        args.extend(go_pattern(&benchmarks));
+        // Only the benchmarks, unless tests were asked for too.
+        if others.is_empty() {
+            args.extend(["-run".into(), "^$".into()]);
+        }
+    }
+    if let Some(pattern) = go_pattern(&others) {
+        args.extend(["-run".into(), pattern]);
+    }
+    args.extend(packages);
+    let mut plan = Plan::new("go", args, &module, root);
+    plan.live = Live::GoTest {
+        module,
+        path: module_path,
+    };
     Ok(plan)
 }
 

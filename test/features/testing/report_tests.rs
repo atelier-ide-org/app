@@ -292,3 +292,52 @@ fn a_name_of_the_source_takes_the_ones_made_from_it() {
 fn colors_go() {
     assert_eq!(plain("\u{1b}[1;31mred\u{1b}[0m\r\n"), "red\n");
 }
+
+#[test]
+fn go_test_json_gives_the_cases_and_the_output() {
+    let module = std::env::temp_dir().join(format!("atelier-go-report-{}", std::process::id()));
+    let package = module.join("store");
+    fs_write(
+        &package.join("store_test.go"),
+        "package store\n\nfunc TestAdd(t *testing.T) {\n}\n",
+    );
+    let mut go = GoTest::new(module.clone(), "example.com/app".into());
+    assert_eq!(go.package_dir("example.com/app/store"), package);
+    assert_eq!(go.package_dir("example.com/app"), module);
+
+    let start = go.line(r#"{"Action":"run","Package":"example.com/app/store","Test":"TestAdd"}"#);
+    assert_eq!(start, GoLine::default());
+    let run = go.line(r#"{"Action":"output","Package":"example.com/app/store","Test":"TestAdd","Output":"=== RUN   TestAdd\n"}"#);
+    assert_eq!(run.shown.as_deref(), Some("=== RUN   TestAdd"));
+    go.line(r#"{"Action":"output","Package":"example.com/app/store","Test":"TestAdd","Output":"    store_test.go:4: wrong total\n"}"#);
+    let ended = go.line(
+        r#"{"Action":"fail","Package":"example.com/app/store","Test":"TestAdd","Elapsed":0.01}"#,
+    );
+    let case = ended.case.expect("case");
+    assert_eq!(case.shown, vec!["store", "TestAdd"]);
+    assert_eq!(case.path, vec!["TestAdd"]);
+    assert_eq!(case.status, Status::Failed);
+    assert_eq!(case.message, "store_test.go:4: wrong total");
+    assert_eq!(case.file, Some(package.join("store_test.go")));
+    assert_eq!(case.line, Some(2));
+    assert_eq!(case.seconds, Some(0.01));
+
+    let sub = go.line(
+        r#"{"Action":"pass","Package":"example.com/app/store","Test":"TestAdd/one","Elapsed":0}"#,
+    );
+    assert_eq!(
+        sub.case.expect("case").shown,
+        vec!["store", "TestAdd", "one"]
+    );
+    // What is not an event is shown as it is.
+    assert_eq!(
+        go.line("# example.com/app").shown.as_deref(),
+        Some("# example.com/app")
+    );
+    let _ = std::fs::remove_dir_all(&module);
+}
+
+fn fs_write(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+    std::fs::write(path, text).expect("file");
+}

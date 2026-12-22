@@ -541,6 +541,145 @@ pub fn pytest_line(line: &str, places: &Places) -> Option<Case> {
     })
 }
 
+// ---- go test -----------------------------------------------------------------------------
+
+/// Reads the events of `go test -json` line by line: the tests as they end, and the output
+/// to show in place of the JSON.
+pub struct GoTest {
+    module: PathBuf,
+    /// The path of the module, as the packages start with it.
+    path: String,
+    /// What each running test printed, by package and name.
+    output: HashMap<(String, String), String>,
+    /// Where the functions of the tests of a package are: name, file, 0-based line.
+    places: HashMap<String, Vec<(String, PathBuf, usize)>>,
+}
+
+/// What a line of `go test -json` tells.
+#[derive(Debug, Default, PartialEq)]
+pub struct GoLine {
+    /// The text to show; none for an event without output.
+    pub shown: Option<String>,
+    pub case: Option<Case>,
+}
+
+impl GoTest {
+    pub fn new(module: PathBuf, path: String) -> Self {
+        Self {
+            module,
+            path,
+            output: HashMap::new(),
+            places: HashMap::new(),
+        }
+    }
+
+    /// The folder of a package of the module: `example.com/app/store` is `<module>/store`.
+    pub fn package_dir(&self, package: &str) -> PathBuf {
+        let rest = match package.strip_prefix(&self.path) {
+            Some(rest) if !self.path.is_empty() => rest.trim_start_matches('/'),
+            _ => "",
+        };
+        rest.split('/')
+            .filter(|p| !p.is_empty())
+            .fold(self.module.clone(), |dir, part| dir.join(part))
+    }
+
+    /// The file and the line of the function of a test, read from the `_test.go` files of its
+    /// package.
+    fn place(&mut self, package: &str, name: &str) -> Option<(PathBuf, usize)> {
+        let dir = self.package_dir(package);
+        let found = self.places.entry(package.to_string()).or_insert_with(|| {
+            let mut out = Vec::new();
+            let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.to_string_lossy().ends_with("_test.go"))
+                .collect();
+            files.sort();
+            for file in files {
+                let Ok(text) = std::fs::read_to_string(&file) else {
+                    continue;
+                };
+                for (line, content) in text.lines().enumerate() {
+                    if let Some(rest) = content.strip_prefix("func ") {
+                        let name: String = rest
+                            .chars()
+                            .take_while(|c| c.is_alphanumeric() || *c == '_')
+                            .collect();
+                        if !name.is_empty() {
+                            out.push((name, file.clone(), line));
+                        }
+                    }
+                }
+            }
+            out
+        });
+        found
+            .iter()
+            .find(|(n, _, _)| n == name)
+            .map(|(_, file, line)| (file.clone(), *line))
+    }
+
+    pub fn line(&mut self, line: &str) -> GoLine {
+        let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
+            // What is not an event (an error of the build) is shown as it is.
+            return GoLine {
+                shown: Some(line.to_string()),
+                case: None,
+            };
+        };
+        let text = |key: &str| event[key].as_str().unwrap_or_default().to_string();
+        let (action, package, test) = (text("Action"), text("Package"), text("Test"));
+        let output = text("Output");
+        let shown = (!output.is_empty()).then(|| output.trim_end_matches('\n').to_string());
+        if test.is_empty() {
+            return GoLine { shown, case: None };
+        }
+        let key = (package.clone(), test.clone());
+        let status = match action.as_str() {
+            "output" => {
+                // The `=== RUN` lines are the runner's, not the test's.
+                let own = !output.starts_with("=== ") && !output.trim_start().starts_with("--- ");
+                if own {
+                    self.output.entry(key).or_default().push_str(&output);
+                }
+                return GoLine { shown, case: None };
+            }
+            "pass" => Status::Passed,
+            "fail" => Status::Failed,
+            "skip" => Status::Skipped,
+            _ => return GoLine { shown, case: None },
+        };
+        let message = self.output.remove(&key).unwrap_or_default();
+        let path: Vec<String> = test.split('/').map(str::to_string).collect();
+        let place = self.place(&package, &path[0]);
+        let label = match package.strip_prefix(&self.path) {
+            Some("") if !self.path.is_empty() => {
+                package.rsplit('/').next().unwrap_or("").to_string()
+            }
+            Some(rest) if !self.path.is_empty() => rest.trim_start_matches('/').to_string(),
+            _ => package.clone(),
+        };
+        let mut shown_path = vec![label];
+        shown_path.extend(path.iter().cloned());
+        GoLine {
+            shown,
+            case: Some(Case {
+                shown: shown_path,
+                file: place.as_ref().map(|(file, _)| file.clone()),
+                line: place.map(|(_, line)| line).filter(|_| path.len() == 1),
+                path,
+                id: test,
+                status,
+                seconds: event["Elapsed"].as_f64(),
+                message: message.trim().to_string(),
+            }),
+        }
+    }
+}
+
 // ---- The names of the source -------------------------------------------------------------
 
 /// Whether a name of the results is the one of the source: the same, or the one the runner

@@ -148,3 +148,50 @@ class AppTest {
         vec![one(1, Kind::Main, "App > main", false)]
     );
 }
+
+#[test]
+fn go_tests_and_main() {
+    let tests = "\
+package store
+
+import \"testing\"
+
+func TestAdd(t *testing.T) {}
+
+func TestTable(t *testing.T) {
+\tt.Run(\"one\", func(t *testing.T) {})
+}
+
+func BenchmarkAdd(b *testing.B) {}
+
+func Testing() {}
+
+func helper() {}
+";
+    assert_eq!(
+        found("store_test.go", tests),
+        vec![
+            one(4, Kind::Test, "TestAdd", false),
+            one(6, Kind::Test, "TestTable", true),
+            one(10, Kind::Test, "BenchmarkAdd", false),
+        ]
+    );
+    let program = "package main\n\nfunc main() {}\n";
+    assert_eq!(
+        found("main.go", program),
+        vec![one(2, Kind::Main, "main", false)]
+    );
+    // `main` of another package is a function as another.
+    assert!(found("lib.go", "package lib\n\nfunc main() {}\n").is_empty());
+}
+
+#[test]
+fn go_test_kinds() {
+    assert_eq!(go_test_kind("TestAdd"), Some("Test"));
+    assert_eq!(go_test_kind("Test"), Some("Test"));
+    assert_eq!(go_test_kind("Test_add"), Some("Test"));
+    assert_eq!(go_test_kind("ExampleStore_Add"), Some("Example"));
+    assert_eq!(go_test_kind("FuzzParse"), Some("Fuzz"));
+    assert_eq!(go_test_kind("Testing"), None);
+    assert_eq!(go_test_kind("helper"), None);
+}

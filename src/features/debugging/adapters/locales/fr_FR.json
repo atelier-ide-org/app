@@ -1,8 +1,8 @@
 {
   "debugging.adapters.wsl": "Le débogage n'est pas encore disponible pour un projet ouvert dans WSL.",
   "debugging.adapters.nothing": "Rien à déboguer : ouvrez un fichier ou choisissez une configuration d'exécution.",
-  "debugging.adapters.unsupported_file": "{file} ne peut pas être débogué : Atelier débogue les fichiers Rust, JavaScript, TypeScript, Python et Java.",
-  "debugging.adapters.unsupported_command": "« {command} » ne peut pas être débogué. Atelier débogue : cargo run, cargo test, node fichier.js, npm run script (aussi pnpm, yarn, bun run, npx), tsx fichier.ts, python fichier.py et python -m module.",
+  "debugging.adapters.unsupported_file": "{file} ne peut pas être débogué : Atelier débogue les fichiers Rust, JavaScript, TypeScript, Python, Java et Go.",
+  "debugging.adapters.unsupported_command": "« {command} » ne peut pas être débogué. Atelier débogue : cargo run, cargo test, node fichier.js, npm run script (aussi pnpm, yarn, bun run, npx), tsx fichier.ts, python fichier.py, python -m module, go run, go test et un programme compilé depuis C ou C++ (./build/app).",
   "debugging.adapters.open_quote": "La commande a un guillemet qui n'est pas fermé.",
   "debugging.adapters.shell": "La commande utilise « {word} », que seul un shell comprend : Atelier débogue un seul programme.",
   "debugging.adapters.unsupported_system": "{name} n'a pas de version pour ce système.",
@@ -26,5 +26,8 @@
   "debugging.adapters.no_python": "Python est introuvable : installez-le, ou choisissez-en un dans Runtimes.",
   "debugging.adapters.python_failed": "Python n'a pas pu démarrer : {error}",
   "debugging.adapters.installing_debugpy": "Installation de debugpy…",
-  "debugging.adapters.no_inspector": "Le processus Node.js {pid} n'a pas pu ouvrir son inspecteur : {error}"
+  "debugging.adapters.no_inspector": "Le processus Node.js {pid} n'a pas pu ouvrir son inspecteur : {error}",
+  "debugging.adapters.no_go": "Go est introuvable : installez-le depuis https://go.dev/dl.",
+  "debugging.adapters.no_delve": "Delve est introuvable : installez-le avec go install github.com/go-delve/delve/cmd/dlv@latest.",
+  "debugging.adapters.installing_delve": "Installation de Delve…"
 }
