@@ -114,8 +114,7 @@ impl View {
         let failed = results.map_or(0, |r| r.count(Status::Failed));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            let keys = crate::i18n::shortcut("Ctrl+F5");
-            let rerun = format!("{} ({keys})", tr!("testing.rerun"));
+            let rerun = crate::keymap::tip(tr!("testing.rerun"), "run.rerun");
             if ui::icon_button_enabled(ui, "rerun", again && !running, &rerun).clicked() {
                 *action = Some(Action::Rerun);
             }

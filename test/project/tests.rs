@@ -43,6 +43,10 @@ fn language_extensions() {
         ("events.ndjson", "ndjson"),
         ("session.JSONL", "ndjson"),
         ("yarn.lock", "txt"),
+        ("Dockerfile", "dockerfile"),
+        ("Dockerfile.dev", "dockerfile"),
+        ("Containerfile", "dockerfile"),
+        ("api.Dockerfile", "dockerfile"),
     ] {
         assert_eq!(language(Path::new(name)), expected);
     }

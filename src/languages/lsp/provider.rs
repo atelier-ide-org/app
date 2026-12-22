@@ -81,6 +81,16 @@ pub trait Language: Send + Sync + 'static {
     /// How to start the server for a project; None when it is not installed. Called on a
     /// thread of its own: it may run programs.
     fn find_server(&self, root: &Path) -> Option<Launch>;
+    /// Starts the server for a project; None when it is not installed. Called on a thread of
+    /// its own. A language whose server another part of the IDE may have started gives that one.
+    fn start_server(
+        &self,
+        root: &Path,
+        repaint: Arc<dyn Fn() + Send + Sync>,
+    ) -> Option<Result<Arc<Client>, String>> {
+        self.find_server(root)
+            .map(|launch| Client::start(&launch, root, repaint).map_err(|e| format!("{e:#}")))
+    }
     fn control(&self) -> &'static Mutex<Control>;
     /// Why an action needs the server, and how to install it.
     fn needs_server(&self) -> String;
@@ -244,9 +254,7 @@ impl<L: Language> LspProvider<L> {
                 let (lang, root, repaint) =
                     (self.lang.clone(), self.root.clone(), self.repaint.clone());
                 std::thread::spawn(move || {
-                    let started = lang.find_server(&root).map(|launch: Launch| {
-                        Client::start(&launch, &root, repaint.clone()).map_err(|e| format!("{e:#}"))
-                    });
+                    let started = lang.start_server(&root, repaint.clone());
                     answer.fulfill(started);
                     repaint();
                 });
@@ -734,6 +742,52 @@ impl<L: Language> Provider for LspProvider<L> {
         answer
     }
 
+    /// The fix of all the problems of the file, and the preferred quick fix of each problem: one
+    /// request for each, a hundred problems at most.
+    fn safe_fixes(
+        &mut self,
+        doc: &DocRef,
+        text: &str,
+    ) -> Oneshot<Vec<crate::languages::fixes::SafeFix>> {
+        let Some((client, uri)) = self.target(doc.key) else {
+            return Oneshot::ready(Vec::new());
+        };
+        let (found, _) = client.diagnostics(&lsp::normalize_uri(&uri));
+        let ask = |start: (usize, usize),
+                   end: (usize, usize),
+                   diagnostics: Vec<Value>,
+                   only: &str| {
+            let params = json!({
+                "textDocument": {"uri": uri},
+                "range": {"start": {"line": start.0, "character": start.1}, "end": {"line": end.0, "character": end.1}},
+                "context": {"diagnostics": diagnostics, "only": [only], "triggerKind": 1},
+            });
+            let answer = Oneshot::pending();
+            let slot = answer.clone();
+            let (snapshot, address) = (text.to_string(), uri.clone());
+            let at = (only == "quickfix").then(|| from_position(text, start.0, start.1));
+            client.request("textDocument/codeAction", params, move |result| {
+                let fixes = result
+                    .map(|r| crate::languages::fixes::from_server(&r, &address, &snapshot, at))
+                    .unwrap_or_default();
+                slot.fulfill(fixes);
+            });
+            answer
+        };
+        let mut parts = vec![ask(
+            (0, 0),
+            to_position(text, text.len()),
+            Vec::new(),
+            "source.fixAll",
+        )];
+        for d in found.into_iter().take(100) {
+            parts.push(ask(d.start, d.end, vec![d.raw], "quickfix"));
+        }
+        crate::languages::join(parts, Some(self.repaint.clone()), |got| {
+            got.into_iter().flatten().flatten().collect()
+        })
+    }
+
     /// The server's formatter; without it, or when it cannot, the language's own.
     fn format(&mut self, doc: &DocRef, text: &str) -> Oneshot<Result<Vec<TextEdit>, String>> {
         let answer = Oneshot::pending();
@@ -855,6 +909,10 @@ impl<L: Language> Provider for LspProvider<L> {
             .into_iter()
             .filter_map(|(uri, list)| Some((lsp::uri_to_path(&uri)?, list)))
             .collect()
+    }
+
+    fn server_edits(&mut self) -> Vec<lsp::workspace::ServerEdit> {
+        self.client().map(|c| c.take_edits()).unwrap_or_default()
     }
 
     fn status(&self) -> String {

@@ -6,10 +6,13 @@
 //! for `package.json`, GitHub for `.github/workflows/*.yml`), or when it names one: with its
 //! `$schema` key in JSON, with a `# yaml-language-server: $schema=…` comment in YAML. The name is a
 //! file of the project (a path relative to the file), or the address of a schema a plugin brings.
-//! Other addresses are not downloaded.
+//! Else the catalog of SchemaStore names the schema of many files (`store`): those schemas, and
+//! the other addresses a file names, are downloaded once and kept. A schema chosen for a file in
+//! the status bar comes before all of them.
 
 pub mod parse;
 pub mod schema;
+pub mod store;
 pub mod yaml;
 
 use super::{
@@ -160,6 +163,8 @@ struct Document {
 
 pub struct Json {
     registry: Registry,
+    /// The schemas of SchemaStore, and the ones chosen for the files.
+    store: Arc<store::Store>,
     documents: HashMap<u64, Document>,
     /// The schemas of the plugins, read once.
     parsed: HashMap<usize, Arc<Value>>,
@@ -167,11 +172,40 @@ pub struct Json {
 
 impl Json {
     pub fn new(registry: Registry) -> Self {
+        Self::with_store(registry, store::global())
+    }
+
+    pub fn with_store(registry: Registry, store: Arc<store::Store>) -> Self {
         Self {
             registry,
+            store,
             documents: HashMap::new(),
             parsed: HashMap::new(),
         }
+    }
+
+    /// Grows when the schemas of the plugins change, or a schema is downloaded or chosen.
+    fn generation(&self) -> u64 {
+        let (registry, _) = self.registry.get();
+        registry.wrapping_add(self.store.generation())
+    }
+
+    /// The schema at an address: one a plugin brings, else the one downloaded.
+    fn schema_at(&mut self, address: &str) -> Option<Arc<Value>> {
+        let (_, schemas) = self.registry.get();
+        let bare = |a: &str| {
+            a.trim_end_matches('#')
+                .trim_start_matches("https://")
+                .trim_start_matches("http://")
+                .to_string()
+        };
+        if let Some(found) = schemas
+            .iter()
+            .find(|s| s.urls.iter().any(|u| bare(u) == bare(address)))
+        {
+            return self.plugin_schema(found);
+        }
+        self.store.schema(address)
     }
 
     fn plugin_schema(&mut self, schema: &'static Schema) -> Option<Arc<Value>> {
@@ -184,12 +218,19 @@ impl Json {
         Some(value)
     }
 
-    /// The schema of a document, and its name: the one it names, else the one of its place.
+    /// The schema of a document, and its name: the one chosen for it, else the one it names,
+    /// else the one a plugin brings for its place, else the one of SchemaStore.
     fn schema_of(
         &mut self,
         path: Option<&Path>,
         named: Option<&str>,
     ) -> Option<(String, Arc<Value>)> {
+        if let Some(choice) = path.and_then(|p| self.store.choice(p)) {
+            return match choice {
+                store::Choice::Nothing => None,
+                store::Choice::Url { name, url } => Some((name, self.schema_at(&url)?)),
+            };
+        }
         let (_, schemas) = self.registry.get();
         if let Some(address) = named {
             let address = address.trim_end_matches('#');
@@ -205,7 +246,13 @@ impl Json {
                 return Some((found.name.to_string(), self.plugin_schema(found)?));
             }
             if address.contains("://") {
-                return None;
+                let name = address
+                    .trim_end_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(address)
+                    .to_string();
+                return Some((name, self.store.schema(address)?));
             }
             let file = Path::new(address.trim_start_matches("file:"));
             let file = match path.and_then(Path::parent) {
@@ -218,8 +265,11 @@ impl Json {
             return Some((name, Arc::new(value)));
         }
         let path = path?;
-        let found = schemas.iter().find(|s| s.applies_to(path))?;
-        Some((found.name.to_string(), self.plugin_schema(found)?))
+        if let Some(found) = schemas.iter().find(|s| s.applies_to(path)) {
+            return Some((found.name.to_string(), self.plugin_schema(found)?));
+        }
+        let entry = self.store.entry_for(path)?;
+        Some((entry.name, self.store.schema(&entry.url)?))
     }
 
     /// The values hook of the plugin schema of a document, found as `schema_of` finds it.
@@ -245,6 +295,10 @@ impl Json {
     fn check(&mut self, language: &str, text: &str, path: Option<&Path>) -> Vec<Diagnostic> {
         let read = read(language, text);
         let schema = self.schema_of(path, read.named.as_deref());
+        if let Some(path) = path {
+            self.store
+                .note_used(path, schema.as_ref().map(|(name, _)| name.as_str()));
+        }
         // A YAML file without a schema may be a template (Helm, `{{ }}`): not YAML yet.
         if language == "yaml" && schema.is_none() {
             return Vec::new();
@@ -373,7 +427,7 @@ impl Provider for Json {
     }
 
     fn update(&mut self, doc: &DocRef, text: &str, _version: u64) {
-        let (generation, _) = self.registry.get();
+        let generation = self.generation();
         let diagnostics = Arc::new(self.check(&doc.language, text, doc.path.as_deref()));
         self.documents.insert(
             doc.key,
@@ -392,14 +446,14 @@ impl Provider for Json {
     }
 
     fn diagnostics(&mut self, key: u64) -> Arc<Vec<Diagnostic>> {
-        let (generation, _) = self.registry.get();
+        let generation = self.generation();
         let Some(document) = self.documents.get(&key) else {
             return Arc::default();
         };
         if document.generation == generation {
             return document.diagnostics.clone();
         }
-        // A plugin was turned on or off: its schema comes or goes.
+        // A plugin was turned on or off, or a schema was downloaded or chosen.
         let (language, text, path) = (
             document.language.clone(),
             document.text.clone(),

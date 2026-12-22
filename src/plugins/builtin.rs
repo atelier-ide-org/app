@@ -27,7 +27,8 @@ pub struct ToolWindow {
     /// Name of an icon of the IntelliJ set (`ui::icon_source`).
     pub icon: &'static str,
     pub dock: Dock,
-    /// With the English names of the keys: `i18n::shortcut` shows it.
+    /// Its shortcut by default (several separated by commas), with the English names of the
+    /// keys: the action `window.<id>` of the keymap, which the user can change.
     pub shortcut: &'static str,
 }
 
@@ -47,6 +48,40 @@ pub struct LineMark {
     /// What the lines were before a change or a deletion, shown under the mouse: the same text
     /// for every line of a block.
     pub before: Option<std::sync::Arc<str>>,
+    /// How to put the block back as it was (Rollback Lines): the same for every line of a block.
+    pub revert: Option<std::sync::Arc<Revert>>,
+}
+
+/// What a block of changed lines was, to put it back in the document (Rollback Lines).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Revert {
+    /// The lines of the block in the document (0-based, the end excluded): empty for lines
+    /// deleted, which go back before `lines.start`.
+    pub lines: std::ops::Range<usize>,
+    /// The old lines, their ends included.
+    pub text: String,
+}
+
+impl Revert {
+    /// The range of `doc` to replace, and its old text, with the line ends of `doc`.
+    pub fn edit(&self, doc: &str) -> (std::ops::Range<usize>, String) {
+        let line_start = |line: usize| {
+            if line == 0 {
+                return 0;
+            }
+            doc.match_indices('\n')
+                .nth(line - 1)
+                .map_or(doc.len(), |(i, _)| i + 1)
+        };
+        let start = line_start(self.lines.start);
+        let end = line_start(self.lines.end).max(start);
+        let text = if doc.contains("\r\n") {
+            self.text.replace("\r\n", "\n").replace('\n', "\r\n")
+        } else {
+            self.text.clone()
+        };
+        (start..end, text)
+    }
 }
 
 impl MarkKind {
@@ -85,6 +120,35 @@ pub struct FolderMark {
 pub struct Command {
     pub id: &'static str,
     pub label: String,
+}
+
+/// What the commit changes in the files it takes whole before it is made, as IntelliJ's
+/// "Before Commit" options.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CommitChecks {
+    pub reformat: bool,
+    pub optimize_imports: bool,
+    /// Applies the fixes the language servers mark as safe.
+    pub cleanup: bool,
+}
+
+impl CommitChecks {
+    pub fn any(self) -> bool {
+        self.reformat || self.optimize_imports || self.cleanup
+    }
+}
+
+/// A fix of the problems of a file, safe to apply without asking.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProblemFix {
+    pub path: PathBuf,
+    /// The 0-based line of the problem it fixes; None for the fix of all the problems of the
+    /// file.
+    pub line: Option<usize>,
+    pub title: String,
+    pub edits: Vec<crate::languages::TextEdit>,
+    /// The text the edits are for, hashed: they are applied only to that text.
+    pub stamp: u64,
 }
 
 /// An error or warning found in a document, for the Problems window.
@@ -129,6 +193,79 @@ pub struct RunMark {
     pub state: RunState,
 }
 
+/// What a coverage run says of a line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CoverState {
+    Covered,
+    /// It ran, but some of its branches never did.
+    Partial,
+    Uncovered,
+}
+
+impl CoverState {
+    /// The color of its bar in the gutter, as IntelliJ's.
+    pub fn color(self) -> Color32 {
+        match self {
+            Self::Covered => Color32::from_rgb(0x5F, 0xB8, 0x65),
+            Self::Partial => Color32::from_rgb(0xE5, 0xB5, 0x3A),
+            Self::Uncovered => Color32::from_rgb(0xE5, 0x5B, 0x5B),
+        }
+    }
+}
+
+/// A line of a document measured by a coverage run.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CoverMark {
+    /// 0-based.
+    pub line: usize,
+    pub state: CoverState,
+    /// How many times it ran (for JaCoCo, the instructions of the line that ran).
+    pub hits: u64,
+}
+
+/// How the breakpoint of a line is drawn.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BreakState {
+    /// Set; no program is being debugged, or its adapter has not answered yet.
+    Set,
+    /// The adapter placed it: the program stops there.
+    Verified,
+    /// The adapter could not place it (no code on this line).
+    Unverified,
+    /// Turned off by the user, kept with its settings: a hollow dot.
+    Disabled,
+    /// On, but every breakpoint is muted: a grey dot.
+    Muted,
+}
+
+impl BreakState {
+    /// Whether the program may stop there, and its line is tinted.
+    pub fn active(self) -> bool {
+        matches!(self, BreakState::Set | BreakState::Verified)
+    }
+}
+
+/// What a breakpoint does besides stopping, which its dot shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum BreakKind {
+    /// It stops, each time.
+    #[default]
+    Line,
+    /// It stops only when its condition holds, or after so many hits.
+    Conditional,
+    /// It writes a message and does not stop.
+    Log,
+}
+
+/// A breakpoint of a document.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct BreakMark {
+    /// 0-based.
+    pub line: usize,
+    pub state: BreakState,
+    pub kind: BreakKind,
+}
+
 /// The active editor: where the caret is and what is selected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditorSnapshot {
@@ -138,6 +275,28 @@ pub struct EditorSnapshot {
     pub line: usize,
     pub column: usize,
     pub selection: Option<String>,
+}
+
+/// The active document, as the Structure window follows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outline {
+    /// Which document it is: another key, another document.
+    pub key: u64,
+    pub path: Option<PathBuf>,
+    /// Changes with each edit of its text.
+    pub revision: u64,
+    /// The byte offset of the caret.
+    pub cursor: usize,
+}
+
+/// What can be done to a run configuration from the Services window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunAction {
+    /// Runs it, ending the run still going first (Rerun).
+    Run,
+    Stop,
+    /// Shows its console.
+    Show,
 }
 
 /// What a built-in plugin may ask the IDE.
@@ -151,6 +310,12 @@ pub trait Host {
     /// run widget offers again, in a terminal tab of its own.
     fn run_configuration(&mut self, _name: String, command: String) {
         self.run_in_new_terminal(command);
+    }
+    /// Runs a command in the run console named `name`, without a run configuration: the console
+    /// of the last run of that name is taken again (its run ended first), else a new one opens.
+    /// For what a tool window follows (the logs of a container), one console each.
+    fn run_console(&mut self, name: String, command: String) {
+        self.run_configuration(name, command);
     }
     /// Runs the active file as the Run button does when there is no configuration.
     fn run_active_file(&mut self) {}
@@ -175,6 +340,25 @@ pub trait Host {
     /// The syntax errors of these files, read now (the check before a commit).
     fn inspect_files(&self, _files: &[PathBuf]) -> Vec<Problem> {
         Vec::new()
+    }
+    /// Starts reformatting, optimizing the imports of and cleaning up these files, saved, before a
+    /// commit; false when there is nothing to do. [`Host::commit_checks_done`] tells the end.
+    fn start_commit_checks(&mut self, _files: &[PathBuf], _checks: CommitChecks) -> bool {
+        false
+    }
+    /// Once the checks started before a commit are done and their changes written: how many
+    /// files they changed.
+    fn commit_checks_done(&mut self) -> Option<usize> {
+        Some(0)
+    }
+    /// The safe fixes of the problems of these files, asked in the background.
+    fn problem_fixes(&mut self, _files: &[PathBuf]) -> crate::languages::Oneshot<Vec<ProblemFix>> {
+        crate::languages::Oneshot::ready(Vec::new())
+    }
+    /// Applies fixes to their files, those whose text did not change since, and saves them; how
+    /// many files changed.
+    fn apply_fixes(&mut self, _fixes: Vec<ProblemFix>) -> usize {
+        0
     }
     /// Opens a file with a range selected: 0-based line, column and length in characters.
     fn open_at(&mut self, path: PathBuf, _line: usize, _column: usize, _length: usize) {
@@ -203,8 +387,50 @@ pub trait Host {
         let colon = tr!("text");
         self.notify(format!("{prefix}{title}{colon}{text}"));
     }
+    /// The run configuration chosen in the run widget: its name, its command and its folder
+    /// (relative to the project, empty for the project). None: the current file is what runs.
+    fn selected_run(&self) -> Option<(String, String, String)> {
+        None
+    }
     /// Shows a diff in a tab of the editor (the Git plugin, for a change or a commit).
     fn open_diff(&mut self, _request: crate::diff_tab::DiffRequest) {}
+    /// Shows `text` in a read-only tab of the editor without a file, titled `title` and colored
+    /// as a file of `extension` (`json`, `yaml`…). The same title opened again replaces its tab.
+    fn open_text(&mut self, _title: String, _text: String, _extension: &str) {}
+    /// The active document, for the Structure window. None without a document of text.
+    fn outline(&self) -> Option<Outline> {
+        None
+    }
+    /// Asks for the structure of the active document, as File Structure (Ctrl+F12) does.
+    fn outline_symbols(&self) -> Option<crate::languages::Oneshot<Vec<crate::languages::Symbol>>> {
+        None
+    }
+    /// Selects a range of bytes of the active document and scrolls to it.
+    fn select_in_editor(&mut self, _range: std::ops::Range<usize>) {}
+    /// Puts `text` in place of the selection of the active editor (at its caret), as an edit
+    /// that can be undone.
+    fn insert_text(&mut self, _text: &str) {}
+    /// The text of the active document and the bytes of its selection (an empty range at the
+    /// caret). None without a document of text.
+    fn active_text(&self) -> Option<(String, std::ops::Range<usize>)> {
+        None
+    }
+    /// The files of the project whose name matches `query` as Go to File finds them, the
+    /// closest first.
+    fn find_files(&mut self, _query: &str) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    /// Opens Settings on the page of the AI assistant (Tools > AI Assistant).
+    fn open_ai_settings(&mut self) {}
+    /// The run configurations of the project and how their last run went (none: not run).
+    fn run_configurations(&self) -> Vec<(String, Option<crate::features::services::State>)> {
+        Vec::new()
+    }
+    fn run_action(&mut self, _name: &str, _action: RunAction) {}
+    /// What the plugins list in the Services window ([`BuiltinPlugin::services`]).
+    fn plugin_services(&self) -> Vec<crate::features::services::Item> {
+        Vec::new()
+    }
 }
 
 #[allow(unused_variables)]
@@ -261,6 +487,11 @@ pub trait BuiltinPlugin {
     /// Widgets of the status bar, laid out right to left.
     fn status_bar(&mut self, ui: &mut egui::Ui, host: &mut dyn Host) {}
     fn tool_window(&mut self, id: &str, ui: &mut egui::Ui, host: &mut dyn Host) {}
+    /// What the plugin runs or connects to, for the Services window (Alt+8): a debug session,
+    /// the contexts of Kubernetes. Asked only while that window shows.
+    fn services(&self) -> Vec<crate::features::services::Item> {
+        Vec::new()
+    }
     /// Floating windows and dialogs.
     fn windows(&mut self, ctx: &egui::Context, host: &mut dyn Host) {}
     fn commands(&self) -> Vec<Command> {
@@ -278,6 +509,11 @@ pub trait BuiltinPlugin {
     }
     /// A folder this plugin shows differently in the project tree (a Git submodule).
     fn folder_mark(&self, path: &Path) -> Option<FolderMark> {
+        None
+    }
+    /// A short label after the name of a file or folder in the project tree, in its color (the
+    /// coverage of the last run). Asked for each row drawn: a lookup, nothing slower.
+    fn tree_label(&self, path: &Path) -> Option<(String, Color32)> {
         None
     }
     /// The ignore file that ignores `path` (`.gitignore`, `.dockerignore`…), when a plugin knows
@@ -312,8 +548,25 @@ pub trait BuiltinPlugin {
     fn run_marks(&mut self, path: &Path, language: &str, text: &str) -> Vec<RunMark> {
         Vec::new()
     }
+    /// The lines of the document the last coverage run measured, sorted by line: a bar next to
+    /// the change markers says whether each ran.
+    fn coverage_marks(&mut self, path: &Path) -> Option<std::sync::Arc<[CoverMark]>> {
+        None
+    }
     /// The icon of a line of [`BuiltinPlugin::run_marks`] was clicked (0-based).
     fn run_mark(&mut self, path: &Path, line: usize, host: &mut dyn Host) {}
+    /// The breakpoints of the document: a red dot takes the place of the number of their line.
+    fn breakpoints(&mut self, path: &Path, text: &str) -> Vec<BreakMark> {
+        Vec::new()
+    }
+    /// The number of a line was clicked (0-based), or Ctrl+F8 pressed on it: its breakpoint is
+    /// set, or removed.
+    fn toggle_breakpoint(&mut self, path: &Path, line: usize, host: &mut dyn Host) {}
+    /// The line (0-based) of the document the debugged program is stopped at: the editor
+    /// highlights it.
+    fn execution_line(&self, path: &Path) -> Option<usize> {
+        None
+    }
     /// Text shown left of the line numbers, one line per editor line (e.g. blame annotations).
     fn annotations(&mut self, path: &Path) -> Option<String> {
         None
@@ -407,12 +660,26 @@ pub fn all() -> Vec<Box<dyn BuiltinPlugin>> {
         Box::new(crate::languages::css::CssPlugin),
         Box::new(crate::languages::html::HtmlPlugin),
         Box::new(crate::languages::python::PythonPlugin),
+        Box::new(crate::languages::go::GoPlugin),
+        Box::new(crate::languages::cpp::CppPlugin),
+        Box::new(crate::languages::kotlin::KotlinPlugin),
+        Box::new(crate::languages::csharp::CSharpPlugin),
         Box::new(crate::features::search::SearchPlugin::default()),
         Box::new(crate::features::problems::ProblemsPlugin::default()),
+        Box::new(crate::features::todo::TodoPlugin::default()),
+        Box::new(crate::features::structure::StructurePlugin::default()),
+        Box::new(crate::features::services::ServicesPlugin::default()),
         Box::new(crate::features::testing::TestingPlugin::default()),
+        Box::new(crate::features::debugging::DebuggingPlugin::default()),
+        Box::new(crate::features::coverage::CoveragePlugin::default()),
+        Box::new(crate::features::profiler::ProfilerPlugin::default()),
+        Box::new(crate::features::local_history::LocalHistoryPlugin::default()),
+        Box::new(crate::features::ai::chat::ChatPlugin::default()),
         Box::new(crate::plugins::builtins::image::ImagePlugin::default()),
         Box::new(crate::plugins::builtins::web::WebPlugin::default()),
         Box::new(crate::plugins::builtins::k8s::K8sPlugin::default()),
+        Box::new(crate::plugins::builtins::docker::DockerPlugin::default()),
+        Box::new(crate::plugins::builtins::http::HttpPlugin::default()),
         Box::new(crate::plugins::builtins::node::NodePlugin::default()),
         Box::new(crate::plugins::builtins::cargo::CargoPlugin::default()),
         Box::new(crate::plugins::builtins::runtimes::RuntimesPlugin::default()),

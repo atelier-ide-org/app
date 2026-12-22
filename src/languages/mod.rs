@@ -5,19 +5,29 @@
 //! (analysis done in Rust) or later (a language server answering in the background), through
 //! a [`Oneshot`] the editor polls.
 
+pub mod change_signature;
+pub mod cpp;
+pub mod csharp;
 pub mod css;
+pub mod downloads;
 pub mod external;
+pub mod fixes;
 pub mod format;
+pub mod go;
 pub mod html;
 pub mod inspect;
 pub mod java;
 pub mod javascript;
 pub mod json;
+pub mod kotlin;
+pub mod lexical;
 pub mod lsp;
+pub mod open_texts;
 pub mod python;
 pub mod rust;
 pub mod syntax;
 pub mod templates;
+pub mod toml;
 pub mod typescript;
 
 use std::{
@@ -317,6 +327,10 @@ pub trait Provider: Send {
     ) -> Oneshot<Vec<QuickFix>> {
         Oneshot::ready(Vec::new())
     }
+    /// The fixes the server marks safe for the problems of the document (Cleanup of a commit).
+    fn safe_fixes(&mut self, _doc: &DocRef, _text: &str) -> Oneshot<Vec<fixes::SafeFix>> {
+        Oneshot::ready(Vec::new())
+    }
     /// The edits that reformat the document (Reformat Code, Ctrl+Alt+L).
     fn format(&mut self, _doc: &DocRef, _text: &str) -> Oneshot<Result<Vec<TextEdit>, String>> {
         Oneshot::ready(Err(tr!("no_formatter_language").into()))
@@ -350,6 +364,11 @@ pub trait Provider: Send {
     /// The problems the language server found in the files of the project, open or not (a Rust
     /// server checks the whole project, a Java one too).
     fn workspace_diagnostics(&mut self) -> Vec<(PathBuf, Vec<lsp::ServerDiagnostic>)> {
+        Vec::new()
+    }
+    /// The changes the language server asked the IDE to make to the files since the last call
+    /// (`workspace/applyEdit`), or that its commands gave back.
+    fn server_edits(&mut self) -> Vec<lsp::workspace::ServerEdit> {
         Vec::new()
     }
 }
@@ -478,7 +497,13 @@ impl Service {
         service.add(Box::new(css::provider(root, repaint.clone())));
         service.add(Box::new(html::provider(root, repaint.clone())));
         service.add(Box::new(html::pug_provider(root, repaint.clone())));
-        service.add(Box::new(python::provider(root, repaint)));
+        service.add(Box::new(python::provider(root, repaint.clone())));
+        service.add(Box::new(go::provider(root, repaint.clone())));
+        service.add(Box::new(cpp::provider(root, repaint.clone())));
+        service.add(Box::new(kotlin::provider(root, repaint.clone())));
+        service.add(Box::new(csharp::provider(root, repaint.clone())));
+        json::store::global().set_repaint(repaint.clone());
+        service.add(Box::new(toml::provider(root, repaint)));
         service.add(Box::new(json::Json::new(service.schemas.clone())));
         service
     }
@@ -633,6 +658,20 @@ impl Service {
         }
         for external in inner.externals.iter().filter(|e| e.lints(path)) {
             external.document(path, &doc.language, text, version);
+        }
+    }
+
+    /// Tells the provider of an open document its text when the editor that shows it did not:
+    /// it changed while hidden (a refactoring made in another file changed it). Only for a
+    /// document the provider already knows, or one with changes not saved: a language server
+    /// then sees the text the refactorings read and change, not the one on disk.
+    pub fn sync_open(&self, doc: &DocRef, text: &str, version: u64, modified: bool) {
+        let known = self
+            .inner
+            .lock()
+            .is_ok_and(|inner| inner.versions.get(&doc.key).is_some_and(|v| *v != version));
+        if known || modified {
+            self.update(doc, text, version);
         }
     }
 
@@ -993,6 +1032,12 @@ impl Service {
         }
     }
 
+    /// The fixes of the problems of a document that are safe to apply without asking.
+    pub fn safe_fixes(&self, doc: &DocRef, text: &str) -> Oneshot<Vec<fixes::SafeFix>> {
+        self.with(&doc.language, |p, _| p.safe_fixes(doc, text))
+            .unwrap_or_else(|| Oneshot::ready(Vec::new()))
+    }
+
     /// The problems the language servers found in the files of the project; not the ones of
     /// the documents made from the code of pages, which are not files.
     pub fn workspace_diagnostics(&self) -> Vec<(PathBuf, Vec<lsp::ServerDiagnostic>)> {
@@ -1012,6 +1057,31 @@ impl Service {
                 !made.contains(path) && !path.to_string_lossy().contains(".format-")
             })
             .collect()
+    }
+
+    /// The changes the language servers asked for since the last call, for the window to make.
+    pub fn server_edits(&self) -> Vec<lsp::workspace::ServerEdit> {
+        let Ok(mut inner) = self.inner.lock() else {
+            return Vec::new();
+        };
+        inner
+            .providers
+            .iter_mut()
+            .flat_map(|p| p.server_edits())
+            .collect()
+    }
+
+    /// Runs the command of a refactoring of the language server of a document; its changes come
+    /// back through [`Service::server_edits`].
+    pub fn run_command(
+        &self,
+        doc: &DocRef,
+        command: &serde_json::Value,
+    ) -> Oneshot<Result<(), String>> {
+        match self.lsp_target(doc) {
+            Some((client, _)) => lsp::commands::run(&client, command),
+            None => Oneshot::ready(Err(tr!("lsp.server_stopped").into())),
+        }
     }
 
     /// The language server of a document, and the document's address, when it can be asked.

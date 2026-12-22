@@ -10,7 +10,7 @@
 pub mod agents;
 mod commits;
 mod pr;
-mod quality;
+pub(crate) mod quality;
 mod rework;
 mod server;
 mod sessions;
@@ -37,7 +37,8 @@ pub static TOOL_WINDOWS: [ToolWindow; 1] = [ToolWindow {
     title: crate::i18n::Text("mcp.ai_sessions"),
     icon: "mcp/icon",
     dock: Dock::Bottom,
-    shortcut: "Alt+7",
+    // Alt+7 is the Structure window's, as in IntelliJ, where AI tool windows have no shortcut.
+    shortcut: "",
 }];
 
 /// The address and secret of the running server, for the terminals started afterwards.
@@ -698,12 +699,6 @@ impl BuiltinPlugin for McpPlugin {
 
     fn tool_windows(&self) -> &'static [ToolWindow] {
         &TOOL_WINDOWS
-    }
-
-    fn shortcuts(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Num7)) {
-            host.show_tool_window(&TOOL_WINDOWS[0]);
-        }
     }
 
     fn tool_window(&mut self, id: &str, ui: &mut egui::Ui, host: &mut dyn Host) {

@@ -3,6 +3,7 @@
   "java.cannot_install_server": "Installation de jdtls impossible : {e}",
   "java.command_install": "Java : installer le serveur de langage (jdtls)",
   "java.command_restart": "Java : redémarrer le serveur de langage",
+  "java.debugger_checksum": "le fichier téléchargé n'est pas le {file} attendu",
   "java.installing_server": "Installation de jdtls…",
   "java.java_missing": "jdtls demande Java {min} ou plus récent : installez un JDK et définissez JAVA_HOME",
   "java.java_too_old": "jdtls demande Java {min} ou plus récent, et le Java trouvé est la version {version} : définissez JAVA_HOME sur un JDK plus récent",

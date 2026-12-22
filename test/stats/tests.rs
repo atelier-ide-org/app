@@ -52,6 +52,57 @@ fn a_tree_adds_the_process_and_all_that_it_started() {
 }
 
 #[test]
+fn the_programs_under_a_shell_are_its_descendants_without_the_console() {
+    let names: HashMap<u32, String> = [
+        (1, "pwsh.exe"),
+        (2, "conhost.exe"),
+        (3, "node.exe"),
+        (4, "node.exe"),
+        (5, "cargo.exe"),
+        (9, "other.exe"),
+    ]
+    .map(|(pid, name)| (pid, name.to_string()))
+    .into();
+    let children: HashMap<u32, Vec<u32>> =
+        [(1, vec![2, 3]), (3, vec![4, 1]), (7, vec![5]), (8, vec![9])].into();
+    assert_eq!(
+        programs_under(&children, &names, &[1]),
+        vec!["node.exe"],
+        "the shell, its console and a loop are left out, a name comes once"
+    );
+    assert_eq!(
+        programs_under(&children, &names, &[1, 7]),
+        vec!["cargo.exe", "node.exe"]
+    );
+    assert!(programs_under(&children, &names, &[2]).is_empty());
+    assert!(programs_under(&children, &names, &[]).is_empty());
+}
+
+#[test]
+fn a_program_started_by_a_shell_is_found_under_it() {
+    #[cfg(windows)]
+    let mut child = std::process::Command::new("ping")
+        .args(["-n", "60", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    #[cfg(not(windows))]
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    // This test process stands for the shell.
+    let found = running_under(&[std::process::id()]);
+    let _ = child.kill();
+    let _ = child.wait();
+    let name = if cfg!(windows) { "PING.EXE" } else { "sleep" };
+    assert!(
+        found.iter().any(|n| n.eq_ignore_ascii_case(name)),
+        "{found:?}"
+    );
+}
+
+#[test]
 fn what_a_process_started_is_counted_with_it() {
     // A child that sleeps for a few seconds, started by this test process.
     #[cfg(windows)]

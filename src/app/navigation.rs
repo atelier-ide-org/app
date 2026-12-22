@@ -285,6 +285,82 @@ impl Ide {
         };
     }
 
+    /// Ctrl+F11: the dialog that gives the bookmark of the caret line a description and a
+    /// number, setting one if the line has none.
+    pub(super) fn describe_caret_bookmark(&mut self) {
+        let Some(doc) = self.documents.get(self.active) else {
+            return;
+        };
+        let Some(path) = doc.path.clone() else {
+            return;
+        };
+        let line = doc.view.position(&doc.text).0 - 1;
+        let text = doc.text.lines().nth(line).unwrap_or("").to_string();
+        self.bookmark_dialog = Some(bookmarks::Dialog::of(&self.bookmarks, &path, line, &text));
+    }
+
+    /// Edit Bookmark Description, for a bookmark of the list or of the gutter.
+    pub(super) fn describe_bookmark(&mut self, path: &Path, line: usize) {
+        let Some(bookmark) = (self.bookmarks.iter()).find(|b| b.path == path && b.line == line)
+        else {
+            return;
+        };
+        let text = bookmark.text.clone();
+        self.bookmark_dialog = Some(bookmarks::Dialog::of(&self.bookmarks, path, line, &text));
+    }
+
+    /// The dialog of [`Self::describe_caret_bookmark`]: the description, and the number among
+    /// none and 1 to 9.
+    pub(super) fn bookmark_dialog(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = self.bookmark_dialog.as_mut() else {
+            return;
+        };
+        let modal = crate::ui::modal(ctx, "bookmark_description").show(ctx, |ui| {
+            ui.set_width(420.0);
+            crate::ui::dialog_title(ui, tr!("bookmark_description"));
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut dialog.description)
+                    .hint_text(&dialog.text)
+                    .desired_width(f32::INFINITY),
+            );
+            field.request_focus();
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(tr!("bookmark_number"));
+                if ui
+                    .selectable_label(dialog.number.is_none(), tr!("bookmark_no_number"))
+                    .clicked()
+                {
+                    dialog.number = None;
+                }
+                for n in 1..=9u8 {
+                    if ui
+                        .selectable_label(dialog.number == Some(n), n.to_string())
+                        .clicked()
+                    {
+                        dialog.number = Some(n);
+                    }
+                }
+            });
+            crate::ui::dialog_buttons(ui, tr!("ok"))
+        });
+        let (ok, cancel) = modal.inner;
+        if ok && let Some(dialog) = self.bookmark_dialog.take() {
+            bookmarks::describe(
+                &mut self.bookmarks,
+                &dialog.path,
+                dialog.line,
+                &dialog.text,
+                &dialog.description,
+                dialog.number,
+            );
+            bookmarks::save(&crate::cli::data_dir(), &self.root, &self.bookmarks);
+            self.status = tr!("bookmark_set").into();
+        } else if cancel || modal.should_close() {
+            self.bookmark_dialog = None;
+        }
+    }
+
     /// Ctrl+number: goes to the bookmark that has it.
     pub(super) fn go_to_bookmark(&mut self, number: u8) {
         let found = self
@@ -308,7 +384,7 @@ impl Ide {
         path: &Option<std::path::PathBuf>,
         text: &str,
         revision: u64,
-    ) -> Vec<(usize, Option<u8>)> {
+    ) -> Vec<(usize, Option<u8>, String)> {
         let Some(path) = path else {
             return Vec::new();
         };
@@ -324,7 +400,7 @@ impl Ide {
         }
         list.iter()
             .filter(|b| &b.path == path)
-            .map(|b| (b.line, b.number))
+            .map(|b| (b.line, b.number, b.description.clone()))
             .collect()
     }
 
@@ -337,6 +413,7 @@ impl Ide {
             .filter(|b| {
                 query.is_empty()
                     || b.text.to_lowercase().contains(query)
+                    || b.description.to_lowercase().contains(query)
                     || b.path.to_string_lossy().to_lowercase().contains(query)
             })
             .map(|b| {
@@ -347,12 +424,20 @@ impl Ide {
                     .to_string_lossy()
                     .into_owned();
                 let place = format!("{name}:{}", b.line + 1);
+                // The description first, as IntelliJ lists them, then the line.
+                let line = match b.text.is_empty() {
+                    true => name.clone(),
+                    false => b.text.clone(),
+                };
+                let place = match b.description.is_empty() {
+                    true => place,
+                    false => format!("{line}  ·  {place}"),
+                };
                 Hit {
                     mark: None,
-                    label: if b.text.is_empty() {
-                        name.clone()
-                    } else {
-                        b.text.clone()
+                    label: match b.description.is_empty() {
+                        true => line,
+                        false => b.description.clone(),
                     },
                     hint: match b.number {
                         Some(n) => format!("{n}  {place}"),
@@ -389,9 +474,24 @@ impl Ide {
         }
         let current = doc.text.clone();
         let now = std::time::SystemTime::now();
-        let hits: Vec<Hit> = history::list(&crate::cli::data_dir(), &self.root, &path)
-            .into_iter()
-            .map(|version| {
+        let base = crate::cli::data_dir();
+        // The labels of the project, among the versions at their time; choosing one opens the
+        // Local History window of the file.
+        let mut labels = history::labels(&base, &self.root).into_iter().peekable();
+        let mut hits: Vec<Hit> = Vec::new();
+        let label_hit = |label: history::Label| Hit {
+            mark: None,
+            label: format!("— {} —", label.name),
+            hint: since(now, label.at),
+            icon: None,
+            file: None,
+            target: Target::Builtin(crate::features::local_history::ID, "file"),
+        };
+        for version in history::list(&base, &self.root, &path) {
+            while let Some(label) = labels.next_if(|l| l.at > version.at) {
+                hits.push(label_hit(label));
+            }
+            hits.push({
                 let (added, removed) = std::fs::read_to_string(&version.path)
                     .map(|old| history::changes(&current, &old))
                     .unwrap_or((0, 0));
@@ -404,8 +504,9 @@ impl Ide {
                     file: Some(path.clone()),
                     target: Target::Version(version.path),
                 }
-            })
-            .collect();
+            });
+        }
+        // Labels older than the oldest version mean nothing for this file: left out.
         self.palette_cache = Some((key, hits.clone()));
         hits
     }

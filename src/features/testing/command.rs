@@ -34,6 +34,8 @@ pub struct Request {
     pub near: Option<PathBuf>,
     pub picks: Vec<Pick>,
     pub title: String,
+    /// Run with Coverage: the runner measures which lines ran (see `features::coverage`).
+    pub coverage: bool,
 }
 
 /// How the output is read while it comes.
@@ -45,6 +47,12 @@ pub enum Live {
         several: bool,
     },
     Pytest,
+    /// The events of `go test -json`, from the folder of the module.
+    GoTest {
+        module: PathBuf,
+        /// The path the `go.mod` declares (`example.com/app`).
+        path: String,
+    },
 }
 
 /// What is read once the runner ended.
@@ -55,6 +63,8 @@ pub enum Report {
     Junit(PathBuf, Flavor),
     /// The folders where Maven and Gradle write a report for each class.
     Folders(Vec<PathBuf>),
+    /// The report of `dotnet test` (`.trx`).
+    Trx(PathBuf),
 }
 
 #[derive(Clone, Debug)]
@@ -68,6 +78,11 @@ pub struct Plan {
     pub places: Places,
     /// The one file of the run.
     pub only: Option<PathBuf>,
+    /// The coverage report the run writes, when run with coverage.
+    pub coverage: Option<crate::features::coverage::Spec>,
+    /// What runs first in the same folder, each once the one before went well: the build of a
+    /// project of C or C++.
+    pub before: Vec<(String, Vec<String>)>,
 }
 
 impl Plan {
@@ -83,6 +98,8 @@ impl Plan {
                 root: root.to_path_buf(),
             },
             only: None,
+            coverage: None,
+            before: Vec::new(),
         }
     }
 
@@ -147,6 +164,12 @@ pub fn plan(request: &Request) -> Result<Plan, String> {
         .first()
         .map(|p| p.file.clone())
         .filter(|file| request.picks.iter().all(|p| p.file == *file));
+    if request.coverage {
+        plan.coverage = Some(crate::features::coverage::wrap::test_plan(
+            &mut plan,
+            &request.root,
+        )?);
+    }
     Ok(plan)
 }
 
@@ -159,7 +182,10 @@ fn for_file(request: &Request, file: &Path) -> Result<Plan, String> {
         "rs" => rust(request, file),
         "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" => javascript(request, file),
         "py" => python(request, Some(file)),
-        "java" => java(request, file),
+        "java" | "kt" | "kts" => java(request, file),
+        "go" => go(request, file),
+        "cs" | "csproj" => dotnet(request, Some(file)),
+        "c" | "h" | "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => cpp(request, file),
         _ => Err(tr!("testing.no_runner").into()),
     }
 }
@@ -177,9 +203,19 @@ fn whole_project(request: &Request) -> Result<Plan, String> {
         rust(request, &root.join("Cargo.toml"))
     } else if has(root, MAVEN) || has(root, GRADLE) {
         java(request, &root.join("pom.xml"))
+    } else if has(root, &["go.mod"]) {
+        go(request, &root.join("go.mod"))
     } else if has(root, &["package.json"]) {
         javascript(request, &root.join("package.json"))
-    } else if has(root, PYTEST) || root.join("tests").is_dir() {
+    } else if has(root, PYTEST) {
+        python(request, None)
+    } else if crate::languages::csharp::server_solution(root).is_some()
+        || !crate::languages::csharp::projects(root).is_empty()
+    {
+        dotnet(request, None)
+    } else if crate::languages::cpp::build::enables_testing(root, &root.join("CMakeLists.txt")) {
+        cpp(request, &root.join("CMakeLists.txt"))
+    } else if root.join("tests").is_dir() {
         python(request, None)
     } else {
         Err(tr!("testing.no_runner").into())
@@ -188,7 +224,7 @@ fn whole_project(request: &Request) -> Result<Plan, String> {
 
 /// A file for the report of a run, in the temporary folder: its name for the runner and the
 /// one for the IDE, which differ for a project of WSL.
-fn report_file(root: &Path, extension: &str) -> (String, PathBuf) {
+pub fn report_file(root: &Path, extension: &str) -> (String, PathBuf) {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = format!(
         "atelier-tests-{}-{}.{extension}",
@@ -538,6 +574,115 @@ fn python(request: &Request, file: Option<&Path>) -> Result<Plan, String> {
     Ok(plan)
 }
 
+// ---- Go ----------------------------------------------------------------------------------
+
+/// The `-run` (or `-bench`) expression of picks: `^(TestA|TestB)$`, or `^TestA$/^case$` for one
+/// subtest.
+pub fn go_pattern(picks: &[&Pick]) -> Option<String> {
+    let anchored = |name: &str| format!("^{}$", regex::escape(name));
+    if let [pick] = picks
+        && pick.path.len() > 1
+    {
+        // Go writes a subtest's spaces as underscores.
+        let levels: Vec<String> = (pick.path.iter())
+            .map(|n| anchored(&n.replace(' ', "_")))
+            .collect();
+        return Some(levels.join("/"));
+    }
+    let mut names: Vec<String> = Vec::new();
+    for pick in picks {
+        if let Some(first) = pick.path.first()
+            && !names.contains(first)
+        {
+            names.push(first.clone());
+        }
+    }
+    match names.as_slice() {
+        [] => None,
+        [one] => Some(anchored(one)),
+        _ => {
+            let all: Vec<String> = names.iter().map(|n| regex::escape(n)).collect();
+            Some(format!("^({})$", all.join("|")))
+        }
+    }
+}
+
+fn go(request: &Request, file: &Path) -> Result<Plan, String> {
+    let root = &request.root;
+    let module = crate::languages::go::module_dir(file, root)
+        .ok_or_else(|| tr!("testing.no_go_module").to_string())?;
+    let module_path = std::fs::read_to_string(module.join("go.mod"))
+        .ok()
+        .and_then(|text| crate::languages::go::module_path(&text).map(str::to_string))
+        .unwrap_or_default();
+    let mut args = words(&["test", "-json"]);
+    // The tests of whole files are their functions, to run only them.
+    let mut picks: Vec<Pick> = Vec::new();
+    for pick in &request.picks {
+        if pick.path.is_empty() {
+            let text = std::fs::read_to_string(&pick.file).unwrap_or_default();
+            let found = super::targets::find(&pick.file, "go", &text);
+            picks.extend(
+                found
+                    .into_iter()
+                    .filter(|t| t.kind == super::targets::Kind::Test)
+                    .map(|t| Pick {
+                        file: pick.file.clone(),
+                        path: t.path,
+                        suite: false,
+                        many: t.many,
+                        id: None,
+                    }),
+            );
+        } else {
+            picks.push(pick.clone());
+        }
+    }
+    let mut packages: Vec<String> = Vec::new();
+    for pick in &picks {
+        let dir = pick.file.parent().unwrap_or(&module);
+        let relative = relative(dir, &module);
+        let package = if relative.is_empty() {
+            ".".to_string()
+        } else {
+            format!("./{relative}")
+        };
+        if !packages.contains(&package) {
+            packages.push(package);
+        }
+    }
+    if request.picks.is_empty() {
+        packages.push("./...".into());
+    } else if picks.is_empty() {
+        return Err(tr!("testing.no_tests").into());
+    }
+    let is_bench = |p: &&Pick| {
+        p.path
+            .first()
+            .is_some_and(|n| super::targets::go_test_kind(n) == Some("Benchmark"))
+    };
+    let benchmarks: Vec<&Pick> = picks.iter().filter(is_bench).collect();
+    let others: Vec<&Pick> = picks.iter().filter(|p| !is_bench(p)).collect();
+    if !benchmarks.is_empty() {
+        args.push("-bench".into());
+        args.extend(go_pattern(&benchmarks));
+        // Only the benchmarks, unless tests were asked for too.
+        if others.is_empty() {
+            args.extend(["-run".into(), "^$".into()]);
+        }
+    }
+    if let Some(pattern) = go_pattern(&others) {
+        args.extend(["-run".into(), pattern]);
+    }
+    args.extend(packages);
+    let mut plan = Plan::new("go", args, &module, root);
+    plan.live = Live::GoTest {
+        module,
+        path: module_path,
+    };
+    Ok(plan)
+}
+
 // ---- Java --------------------------------------------------------------------------------
 
 /// The class of a pick as the JVM names it, and its method.
@@ -720,12 +865,276 @@ pub fn java_source(class: &str, report: &Path) -> Option<PathBuf> {
     let outer = class.split('$').next().unwrap_or(class).replace('.', "/");
     // `<module>/target/surefire-reports/…`, `<module>/build/test-results/test/…`.
     report.ancestors().take(6).find_map(|dir| {
-        ["src/test/java", "src/integrationTest/java", "src/main/java"]
-            .iter()
-            .map(|s| dir.join(s).join(format!("{outer}.java")))
-            .find(|p| p.is_file())
-            .map(|p| p.components().collect())
+        [
+            "src/test/java",
+            "src/integrationTest/java",
+            "src/main/java",
+            "src/test/kotlin",
+            "src/integrationTest/kotlin",
+            "src/main/kotlin",
+        ]
+        .iter()
+        .flat_map(|s| ["java", "kt"].map(|e| dir.join(s).join(format!("{outer}.{e}"))))
+        .find(|p| p.is_file())
+        .map(|p| p.components().collect())
     })
+}
+
+// ---- .NET --------------------------------------------------------------------------------
+
+/// The filter of `dotnet test` that takes a pick: `FullyQualifiedName~Acme.CalcTests.Adds`.
+pub fn dotnet_filter(pick: &Pick, namespace: &str) -> String {
+    let (classes, method) = match pick.path.split_last() {
+        Some(_) if pick.suite => (pick.path.join("+"), None),
+        Some((method, classes)) => (classes.join("+"), Some(method.as_str())),
+        None => (String::new(), None),
+    };
+    let mut name = match namespace.is_empty() {
+        true => classes,
+        false => format!("{namespace}.{classes}"),
+    };
+    if let Some(method) = method {
+        // `Adds(1, 2)`: the runner names the method.
+        let method = method.split('(').next().unwrap_or(method).trim();
+        name = format!("{name}.{method}");
+    }
+    // Several tests of a theory share the name of the method, with their arguments after it.
+    match method.is_some() && !pick.many {
+        true => format!("FullyQualifiedName={name}"),
+        false => format!("FullyQualifiedName~{name}"),
+    }
+}
+
+/// The namespace of the declarations of a C# file named by `path` (its classes).
+fn csharp_namespace(file: &Path, path: &[String]) -> String {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let decls = crate::languages::csharp::analysis::declarations(&text);
+    let first = path.first();
+    decls
+        .iter()
+        .find(|d| d.parents.is_empty() && Some(&d.name) == first)
+        .map(|d| d.namespace.clone())
+        .unwrap_or_default()
+}
+
+fn dotnet(request: &Request, file: Option<&Path>) -> Result<Plan, String> {
+    let root = &request.root;
+    // The project of the file, else the solution or the project of the root.
+    let target = file
+        .and_then(|f| crate::languages::csharp::project_of(f, root))
+        .or_else(|| crate::languages::csharp::server_solution(root))
+        .or_else(|| crate::languages::csharp::projects(root).into_iter().next())
+        .ok_or_else(|| tr!("testing.no_dotnet_project").to_string())?;
+    let (given, read) = report_file(root, "trx");
+    let given = PathBuf::from(given);
+    let folder = given.parent().map(absolute).unwrap_or_default();
+    let name = given
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut args = vec!["test".to_string(), relative(&target, root)];
+    args.extend(["--logger".into(), format!("trx;LogFileName={name}")]);
+    args.extend(["--results-directory".into(), folder]);
+    let filters: Vec<String> = request
+        .picks
+        .iter()
+        .filter(|p| !p.path.is_empty())
+        .map(|p| match &p.id {
+            Some(id) => format!("FullyQualifiedName={id}"),
+            None => dotnet_filter(p, &csharp_namespace(&p.file, &p.path)),
+        })
+        .collect();
+    if !filters.is_empty() {
+        args.extend(["--filter".into(), filters.join("|")]);
+    }
+    let mut plan = Plan::new("dotnet", args, root, root);
+    plan.report = Report::Trx(read);
+    Ok(plan)
+}
+
+/// The C# file that declares a class (`Acme.Tests.CalcTests`), in the project.
+pub fn csharp_source(class: &str, root: &Path) -> Option<PathBuf> {
+    let outer = class.split('+').next().unwrap_or(class);
+    let short = outer.rsplit('.').next().unwrap_or(outer);
+    let mut stack = vec![root.to_path_buf()];
+    let mut seen = 0;
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !name.starts_with('.')
+                    && !matches!(name.as_str(), "bin" | "obj" | "node_modules")
+                {
+                    stack.push(path);
+                }
+                continue;
+            }
+            if !name.ends_with(".cs") {
+                continue;
+            }
+            seen += 1;
+            if seen > 5000 {
+                return None;
+            }
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            if !text.contains(short) {
+                continue;
+            }
+            let decls = crate::languages::csharp::analysis::declarations(&text);
+            let found = decls.iter().any(|d| {
+                d.parents.is_empty()
+                    && d.name == short
+                    && (d.namespace.is_empty() || outer == format!("{}.{short}", d.namespace))
+            });
+            if found {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+// ---- C and C++ ---------------------------------------------------------------------------
+
+/// The suites of GoogleTest a file declares, in their order.
+pub fn gtest_suites(text: &str) -> Vec<String> {
+    let mut suites: Vec<String> = Vec::new();
+    for (suite, _, _) in text.lines().filter_map(super::targets::gtest_test) {
+        if !suites.contains(&suite) {
+            suites.push(suite);
+        }
+    }
+    suites
+}
+
+/// A name in a regular expression of CTest.
+fn ctest_escape(name: &str) -> String {
+    name.chars()
+        .map(|c| match c.is_alphanumeric() || c == '_' {
+            true => c.to_string(),
+            false => format!("\\{c}"),
+        })
+        .collect()
+}
+
+/// The expression of `ctest -R` for the picks, by the names `gtest_discover_tests` gives
+/// (`Suite.Name`); `suites` reads the suites of a file. None: all the tests.
+pub fn ctest_filter(picks: &[&Pick], suites: &dyn Fn(&Path) -> Vec<String>) -> Option<String> {
+    let mut parts = Vec::new();
+    for pick in picks {
+        if let Some(id) = &pick.id {
+            parts.push(format!("^{}$", ctest_escape(id)));
+            continue;
+        }
+        match pick.path.as_slice() {
+            [] => {
+                let found = suites(&pick.file);
+                if found.is_empty() {
+                    return None;
+                }
+                parts.extend(found.iter().map(|s| format!("^{}\\.", ctest_escape(s))));
+            }
+            [suite] => parts.push(format!("^{}\\.", ctest_escape(suite))),
+            // A parameterized test is `Prefix/Suite.Name/0`.
+            [suite, name, ..] if pick.many => parts.push(format!(
+                "{}\\.{}(/|$)",
+                ctest_escape(suite),
+                ctest_escape(name)
+            )),
+            [suite, name, ..] => parts.push(format!(
+                "^{}\\.{}$",
+                ctest_escape(suite),
+                ctest_escape(name)
+            )),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("|"))
+}
+
+/// The `--gtest_filter` of the picks; None: all the tests of the program.
+pub fn gtest_filter(picks: &[&Pick], suites: &dyn Fn(&Path) -> Vec<String>) -> Option<String> {
+    let mut parts = Vec::new();
+    for pick in picks {
+        if let Some(id) = &pick.id {
+            parts.push(id.clone());
+            continue;
+        }
+        match pick.path.as_slice() {
+            [] => {
+                let found = suites(&pick.file);
+                if found.is_empty() {
+                    return None;
+                }
+                parts.extend(found.iter().map(|s| format!("{s}.*")));
+            }
+            [suite] => parts.push(format!("{suite}.*")),
+            [suite, name, ..] if pick.many => parts.push(format!("*{suite}.{name}*")),
+            [suite, name, ..] => parts.push(format!("{suite}.{name}")),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(":"))
+}
+
+/// The tests of a CMake project: CTest when it has them (`enable_testing()`), else the program
+/// of GoogleTest that holds the file. Built first, in Debug.
+fn cpp(request: &Request, file: &Path) -> Result<Plan, String> {
+    use crate::languages::cpp::build::{self, System};
+    let root = &request.root;
+    let System::CMake { source, build } = build::system_of(file, root) else {
+        return Err(tr!("testing.no_runner").into());
+    };
+    let picks: Vec<&Pick> = request.picks.iter().collect();
+    let suites = |f: &Path| gtest_suites(&std::fs::read_to_string(f).unwrap_or_default());
+    build::query_targets(&build);
+    let mut steps = build::cmake_steps(&source, &build);
+    let (name, report) = report_file(root, "xml");
+    if build::enables_testing(&source, file) {
+        let mut args = vec!["--test-dir".to_string(), relative(&build, &source)];
+        args.extend(words(&[
+            "-C",
+            "Debug",
+            "--output-on-failure",
+            "--output-junit",
+        ]));
+        args.push(name);
+        if let Some(filter) = ctest_filter(&picks, &suites) {
+            args.push("-R".into());
+            args.push(filter);
+        }
+        let mut plan = Plan::new("ctest", args, &source, root);
+        plan.before = steps.into_iter().map(|s| (s.program, s.args)).collect();
+        plan.report = Report::Junit(report, Flavor::Ctest);
+        return Ok(plan);
+    }
+    if suites(file).is_empty() {
+        return Err(tr!("testing.no_runner").into());
+    }
+    // The program of the tests is known once the project is configured.
+    if steps.len() > 1 {
+        let configure = steps.remove(0);
+        let output = build::quiet(&configure.program)
+            .args(&configure.args)
+            .current_dir(&configure.dir)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("{}: {e}", configure.program))?;
+        if !output.status.success() {
+            let said = String::from_utf8_lossy(&output.stderr);
+            let lines: Vec<&str> = said.lines().collect();
+            return Err(lines[lines.len().saturating_sub(12)..].join("\n"));
+        }
+    }
+    let program = build::cmake_program(&source, &build, file)
+        .ok_or_else(|| tr!("testing.no_test_program").to_string())?;
+    let mut args = vec![format!("--gtest_output=xml:{name}")];
+    if let Some(filter) = gtest_filter(&picks, &suites) {
+        args.push(format!("--gtest_filter={filter}"));
+    }
+    let mut plan = Plan::new(program.to_string_lossy(), args, &source, root);
+    plan.before = steps.into_iter().map(|s| (s.program, s.args)).collect();
+    plan.report = Report::Junit(report, Flavor::Gtest);
+    Ok(plan)
 }
 
 #[cfg(test)]

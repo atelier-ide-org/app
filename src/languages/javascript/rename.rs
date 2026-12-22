@@ -1,5 +1,6 @@
 //! Renaming a name of JavaScript or TypeScript: every place of the document that is the same
-//! name, and the files of the project that import it.
+//! name, and the files of the project that import it. A file open in the IDE is read in its
+//! document, changes not saved yet included, so that the edits land where its text is.
 
 use super::{
     analysis::{Analysis, DeclKind, Dialect, dialect, use_dialect},
@@ -147,7 +148,7 @@ fn name_edits(
 /// The declaration of `old` in the module scope of `file`, and its uses there; None when
 /// `file` does not declare it (a re-export).
 fn declaring_file(old: &str, new_name: &str, file: &Path) -> Result<Option<FileEdit>, String> {
-    let Ok(content) = std::fs::read_to_string(file) else {
+    let Some(content) = crate::languages::open_texts::read(file) else {
         return Ok(None);
     };
     let _dialect = use_dialect(Dialect::of(Some(file), ""));
@@ -214,7 +215,7 @@ fn importers(old: &str, new_name: &str, file: &Path, root: &Path) -> Vec<FileEdi
         if other.components().collect::<PathBuf>() == target {
             continue;
         }
-        let Ok(content) = std::fs::read_to_string(&other) else {
+        let Some(content) = crate::languages::open_texts::read(&other) else {
             continue;
         };
         if !content.contains(old) || content.len() > 1_000_000 {

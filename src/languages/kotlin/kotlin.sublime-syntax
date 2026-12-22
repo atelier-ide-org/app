@@ -1,0 +1,127 @@
+%YAML 1.2
+---
+# Kotlin, which the syntaxes of syntect do not have. The scopes are the ones the IntelliJ theme of
+# `highlight.rs` colors.
+name: Kotlin
+file_extensions: [kt, kts]
+scope: source.kotlin
+
+variables:
+  identifier: '[A-Za-z_][A-Za-z0-9_]*|`[^`]+`'
+
+contexts:
+  main:
+    - include: comments
+    - include: annotations
+    - include: strings
+    - include: numbers
+    - match: '\b(fun)\s+(?:<[^>]*>\s*)?(?:[A-Za-z_][A-Za-z0-9_.<>?, ]*\.)?({{identifier}})'
+      captures:
+        1: keyword.declaration.function.kotlin
+        2: entity.name.function.kotlin
+    - match: '\b(class|interface|object|typealias)\s+({{identifier}})'
+      captures:
+        1: keyword.declaration.kotlin
+        2: entity.name.type.kotlin
+    - match: '\b(package|import)\b'
+      scope: keyword.other.kotlin
+    - match: '\b(if|else|when|while|for|do|try|catch|finally|throw|return|break|continue|in|is|as|by|where|constructor|init)\b'
+      scope: keyword.control.kotlin
+    # Soft keywords: only before the declaration they qualify.
+    - match: '\b(data|value|enum|sealed|inner|annotation|companion|fun)\b(?=\s+(?:class|object|interface|fun)\b)'
+      scope: storage.modifier.kotlin
+    - match: '\b(val|var|fun|class|interface|object|typealias|abstract|final|override|private|protected|public|internal|lateinit|const|suspend|inline|noinline|crossinline|reified|tailrec|operator|infix|external|vararg|open|expect|actual)\b'
+      scope: storage.modifier.kotlin
+    - match: '\b(true|false|null)\b'
+      scope: constant.language.kotlin
+    - match: '\b(this|super)\b'
+      scope: variable.language.kotlin
+    - match: '\b[A-Z][A-Z0-9_]+\b'
+      scope: variable.other.constant.kotlin
+    - match: '\b({{identifier}})(?=\s*(?:<[^<>()]*>)?\s*\()'
+      captures:
+        1: variable.function.kotlin
+    - match: '(\?:|\?\.|!!|->|::|\.\.<?|[-+*/%=<>!&|]=?)'
+      scope: keyword.operator.kotlin
+
+  comments:
+    - match: '/\*\*(?!/)'
+      scope: punctuation.definition.comment.kotlin
+      push: doc_comment
+    - match: '/\*'
+      scope: punctuation.definition.comment.kotlin
+      push: block_comment
+    - match: '//'
+      scope: punctuation.definition.comment.kotlin
+      push: line_comment
+
+  line_comment:
+    - meta_scope: comment.line.double-slash.kotlin
+    - match: '$\n?'
+      pop: true
+
+  block_comment:
+    - meta_scope: comment.block.kotlin
+    # Kotlin comments nest.
+    - match: '/\*'
+      push: block_comment
+    - match: '\*/'
+      pop: true
+
+  doc_comment:
+    - meta_scope: comment.block.documentation.kotlin
+    - match: '/\*'
+      push: block_comment
+    - match: '\*/'
+      pop: true
+
+  annotations:
+    - match: '@(?:file|field|property|get|set|receiver|param|setparam|delegate):?[A-Za-z_][A-Za-z0-9_.]*|@[A-Za-z_][A-Za-z0-9_.]*'
+      scope: meta.annotation.kotlin
+
+  numbers:
+    - match: '\b(?:0[xX][0-9A-Fa-f_]+|0[bB][01_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)[fFL]?u?U?L?\b'
+      scope: constant.numeric.kotlin
+
+  strings:
+    - match: '"""'
+      scope: punctuation.definition.string.begin.kotlin
+      push: raw_string
+    - match: '"'
+      scope: punctuation.definition.string.begin.kotlin
+      push: string
+    - match: '''(?:\\(?:u[0-9A-Fa-f]{4}|.)|[^\\''])'''
+      scope: string.quoted.single.kotlin
+
+  string:
+    - meta_scope: string.quoted.double.kotlin
+    - match: '\\(?:u[0-9A-Fa-f]{4}|.)'
+      scope: constant.character.escape.kotlin
+    - include: templates
+    - match: '"'
+      scope: punctuation.definition.string.end.kotlin
+      pop: true
+    - match: '$\n?'
+      pop: true
+
+  raw_string:
+    - meta_scope: string.quoted.triple.kotlin
+    - include: templates
+    - match: '"""(?!")'
+      scope: punctuation.definition.string.end.kotlin
+      pop: true
+
+  templates:
+    - match: '\$\{'
+      scope: punctuation.section.interpolation.begin.kotlin
+      push: template
+    - match: '\$[A-Za-z_][A-Za-z0-9_]*'
+      scope: variable.other.template.kotlin
+
+  template:
+    - clear_scopes: 1
+    - meta_scope: meta.interpolation.kotlin
+    - match: '\}'
+      scope: punctuation.section.interpolation.end.kotlin
+      pop: true
+    - include: main

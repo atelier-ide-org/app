@@ -337,7 +337,7 @@ pub fn install(ctx: &egui::Context, t: Theme, editor_font_size: f32) {
     v.extreme_bg_color = t.paint(c.field.background);
     v.text_edit_bg_color = Some(t.paint(c.field.background));
     v.faint_bg_color = t.hover;
-    v.code_bg_color = t.frame;
+    v.code.bg_color = t.frame;
     v.hyperlink_color = t.link;
     v.warn_fg_color = t.warning;
     v.error_fg_color = t.error;

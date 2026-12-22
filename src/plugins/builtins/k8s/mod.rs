@@ -16,7 +16,8 @@ pub static TOOL_WINDOWS: [ToolWindow; 1] = [ToolWindow {
     title: crate::i18n::Text("k8s.kubernetes"),
     icon: "k8s/icon",
     dock: Dock::Bottom,
-    shortcut: "Alt+8",
+    // Alt+8 is the Services window's, as in IntelliJ, where Kubernetes has no shortcut.
+    shortcut: "",
 }];
 
 const REFRESH_EVERY: Duration = Duration::from_secs(5);
@@ -387,6 +388,9 @@ pub struct K8sPlugin {
     namespaces_job: Option<Task<Vec<String>>>,
     list_job: Option<Task<(String, Table)>>,
     detail_job: Option<(String, Task<String>)>,
+    /// Describe and YAML: read, then opened in a read-only tab of the editor, colored as a file of
+    /// this extension.
+    tab_job: Option<(String, &'static str, Task<String>)>,
     action_job: Option<(String, Task<String>)>,
     meta_loaded: bool,
 }
@@ -506,6 +510,12 @@ impl K8sPlugin {
         self.detail_job = Some((title, Task::spawn(move || kubectl(&args))));
     }
 
+    /// Runs `kubectl` and opens what it writes in a read-only tab of the editor.
+    fn show_in_tab(&mut self, title: String, mut args: Vec<String>, ns: &str, ext: &'static str) {
+        args.extend(self.target_args(ns));
+        self.tab_job = Some((title, ext, Task::spawn(move || kubectl(&args))));
+    }
+
     fn run_action(&mut self, label: String, args: Vec<String>, ns: &str) {
         self.run_action_with(label, args, None, ns);
     }
@@ -557,19 +567,21 @@ impl K8sPlugin {
 
     fn describe(&mut self, ns: &str, name: &str) {
         let resource = KINDS[self.kind].1;
-        self.show(
+        self.show_in_tab(
             format!("describe {name}"),
             strings(&["describe", resource, name]),
             ns,
+            "txt",
         );
     }
 
     fn yaml(&mut self, ns: &str, name: &str) {
         let resource = KINDS[self.kind].1;
-        self.show(
+        self.show_in_tab(
             format!("{name}.yaml"),
             strings(&["get", resource, name, "-o", "yaml"]),
             ns,
+            "yaml",
         );
     }
 
@@ -678,6 +690,14 @@ impl K8sPlugin {
                 None => self.detail_job = slot.map(|t| (title, t)),
             }
         }
+        if let Some((title, ext, task)) = self.tab_job.take() {
+            let mut slot = Some(task);
+            match Task::poll(&mut slot) {
+                Some(Ok(text)) => host.open_text(format!("Kubernetes {title}"), text, ext),
+                Some(Err(e)) => host.balloon(&title, format!("{e:#}"), true),
+                None => self.tab_job = slot.map(|t| (title, ext, t)),
+            }
+        }
         if let Some((resource, task)) = self.editor_job.take() {
             let mut slot = Some(task);
             match Task::poll(&mut slot) {
@@ -725,6 +745,7 @@ impl K8sPlugin {
             || self.meta_job.is_some()
             || self.namespaces_job.is_some()
             || self.detail_job.is_some()
+            || self.tab_job.is_some()
             || self.editor_job.is_some()
             || self.action_job.is_some();
         if busy {
@@ -1147,10 +1168,22 @@ impl BuiltinPlugin for K8sPlugin {
         self.poll(ctx, host);
     }
 
-    fn shortcuts(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Num8)) {
-            host.show_tool_window(&TOOL_WINDOWS[0]);
-        }
+    fn services(&self) -> Vec<crate::features::services::Item> {
+        use crate::features::services::{Item, State};
+        // The contexts are read once the Kubernetes window has shown.
+        (self.contexts.iter())
+            .map(|name| Item {
+                group: tr!("k8s.kubernetes"),
+                icon: "k8s/icon",
+                label: name.clone(),
+                state: match self.context.as_ref() == Some(name) {
+                    true => State::Current,
+                    false => State::Idle,
+                },
+                run: None,
+                tool: Some(&TOOL_WINDOWS[0]),
+            })
+            .collect()
     }
 
     fn tool_window(&mut self, id: &str, ui: &mut egui::Ui, _host: &mut dyn Host) {
@@ -1184,7 +1217,7 @@ impl BuiltinPlugin for K8sPlugin {
         vec![
             Command {
                 id: "k8s.open",
-                label: tr!("k8s.kubernetes_resources_alt_8").into(),
+                label: tr!("k8s.kubernetes_resources").into(),
             },
             Command {
                 id: "k8s.restart",

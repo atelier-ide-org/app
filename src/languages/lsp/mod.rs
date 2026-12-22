@@ -5,9 +5,13 @@
 //! which runs the callback given with the request; notifications sent before the server is
 //! ready are kept and sent once it is.
 
+pub mod commands;
 pub mod convert;
 pub mod extras;
+pub mod members;
+pub mod moving;
 pub mod provider;
+pub mod workspace;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use serde_json::{Value, json};
@@ -17,7 +21,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
@@ -54,6 +58,11 @@ struct Shared {
     log: Vec<String>,
     /// The work the server reports as going on (`$/progress`), by token: its title.
     progress: HashMap<String, String>,
+    /// The changes the server asked for (`workspace/applyEdit`) or its commands gave back, for
+    /// the window to apply.
+    edits: Vec<workspace::ServerEdit>,
+    /// The commands the server runs (`executeCommandProvider`).
+    commands: Vec<String>,
 }
 
 pub struct Client {
@@ -132,7 +141,7 @@ impl Client {
             thread::spawn(move || {
                 let mut reader = BufReader::new(stdout);
                 while let Ok(Some(message)) = read_message(&mut reader) {
-                    handle_message(message, &shared, weak.upgrade().as_deref());
+                    handle_message(message, &shared, &weak);
                     repaint();
                 }
                 exited.store(true, Ordering::SeqCst);
@@ -193,7 +202,18 @@ impl Client {
                     "typeHierarchy": {},
                     "publishDiagnostics": {"relatedInformation": false}
                 },
-                "workspace": {"workspaceFolders": true, "configuration": false},
+                "workspace": {
+                    "workspaceFolders": true,
+                    "configuration": false,
+                    // Refactorings that run a command of the server get their changes this way.
+                    "applyEdit": true,
+                    "executeCommand": {"dynamicRegistration": false},
+                    "workspaceEdit": {
+                        "documentChanges": true,
+                        "resourceOperations": ["create", "rename", "delete"],
+                        "failureHandling": "abort"
+                    }
+                },
                 // The server says when it is loading the project: until then its answers are
                 // incomplete, or late.
                 "window": {"workDoneProgress": true}
@@ -205,15 +225,30 @@ impl Client {
             params,
             Box::new(move |result| {
                 let Some(client) = weak.upgrade() else { return };
-                if let Err(error) = result {
-                    let message = error["message"]
-                        .as_str()
-                        .unwrap_or(tr!("lsp.initialization_refused"))
-                        .to_string();
-                    if let Ok(mut s) = client.shared.lock() {
-                        s.error = Some(message);
+                let result = match result {
+                    Ok(result) => result,
+                    Err(error) => {
+                        let message = error["message"]
+                            .as_str()
+                            .unwrap_or(tr!("lsp.initialization_refused"))
+                            .to_string();
+                        if let Ok(mut s) = client.shared.lock() {
+                            s.error = Some(message);
+                        }
+                        return;
                     }
-                    return;
+                };
+                let commands: Vec<String> =
+                    result["capabilities"]["executeCommandProvider"]["commands"]
+                        .as_array()
+                        .map(|list| {
+                            list.iter()
+                                .filter_map(|c| c.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                if let Ok(mut s) = client.shared.lock() {
+                    s.commands = commands;
                 }
                 let _ =
                     client.write(&json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
@@ -311,6 +346,91 @@ impl Client {
         let _ = self.send_request(method, params, Box::new(callback));
     }
 
+    /// Sends a request and waits for its answer, `timeout` at most. Not for the thread of the
+    /// interface. The error is the message of the server.
+    pub fn request_blocking(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.request(method, params, move |result| {
+            let _ = sender.send(result);
+        });
+        match receiver.recv_timeout(timeout) {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(error)) => Err(error["message"]
+                .as_str()
+                .map_or_else(|| error.to_string(), str::to_string)),
+            Err(_) => Err(tr!("lsp.no_answer").into()),
+        }
+    }
+
+    /// Runs a command of the server (`workspace/executeCommand`) and waits for what it answers.
+    pub fn execute_blocking(
+        &self,
+        command: &str,
+        arguments: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let params = json!({"command": command, "arguments": arguments});
+        self.request_blocking("workspace/executeCommand", params, timeout)
+    }
+
+    /// Runs a command of the server (`workspace/executeCommand`); `callback` gets what it answers.
+    /// The changes it makes come as `workspace/applyEdit` requests, see [`Client::take_edits`].
+    pub fn execute(
+        &self,
+        command: &str,
+        arguments: Value,
+        callback: impl FnOnce(Result<Value, Value>) + Send + 'static,
+    ) {
+        let params = json!({"command": command, "arguments": arguments});
+        self.request("workspace/executeCommand", params, callback);
+    }
+
+    /// Whether the server says it runs a command.
+    pub fn runs(&self, command: &str) -> bool {
+        self.shared
+            .lock()
+            .is_ok_and(|s| s.commands.iter().any(|c| c == command))
+    }
+
+    /// The changes the server asked for since the last call, oldest first.
+    pub fn take_edits(&self) -> Vec<workspace::ServerEdit> {
+        self.shared
+            .lock()
+            .map(|mut s| std::mem::take(&mut s.edits))
+            .unwrap_or_default()
+    }
+
+    /// Keeps a `WorkspaceEdit` a command of the server gave back, for the window to apply with
+    /// the ones the server asks for.
+    pub fn queue_edit(&self, label: Option<String>, edit: Value) {
+        if let Ok(mut s) = self.shared.lock() {
+            s.edits.push(workspace::ServerEdit::new(label, edit, None));
+        }
+    }
+
+    /// Answers a request of the server.
+    pub(crate) fn respond(&self, id: Value, result: Value) {
+        let _ = self.write(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
+    }
+
+    /// Ends the server, while others may still hold the client: they get no more answers.
+    pub fn stop(&self) {
+        // Ask politely, then make sure the process is gone.
+        let _ =
+            self.write(&json!({"jsonrpc": "2.0", "id": 0, "method": "shutdown", "params": null}));
+        let _ = self.write(&json!({"jsonrpc": "2.0", "method": "exit", "params": null}));
+        if let Ok(mut child) = self.child.lock() {
+            thread::sleep(Duration::from_millis(50));
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
     /// Sends a notification, or keeps it until the server is ready.
     pub fn notify(&self, method: &str, params: Value) {
         let message = json!({"jsonrpc": "2.0", "method": method, "params": params});
@@ -360,15 +480,7 @@ impl Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        // Ask politely, then make sure the process is gone.
-        let _ =
-            self.write(&json!({"jsonrpc": "2.0", "id": 0, "method": "shutdown", "params": null}));
-        let _ = self.write(&json!({"jsonrpc": "2.0", "method": "exit", "params": null}));
-        if let Ok(mut child) = self.child.lock() {
-            thread::sleep(Duration::from_millis(50));
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        self.stop();
     }
 }
 
@@ -396,7 +508,9 @@ fn read_message(reader: &mut impl BufRead) -> Result<Option<Value>> {
     Ok(Some(serde_json::from_slice(&body)?))
 }
 
-fn handle_message(message: Value, shared: &Arc<Mutex<Shared>>, client: Option<&Client>) {
+fn handle_message(message: Value, shared: &Arc<Mutex<Shared>>, weak: &Weak<Client>) {
+    let client = weak.upgrade();
+    let client = client.as_deref();
     let method = message.get("method").and_then(Value::as_str);
     // Our requests have numbers; a request of the server may have a string, answered with it.
     let raw_id = message.get("id").filter(|i| !i.is_null()).cloned();
@@ -410,6 +524,16 @@ fn handle_message(message: Value, shared: &Arc<Mutex<Shared>>, client: Option<&C
                     Some(error) => callback(Err(error.clone())),
                     None => callback(Ok(message.get("result").cloned().unwrap_or(Value::Null))),
                 }
+            }
+        }
+        // Changes to make to the files: the window makes them and answers, at its next frame.
+        (Some(id), Some("workspace/applyEdit")) => {
+            let params = &message["params"];
+            let label = params["label"].as_str().map(str::to_string);
+            let edit =
+                workspace::ServerEdit::new(label, params["edit"].clone(), Some((weak.clone(), id)));
+            if let Ok(mut s) = shared.lock() {
+                s.edits.push(edit);
             }
         }
         // A request from the server: it wants an answer, whatever it is.

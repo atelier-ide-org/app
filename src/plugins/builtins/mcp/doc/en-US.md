@@ -59,7 +59,7 @@ A run can take a long time (the mutator runs the tests once per mutant). While i
 
 ## AI sessions
 
-Each connection of an agent to the server is a **session of the project**, saved in `.atelier/sessions/` (ignored by git through `.atelier/.gitignore`). The **AI Sessions** window (**Alt+7**) lists them, with the agent, the time, the calls made to the IDE and the notes left.
+Each connection of an agent to the server is a **session of the project**, saved in `.atelier/sessions/` (ignored by git through `.atelier/.gitignore`). The **AI Sessions** window, on the bottom rail, lists them, with the agent, the time, the calls made to the IDE and the notes left.
 
 The protocol does not show the conversation, only the tool calls. So the IDE keeps the context: the agent is asked (in the server instructions) to note the goal, the decisions, the remaining tasks and the progress with `session_note`.
 

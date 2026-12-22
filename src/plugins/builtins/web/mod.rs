@@ -460,6 +460,8 @@ impl BuiltinPlugin for WebPlugin {
     }
 
     fn update(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
+        let pages = self.pages.values().any(|p| p.view.is_some());
+        self.engine.pump(ctx, pages);
         self.covers = ctx.memory(|m| {
             m.areas()
                 .visible_layer_ids()

@@ -1,0 +1,10 @@
+{
+  "structure.collapse_all": "Collapse All",
+  "structure.expand_all": "Expand All",
+  "structure.filter": "Filter",
+  "structure.no_file": "No file open",
+  "structure.no_structure": "No structure for this file",
+  "structure.outline_active_file": "The outline of the active file as a tree: classes, functions, fields. It follows the caret, and a click goes to a symbol.",
+  "structure.reading": "Reading the structure…",
+  "structure.structure": "Structure"
+}

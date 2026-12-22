@@ -1,0 +1,15 @@
+{
+  "todo.add_pattern": "Add a pattern",
+  "todo.case_sensitive": "Case sensitive",
+  "todo.filter": "Filter",
+  "todo.item_s_file_s": "{todos} TODO item(s) in {files} file(s)",
+  "todo.list_todo_fixme_comments_project": "List of the TODO and FIXME comments of the project, grouped by file, kept up to date when files are saved.",
+  "todo.no_todo_project": "No TODO or FIXME comments in the project",
+  "todo.patterns": "Patterns",
+  "todo.patterns_hint": "A TODO item is a comment where one of these regular expressions matches, as in IntelliJ. The TODO window and its scan use them; it reads the project again when they change.",
+  "todo.refresh": "Refresh",
+  "todo.remove_pattern": "Remove the pattern",
+  "todo.reset_patterns": "Back to TODO and FIXME",
+  "todo.searching_item_s_file_s": "Searching… {todos} TODO item(s) in {files} file(s)",
+  "todo.todo": "TODO"
+}

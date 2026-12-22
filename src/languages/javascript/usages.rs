@@ -2,7 +2,8 @@
 //! (by default, by name or as a namespace), and the files that import it again from a file
 //! that re-exports it. It answers without a language server, and with one when the server
 //! does not know the whole project (no `tsconfig.json` or `jsconfig.json`: tsserver then only
-//! knows the open files).
+//! knows the open files). A file open in the IDE is read in its document, changes not saved yet
+//! included: the places are the ones of its text.
 
 use super::{
     analysis::{Analysis, DeclKind, Dialect, use_dialect},
@@ -89,7 +90,7 @@ pub fn project_references(text: &str, offset: usize, path: &Path, root: &Path) -
             if key == target_key {
                 continue;
             }
-            let Ok(content) = std::fs::read_to_string(file) else {
+            let Some(content) = crate::languages::open_texts::read(file) else {
                 continue;
             };
             if content.len() > MAX_TEXT || !hint.iter().any(|h| content.contains(h.as_str())) {
@@ -273,7 +274,7 @@ fn exported_names(analysis: &Analysis, name_range: &Range<usize>) -> Vec<String>
 
 /// The declaration of the export `name` of `file` and its uses there.
 fn declaration_places(file: &Path, name: &str) -> Vec<Location> {
-    let Ok(content) = std::fs::read_to_string(file) else {
+    let Some(content) = crate::languages::open_texts::read(file) else {
         return Vec::new();
     };
     if content.len() > MAX_TEXT {

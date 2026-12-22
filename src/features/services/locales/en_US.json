@@ -1,0 +1,15 @@
+{
+  "services.collapse_all": "Collapse All",
+  "services.current": "current",
+  "services.databases": "Databases",
+  "services.expand_all": "Expand All",
+  "services.nothing": "Nothing to list: no run configuration, and nothing running",
+  "services.paused": "Paused",
+  "services.rerun": "Rerun",
+  "services.run": "Run",
+  "services.run_configurations": "Run Configurations",
+  "services.services": "Services",
+  "services.show": "Show its console or window",
+  "services.stop": "Stop",
+  "services.what_project_runs": "One place for what the project runs: the run configurations and how their last run went, the debug session, the Docker containers, the Kubernetes contexts, the saved database connections."
+}

@@ -184,29 +184,42 @@ pub fn inlay_hints(
 
 // ---- Refactorings --------------------------------------------------------------------------
 
-/// A refactoring of the server: what it changes in the files of the project, and the files it
-/// creates (move to a new file).
+/// A refactoring of the server: what it changes in the files of the project, the files it
+/// creates (move to a new file), and the command to run after (or instead of) the changes.
 #[derive(Clone, Debug)]
 pub struct Refactoring {
     pub title: String,
     /// The changes, those of the document the request was made in with a path None.
     pub files: Vec<FileEdit>,
     pub creates: Vec<PathBuf>,
+    /// The protocol's `Command` (`{title, command, arguments}`): the server makes its changes
+    /// when it runs it (see [`super::commands`]).
+    pub command: Option<Value>,
 }
 
 /// The refactorings in the answer of `textDocument/codeAction`: the actions that carry their
-/// edits (the ones that only run a command are left out).
+/// edits, a command, or both. The ones the server disables are left out.
 pub fn refactorings_from_server(result: &Value, uri: &str, snapshot: &str) -> Vec<Refactoring> {
     let Some(actions) = result.as_array() else {
         return Vec::new();
     };
     actions
         .iter()
+        .filter(|action| action["disabled"].is_null())
         .filter_map(|action| {
             let title = action["title"].as_str()?.to_string();
-            let edit = action.get("edit").filter(|e| e.is_object())?;
-            let creates: Vec<PathBuf> = edit["documentChanges"]
-                .as_array()
+            // A bare `Command`, or a `CodeAction` with a command.
+            let command = if action["command"].is_string() {
+                Some(action.clone())
+            } else {
+                action
+                    .get("command")
+                    .filter(|c| c["command"].is_string())
+                    .cloned()
+            };
+            let edit = action.get("edit").filter(|e| e.is_object());
+            let creates: Vec<PathBuf> = edit
+                .and_then(|e| e["documentChanges"].as_array())
                 .map(|changes| {
                     changes
                         .iter()
@@ -215,11 +228,12 @@ pub fn refactorings_from_server(result: &Value, uri: &str, snapshot: &str) -> Ve
                         .collect()
                 })
                 .unwrap_or_default();
-            let files = workspace_edit(edit, uri, snapshot);
-            (!files.is_empty() || !creates.is_empty()).then_some(Refactoring {
+            let files = edit.map_or_else(Vec::new, |e| workspace_edit(e, uri, snapshot));
+            (!files.is_empty() || !creates.is_empty() || command.is_some()).then_some(Refactoring {
                 title,
                 files,
                 creates,
+                command,
             })
         })
         .collect()

@@ -1,0 +1,10 @@
+{
+  "structure.collapse_all": "Tout replier",
+  "structure.expand_all": "Tout déplier",
+  "structure.filter": "Filtrer",
+  "structure.no_file": "Aucun fichier ouvert",
+  "structure.no_structure": "Pas de structure pour ce fichier",
+  "structure.outline_active_file": "Le plan du fichier actif sous forme d'arbre : classes, fonctions, champs. Il suit le curseur, et un clic va au symbole.",
+  "structure.reading": "Lecture de la structure…",
+  "structure.structure": "Structure"
+}

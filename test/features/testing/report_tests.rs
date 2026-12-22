@@ -292,3 +292,151 @@ fn a_name_of_the_source_takes_the_ones_made_from_it() {
 fn colors_go() {
     assert_eq!(plain("\u{1b}[1;31mred\u{1b}[0m\r\n"), "red\n");
 }
+
+#[test]
+fn go_test_json_gives_the_cases_and_the_output() {
+    let module = std::env::temp_dir().join(format!("atelier-go-report-{}", std::process::id()));
+    let package = module.join("store");
+    fs_write(
+        &package.join("store_test.go"),
+        "package store\n\nfunc TestAdd(t *testing.T) {\n}\n",
+    );
+    let mut go = GoTest::new(module.clone(), "example.com/app".into());
+    assert_eq!(go.package_dir("example.com/app/store"), package);
+    assert_eq!(go.package_dir("example.com/app"), module);
+
+    let start = go.line(r#"{"Action":"run","Package":"example.com/app/store","Test":"TestAdd"}"#);
+    assert_eq!(start, GoLine::default());
+    let run = go.line(r#"{"Action":"output","Package":"example.com/app/store","Test":"TestAdd","Output":"=== RUN   TestAdd\n"}"#);
+    assert_eq!(run.shown.as_deref(), Some("=== RUN   TestAdd"));
+    go.line(r#"{"Action":"output","Package":"example.com/app/store","Test":"TestAdd","Output":"    store_test.go:4: wrong total\n"}"#);
+    let ended = go.line(
+        r#"{"Action":"fail","Package":"example.com/app/store","Test":"TestAdd","Elapsed":0.01}"#,
+    );
+    let case = ended.case.expect("case");
+    assert_eq!(case.shown, vec!["store", "TestAdd"]);
+    assert_eq!(case.path, vec!["TestAdd"]);
+    assert_eq!(case.status, Status::Failed);
+    assert_eq!(case.message, "store_test.go:4: wrong total");
+    assert_eq!(case.file, Some(package.join("store_test.go")));
+    assert_eq!(case.line, Some(2));
+    assert_eq!(case.seconds, Some(0.01));
+
+    let sub = go.line(
+        r#"{"Action":"pass","Package":"example.com/app/store","Test":"TestAdd/one","Elapsed":0}"#,
+    );
+    assert_eq!(
+        sub.case.expect("case").shown,
+        vec!["store", "TestAdd", "one"]
+    );
+    // What is not an event is shown as it is.
+    assert_eq!(
+        go.line("# example.com/app").shown.as_deref(),
+        Some("# example.com/app")
+    );
+    let _ = std::fs::remove_dir_all(&module);
+}
+
+fn fs_write(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+    std::fs::write(path, text).expect("file");
+}
+
+#[test]
+fn dotnet_writes_a_trx_report() {
+    let report = "\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?>
+<TestRun xmlns=\"http://microsoft.com/schemas/VisualStudio/TeamTest/2010\">
+  <Results>
+    <UnitTestResult testId=\"1\" testName=\"Acme.CalcTests.Adds\" outcome=\"Passed\" duration=\"00:00:01.5000000\" />
+    <UnitTestResult testId=\"2\" testName=\"Acme.CalcTests.Many(n: 2)\" outcome=\"Failed\" duration=\"00:00:00.0100000\">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure</Message>
+          <StackTrace>at Acme.CalcTests.Many(Int32 n) in CalcTests.cs:line 12</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult testId=\"3\" testName=\"Skipped\" outcome=\"NotExecuted\" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name=\"Acme.CalcTests.Adds\" id=\"1\"><TestMethod className=\"Acme.CalcTests\" name=\"Adds\" /></UnitTest>
+    <UnitTest name=\"Acme.CalcTests.Many(n: 2)\" id=\"2\"><TestMethod className=\"Acme.CalcTests\" name=\"Many\" /></UnitTest>
+    <UnitTest name=\"Skipped\" id=\"3\"><TestMethod className=\"Acme.Outer+Inner, Acme.Tests, Version=1.0\" name=\"Skipped\" /></UnitTest>
+  </TestDefinitions>
+</TestRun>";
+    let cases = trx(report).expect("report");
+    assert_eq!(
+        brief(&cases),
+        vec![
+            one("Acme.CalcTests > Adds", Status::Passed, ""),
+            one(
+                "Acme.CalcTests > Many(n: 2)",
+                Status::Failed,
+                "Assert.Equal() Failure"
+            ),
+            one("Acme.Outer+Inner > Skipped", Status::Skipped, ""),
+        ]
+    );
+    assert_eq!(cases[0].seconds, Some(1.5));
+    assert_eq!(cases[1].path, ["CalcTests", "Many(n: 2)"]);
+    assert_eq!(cases[1].id, "Acme.CalcTests.Many");
+    assert!(belongs(
+        &cases[1].path,
+        &["CalcTests".into(), "Many".into()],
+        true
+    ));
+    assert_eq!(cases[2].path, ["Outer", "Inner", "Skipped"]);
+    assert!(cases[1].message.contains("line 12"));
+}
+
+#[test]
+fn ctest_names_the_tests_of_googletest_by_their_suite() {
+    let report = r#"<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="host" tests="3" failures="1" disabled="0" skipped="0" hostname="" time="0" timestamp="2026-01-01T00:00:00">
+  <testcase name="Math.Adds" classname="Math.Adds" time="0.01" status="run">
+    <system-out>[ OK ] Math.Adds</system-out>
+  </testcase>
+  <testcase name="Math.Breaks" classname="Math.Breaks" time="0.02" status="fail">
+    <failure message="Failed"/>
+    <system-out>expected 3</system-out>
+  </testcase>
+  <testcase name="smoke" classname="smoke" time="0" status="run"/>
+</testsuite>"#;
+    let file = places().dir.join("math_test.cpp");
+    let cases = junit(report, Flavor::Ctest, &places(), Some(&file)).expect("report");
+    assert_eq!(
+        brief(&cases),
+        vec![
+            one("Math > Adds", Status::Passed, "[ OK ] Math.Adds"),
+            one("Math > Breaks", Status::Failed, "Failed"),
+            one("smoke", Status::Passed, ""),
+        ]
+    );
+    assert_eq!(cases[1].path, ["Math", "Breaks"]);
+    assert_eq!(cases[1].id, "Math.Breaks");
+    assert_eq!(cases[0].file.as_deref(), Some(file.as_path()));
+}
+
+#[test]
+fn googletest_writes_the_file_and_the_line() {
+    let report = r#"<testsuites tests="2" failures="1" name="AllTests">
+  <testsuite name="Math" tests="2">
+    <testcase name="Adds" file="src/math_test.cpp" line="3" status="run" result="completed" time="0" classname="Math"/>
+    <testcase name="Breaks" file="src/math_test.cpp" line="7" status="run" result="completed" time="0.001" classname="Math">
+      <failure message="src/math_test.cpp:8&#x0A;Expected equality" type=""><![CDATA[src/math_test.cpp:8
+Expected equality]]></failure>
+    </testcase>
+  </testsuite>
+</testsuites>"#;
+    let cases = junit(report, Flavor::Gtest, &places(), None).expect("report");
+    assert_eq!(
+        brief(&cases),
+        vec![
+            one("Math > Adds", Status::Passed, ""),
+            one("Math > Breaks", Status::Failed, "src/math_test.cpp:8"),
+        ]
+    );
+    assert_eq!(cases[1].id, "Math.Breaks");
+    assert_eq!(cases[1].line, Some(6));
+    assert_eq!(cases[1].file, Some(places().path("src/math_test.cpp")));
+}

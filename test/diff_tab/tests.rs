@@ -7,6 +7,7 @@ fn tab(old: &str, new: &str) -> DiffTab {
         right_title: "def5678".into(),
         old: old.into(),
         new: new.into(),
+        checks: None,
     })
 }
 
@@ -114,4 +115,27 @@ fn a_change_at_the_end_links_to_the_end_of_the_other_file() {
             kind: Kind::Inserted
         }]
     );
+}
+
+#[test]
+fn each_hunk_of_the_working_copy_has_its_place_in_the_unified_view() {
+    let checks = HunkChecks::default();
+    let tab = DiffTab::new(DiffRequest {
+        path: "a.txt".into(),
+        left_title: "HEAD".into(),
+        right_title: "working copy".into(),
+        old: "1\n2\n3\n4\n".into(),
+        new: "1\ntwo\n3\n4\nfive\n".into(),
+        checks: Some(checks.clone()),
+    });
+    let (_, hunks) = tab
+        .checks
+        .as_ref()
+        .expect("a diff of the working copy has checks");
+    assert_eq!(hunks.len(), 2);
+    // 1, -2, +two, 3, 4, +five
+    assert_eq!(unified_line(&tab.unified, &hunks[0]), Some(1));
+    assert_eq!(unified_line(&tab.unified, &hunks[1]), Some(5));
+    assert!(checks.shared(), "the tab holds the checks of the plugin");
+    assert_eq!(checks.checked("a.txt", &hunks[0].key()), None);
 }

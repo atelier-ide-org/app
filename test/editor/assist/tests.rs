@@ -125,6 +125,9 @@ fn frame(state: &mut EditorState, service: &Service, doc: &DocRef, text: &str) {
         theme: crate::ui::theme_by_index(0),
         marks: &[],
         run_marks: &[],
+        breakpoints: &[],
+        breakable: false,
+        execution_line: None,
         annotations: None,
         gutter_commands: &[],
         assist: Some(Assist {
@@ -139,6 +142,7 @@ fn frame(state: &mut EditorState, service: &Service, doc: &DocRef, text: &str) {
         bookmarks: &[],
         spellcheck: false,
         line_colors: &[],
+        coverage: &[],
         line_numbers: true,
     };
     ctx.run_ui(Default::default(), |ui| {
@@ -355,8 +359,9 @@ fn alt_enter_offers_actions_and_applies_the_chosen_one() {
         .as_ref()
         .expect("the actions are listed");
     assert_eq!(chooser.title, tr!("quick_fixes"));
-    // The two fixes, then the actions of the IDE (refactor, surround).
-    assert_eq!(chooser.entries.len(), 4);
+    // The two fixes, the intention that puts the call in a variable, then the actions of the IDE
+    // (refactor, surround).
+    assert_eq!(chooser.entries.len(), 5);
     assert_eq!(
         state.assist_key(&mut text, Key::Enter, Modifiers::NONE),
         Some(true)
@@ -657,6 +662,9 @@ fn click_frame(
         theme: crate::ui::theme_by_index(0),
         marks: &[],
         run_marks: &[],
+        breakpoints: &[],
+        breakable: false,
+        execution_line: None,
         annotations: None,
         gutter_commands: &[],
         assist: Some(Assist {
@@ -671,6 +679,7 @@ fn click_frame(
         bookmarks: &[],
         spellcheck: false,
         line_colors: &[],
+        coverage: &[],
         line_numbers: true,
     };
     ctx.run_ui(Default::default(), |ui| {

@@ -1,0 +1,14 @@
+{
+  "ai.inline.accept": "Accepter la suggestion de l'IA",
+  "ai.inline.accept_word": "Accepter le mot suivant de la suggestion de l'IA",
+  "ai.inline.dismiss": "Ignorer la suggestion de l'IA",
+  "ai.inline.not_set_up": "Aucun fournisseur d'IA n'est configuré pour la complétion du code",
+  "ai.inline.status_click": "Cliquer pour activer ou désactiver la complétion en ligne",
+  "ai.inline.status_error": "Complétion en ligne de l'IA : la dernière requête a échoué : {error}",
+  "ai.inline.status_label": "IA",
+  "ai.inline.status_off": "La complétion en ligne de l'IA est désactivée",
+  "ai.inline.status_on": "La complétion en ligne de l'IA est activée",
+  "ai.inline.status_unavailable": "Complétion en ligne de l'IA : aucun fournisseur n'est configuré pour la complétion (Paramètres > Outils > Assistant IA)",
+  "ai.inline.status_working": "Complétion en ligne de l'IA : demande d'une suggestion…",
+  "ai.inline.toggle": "Activer ou désactiver la complétion en ligne de l'IA"
+}

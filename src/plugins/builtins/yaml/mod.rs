@@ -1,7 +1,10 @@
 //! YAML built-in plugin: the coloring and Reformat Code (Ctrl+Alt+L) of YAML and TOML files,
-//! and the conversion of a YAML file to JSON from the project tree menu.
+//! the commands of taplo (the language server of TOML, `languages::toml`), and the conversion of a
+//! YAML file to JSON from the project tree menu; and the schema of the JSON or YAML file of the
+//! editor in the status bar, where another one is chosen.
 
 mod format;
+mod schema_widget;
 
 pub use format::{toml, yaml, yaml_to_json};
 
@@ -53,6 +56,39 @@ impl BuiltinPlugin for YamlPlugin {
     }
     fn formatters(&self) -> &'static [(&'static str, Formatter)] {
         &[("yaml", yaml), ("toml", toml)]
+    }
+
+    fn update(&mut self, _ctx: &eframe::egui::Context, host: &mut dyn Host) {
+        for (text, error) in crate::languages::toml::messages() {
+            host.balloon("TOML", text, error);
+        }
+    }
+
+    fn status_bar(&mut self, ui: &mut eframe::egui::Ui, host: &mut dyn Host) {
+        if let Some(path) = host.active_file().filter(|p| schema_widget::schema_file(p)) {
+            schema_widget::show(ui, &path);
+        }
+    }
+
+    fn file_saved(&mut self, path: &Path) {
+        if path.extension().is_some_and(|e| e == "toml") {
+            crate::languages::toml::saved(path);
+        }
+    }
+
+    /// Installing and restarting taplo, the language server of TOML.
+    fn commands(&self) -> Vec<Command> {
+        crate::languages::toml::commands()
+            .into_iter()
+            .map(|(id, label)| Command {
+                id,
+                label: label.into(),
+            })
+            .collect()
+    }
+
+    fn run_command(&mut self, id: &str, host: &mut dyn Host) {
+        crate::languages::toml::run_command(id, &mut |message| host.notify(message));
     }
 
     fn file_commands(&self, path: &Path) -> Vec<Command> {

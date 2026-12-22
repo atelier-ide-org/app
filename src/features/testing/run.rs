@@ -29,6 +29,8 @@ pub enum Event {
     Ended(Option<i32>),
     /// The runner could not be started, or its report read.
     Failed(String),
+    /// The coverage report of a run with coverage, once it ended.
+    Coverage(crate::features::coverage::Spec),
 }
 
 /// A run in progress. Dropping it stops it.
@@ -217,6 +219,25 @@ fn run(
         return Ok(());
     }
     send(Event::Started(plan.places.dir.clone()));
+    // The build first (C and C++): the tests run once it went well.
+    for (program, args) in &plan.before {
+        let step = Plan {
+            program: program.clone(),
+            args: args.clone(),
+            before: Vec::new(),
+            ..plan.clone()
+        };
+        send(Event::Line(step.shown()));
+        let code = run_step(&step, stop, running, send)?;
+        if stop.load(Ordering::Relaxed) {
+            send(Event::Ended(None));
+            return Ok(());
+        }
+        if code != Some(0) {
+            send(Event::Ended(code));
+            return Ok(());
+        }
+    }
     send(Event::Line(plan.shown()));
     send(Event::Line(String::new()));
     // A report older than the run is the one of another run. Some file systems keep seconds.
@@ -234,7 +255,21 @@ fn run(
         _ => None,
     };
     let pytest = matches!(plan.live, Live::Pytest);
+    let mut go = match &plan.live {
+        Live::GoTest { module, path } => Some(report::GoTest::new(module.clone(), path.clone())),
+        _ => None,
+    };
     let mut take = |line: String| {
+        if let Some(go) = &mut go {
+            let told = go.line(&line);
+            if let Some(case) = told.case {
+                send(Event::Cases(vec![case]));
+            }
+            if let Some(shown) = told.shown {
+                send(Event::Line(shown));
+            }
+            return;
+        }
         if let Some(cargo) = &mut cargo {
             match cargo.line(&line) {
                 Some(Told::Total(count)) => send(Event::Total(count)),
@@ -279,8 +314,52 @@ fn run(
         Err(error) if code == Some(0) => send(Event::Line(error)),
         Err(_) => {}
     }
+    if let Some(spec) = plan.coverage.clone().filter(|_| !stopped) {
+        send(Event::Coverage(spec));
+    }
     send(Event::Ended(code.filter(|_| !stopped)));
     Ok(())
+}
+
+/// Runs a step before the tests, its output shown as it comes. Its exit code; none when it was
+/// killed.
+fn run_step(
+    plan: &Plan,
+    stop: &AtomicBool,
+    running: &Mutex<Option<u32>>,
+    send: &dyn Fn(Event),
+) -> Result<Option<i32>, String> {
+    let (mut child, reader) = spawn(plan)?;
+    *running.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
+    if stop.load(Ordering::Relaxed) {
+        kill(child.id());
+    }
+    let (tx, lines) = mpsc::channel();
+    std::thread::spawn(move || read(reader, tx));
+    // A program left behind (the nodes of MSBuild) keeps the pipe open: the step ends with its
+    // own process, once nothing more comes.
+    let mut ended: Option<(Option<i32>, Instant)> = None;
+    loop {
+        match lines.recv_timeout(Duration::from_millis(50)) {
+            Ok(line) => send(Event::Line(line)),
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => match &ended {
+                Some((_, at)) if at.elapsed() > Duration::from_millis(400) => break,
+                Some(_) => {}
+                None => {
+                    if let Ok(Some(status)) = child.try_wait() {
+                        ended = Some((status.code(), Instant::now()));
+                    }
+                }
+            },
+        }
+    }
+    let code = match ended {
+        Some((code, _)) => code,
+        None => child.wait().ok().and_then(|s| s.code()),
+    };
+    running.lock().unwrap_or_else(|e| e.into_inner()).take();
+    Ok(code)
 }
 
 /// The cases of the reports the run wrote.
@@ -302,6 +381,20 @@ fn finish(plan: &Plan, request: &Request, since: SystemTime) -> Result<Vec<Case>
                 all.extend(java_reports(folder, plan, since));
             }
             all
+        }
+        Report::Trx(path) => {
+            let mut cases = report::trx(&text(path)?)?;
+            let mut sources: std::collections::HashMap<String, Option<PathBuf>> =
+                std::collections::HashMap::new();
+            for case in &mut cases {
+                if let Some(class) = case.shown.first() {
+                    case.file = sources
+                        .entry(class.clone())
+                        .or_insert_with(|| command::csharp_source(class, &plan.places.root))
+                        .clone();
+                }
+            }
+            cases
         }
     };
     // Jest and Vitest list as skipped the tests of the file that were not asked for.
