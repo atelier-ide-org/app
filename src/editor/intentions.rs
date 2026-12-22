@@ -1,7 +1,13 @@
 //! The intentions of the IDE, listed by Alt+Enter on the code under the caret: change the quotes
 //! of a string, the operator of a comparison, `true` into `false`, `var` into `let`, put braces
 //! around the statement of an `if` or take them off, make a Rust variable mutable, split a
-//! string in two. They work on the line of the caret, whatever the language server knows.
+//! string in two. They work on the line of the caret, whatever the language server knows. More
+//! are in the modules: conditions in [`logic`], statements in [`code`], literals in [`literals`].
+
+mod code;
+mod literals;
+mod logic;
+mod syntax;
 
 use super::{EditorState, INDENT, is_word};
 use crate::languages::{QuickFix, TextEdit};
@@ -278,6 +284,9 @@ pub fn intentions(text: &str, cursor: usize, language: &str) -> Vec<QuickFix> {
             found.push(fixed);
         }
     }
+    logic::intentions(text, &line, column, language, &mut found);
+    code::intentions(text, &line, column, language, &mut found);
+    literals::intentions(text, &line, column, language, &mut found);
     found
 }
 
