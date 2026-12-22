@@ -34,7 +34,7 @@ const GROUPS: [(Text, Kind); 3] = [
 
 // ---- Small drawing helpers ---------------------------------------------------------------
 
-fn body() -> FontId {
+pub(super) fn body() -> FontId {
     FontId::proportional(13.0)
 }
 
@@ -42,7 +42,7 @@ fn stroke(width: f32, color: Color32) -> Stroke {
     Stroke::new(width, color)
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
+pub(super) fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n > 1 { many } else { one })
 }
 
@@ -153,7 +153,7 @@ fn tabs<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, items: &[(T, &str)]) 
 }
 
 /// Toolbar of icon buttons.
-fn toolbar<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+pub(super) fn toolbar<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         ui.add_space(4.0);
@@ -162,7 +162,7 @@ fn toolbar<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     .inner
 }
 
-fn tool_separator(ui: &mut Ui) {
+pub(super) fn tool_separator(ui: &mut Ui) {
     let t = kit::theme(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(vec2(9.0, kit::BUTTON), Sense::hover());
     let y = rect.center().y;
@@ -232,12 +232,12 @@ fn menu_row(ui: &mut Ui, icon: Option<&str>, text: &str, keys: &str, submenu: bo
     response
 }
 
-fn menu_item(ui: &mut Ui, icon: Option<&str>, text: &str, keys: &str) -> Response {
+pub(super) fn menu_item(ui: &mut Ui, icon: Option<&str>, text: &str, keys: &str) -> Response {
     menu_row(ui, icon, text, keys, false)
 }
 
 /// A menu item that closes its menu when clicked.
-fn item(ui: &mut Ui, icon: Option<&str>, text: &str) -> bool {
+pub(super) fn item(ui: &mut Ui, icon: Option<&str>, text: &str) -> bool {
     let clicked = menu_item(ui, icon, text, "").clicked();
     if clicked {
         ui.close();
@@ -245,7 +245,7 @@ fn item(ui: &mut Ui, icon: Option<&str>, text: &str) -> bool {
     clicked
 }
 
-fn menu_separator(ui: &mut Ui) {
+pub(super) fn menu_separator(ui: &mut Ui) {
     let t = kit::theme(ui.ctx());
     let width = ui.min_rect().width().max(120.0);
     let (rect, _) = ui.allocate_exact_size(vec2(width, 9.0), Sense::hover());
@@ -257,9 +257,13 @@ fn menu_separator(ui: &mut Ui) {
 }
 
 /// A full-width tree row; hover follows the pointer even over the row's own checkbox.
-fn tree_row(ui: &mut Ui, selected: bool) -> (Rect, Response) {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), kit::ROW), Sense::click());
+pub(super) fn tree_row(ui: &mut Ui, selected: bool) -> (Rect, Response) {
+    tree_row_sensed(ui, selected, Sense::click())
+}
+
+/// A tree row that can also be dragged.
+fn tree_row_sensed(ui: &mut Ui, selected: bool, sense: Sense) -> (Rect, Response) {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), kit::ROW), sense);
     kit::paint_row(ui, rect, selected, response.contains_pointer());
     (rect, response)
 }
@@ -303,7 +307,7 @@ pub(super) fn row_check(ui: &Ui, id: Id, x: f32, row: Rect, state: Option<bool>)
 }
 
 /// File icon, name in the color of its status and folder in gray, as in IntelliJ change lists.
-fn paint_change(ui: &Ui, rect: Rect, x: f32, change: &Change, t: &Theme) {
+pub(super) fn paint_change(ui: &Ui, rect: Rect, x: f32, change: &Change, t: &Theme) {
     let (name, dir) = file_name(&change.path);
     egui::Image::new(crate::icons::file(Path::new(name), t.dark)).paint_at(
         ui,
@@ -455,7 +459,7 @@ fn sync_width(ui: &Ui, ahead: u32, behind: u32) -> f32 {
         .sum()
 }
 
-fn field(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
+pub(super) fn field(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
     ui.add(
         TextEdit::singleline(text)
             .hint_text(hint)
@@ -473,7 +477,7 @@ fn focus_first(ui: &Ui, field: &Response) {
 }
 
 /// A form row: a label in a fixed column, then the control.
-fn labeled<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+pub(super) fn labeled<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(110.0, 28.0), Sense::hover());
         let t = kit::theme(ui.ctx());
@@ -483,14 +487,14 @@ fn labeled<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     .inner
 }
 
-fn secondary(ui: &mut Ui, text: impl Into<String>) {
+pub(super) fn secondary(ui: &mut Ui, text: impl Into<String>) {
     let t = kit::theme(ui.ctx());
     ui.label(RichText::new(text.into()).color(t.text_secondary));
 }
 
 // ---- Actions collected while drawing ---------------------------------------------------------
 
-enum ChangeAction {
+pub(super) enum ChangeAction {
     Diff(Change),
     Open(String),
     History(String),
@@ -500,6 +504,13 @@ enum ChangeAction {
     Resolve(String),
     Accept(String, bool),
     Resolved(String),
+    /// Opens Move to Another Changelist for these files.
+    Move(Vec<String>),
+    /// Moves files to a changelist (dropped on it).
+    MoveTo(Vec<String>, String),
+    /// Opens Shelve Changes for these changes, under a name.
+    Shelve(Vec<Change>, String),
+    List(super::changelists::ListCommand),
 }
 
 enum LogAction {
@@ -547,7 +558,7 @@ impl GitPlugin {
         }
     }
 
-    fn toggle_collapsed(&mut self, key: String) {
+    pub(super) fn toggle_collapsed(&mut self, key: String) {
         if !self.collapsed.remove(&key) {
             self.collapsed.insert(key);
         }
@@ -1041,14 +1052,21 @@ impl GitPlugin {
             self.no_repository(ui, host);
             return;
         }
+        // F6 moves the file selected to another changelist while the pointer is over the window.
+        self.commit_hovered = ui.rect_contains_pointer(ui.max_rect());
         tabs(
             ui,
             &mut self.commit_tab,
-            &[(CommitTab::Changes, "Commit"), (CommitTab::Stash, "Stash")],
+            &[
+                (CommitTab::Changes, "Commit"),
+                (CommitTab::Stash, "Stash"),
+                (CommitTab::Shelf, tr!("git.shelf")),
+            ],
         );
         match self.commit_tab {
             CommitTab::Changes => self.changes_view(ui, host),
             CommitTab::Stash => self.stash_view(ui, host),
+            CommitTab::Shelf => self.shelf_view(ui, host),
         }
     }
 
@@ -1103,6 +1121,17 @@ impl GitPlugin {
             {
                 action = Some(ChangeAction::Diff(change));
             }
+            if kit::icon_button(ui, "shelve", tr!("git.shelve_changes")).clicked() {
+                // The files checked, or the one selected.
+                let mut changes: Vec<Change> = self.checked();
+                if changes.iter().all(|c| !super::changelists::listed(c))
+                    && let Some(selected) = self.selected_change()
+                {
+                    changes = vec![selected];
+                }
+                let name = self.changelists.active.clone();
+                action = Some(ChangeAction::Shelve(changes, name));
+            }
             tool_separator(ui);
             if kit::icon_button(ui, "update", tr!("git.update_project_ctrl_t")).clicked() {
                 self.open_update();
@@ -1117,6 +1146,10 @@ impl GitPlugin {
             if kit::icon_button(ui, "collapseAll", tr!("git.collapse_all")).clicked() {
                 for (title, _) in GROUPS {
                     self.collapsed.insert(format!("changes:{}", title.0));
+                }
+                for list in &self.changelists.lists {
+                    self.collapsed
+                        .insert(super::changelists::list_key(&list.name));
                 }
             }
         });
@@ -1241,13 +1274,12 @@ impl GitPlugin {
             return;
         }
         for (title, group) in GROUPS {
-            let members: Vec<&Change> = changes
-                .iter()
-                .filter(|c| match group {
-                    Kind::Modified => !matches!(c.kind, Kind::Untracked | Kind::Conflicted),
-                    other => c.kind == other,
-                })
-                .collect();
+            if group == Kind::Modified {
+                // The changes under Git, by changelist.
+                self.list_groups(ui, &changes, action);
+                continue;
+            }
+            let members: Vec<&Change> = changes.iter().filter(|c| c.kind == group).collect();
             if members.is_empty() {
                 continue;
             }
@@ -1290,43 +1322,66 @@ impl GitPlugin {
                 continue;
             }
             for change in members {
-                let selected = self.selected.as_ref() == Some(&change.path);
-                let (rect, response) = tree_row(ui, selected);
-                let left = rect.left() + 4.0;
-                let on = self.included(change);
-                // Some of its hunks left out: half checked, a click checks them all.
-                let partial = on && self.partial(&change.path);
-                let check = row_check(
-                    ui,
-                    Id::unique(("git_change", &change.path)),
-                    left + 42.0,
-                    rect,
-                    if partial { None } else { Some(on) },
-                );
-                paint_change(ui, rect, left + 64.0, change, &t);
-                if check.clicked() {
-                    self.set_included(change, !on || partial);
-                }
-                let response = response.on_hover_text_at_pointer(change_tooltip(change));
-                if response.clicked() || response.secondary_clicked() {
-                    self.selected = Some(change.path.clone());
-                }
-                if response.double_clicked() {
-                    *action = Some(if change.kind == Kind::Conflicted {
-                        ChangeAction::Resolve(change.path.clone())
-                    } else {
-                        ChangeAction::Diff(change.clone())
-                    });
-                }
-                response.context_menu(|ui| {
-                    ui.set_min_width(240.0);
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    if let Some(a) = change_menu(ui, change) {
-                        *action = Some(a);
-                    }
-                });
+                self.change_row(ui, change, action, None);
             }
         }
+    }
+
+    /// The row of a changed file, with its checkbox; in a changelist (`list`), it can be dragged
+    /// to another one and takes the files dropped on it.
+    pub(super) fn change_row(
+        &mut self,
+        ui: &mut Ui,
+        change: &Change,
+        action: &mut Option<ChangeAction>,
+        list: Option<&str>,
+    ) {
+        let t = self.theme;
+        let selected = self.selected.as_ref() == Some(&change.path);
+        let sense = if list.is_some() {
+            Sense::click_and_drag()
+        } else {
+            Sense::click()
+        };
+        let (rect, response) = tree_row_sensed(ui, selected, sense);
+        if let Some(list) = list {
+            response
+                .dnd_set_drag_payload(super::changelists::DraggedFiles(vec![change.path.clone()]));
+            super::changelists::drop_target(ui, &response, rect, list, action);
+        }
+        let left = rect.left() + 4.0;
+        let on = self.included(change);
+        // Some of its hunks left out: half checked, a click checks them all.
+        let partial = on && self.partial(&change.path);
+        let check = row_check(
+            ui,
+            Id::unique(("git_change", &change.path)),
+            left + 42.0,
+            rect,
+            if partial { None } else { Some(on) },
+        );
+        paint_change(ui, rect, left + 64.0, change, &t);
+        if check.clicked() {
+            self.set_included(change, !on || partial);
+        }
+        let response = response.on_hover_text_at_pointer(change_tooltip(change));
+        if response.clicked() || response.secondary_clicked() {
+            self.selected = Some(change.path.clone());
+        }
+        if response.double_clicked() {
+            *action = Some(if change.kind == Kind::Conflicted {
+                ChangeAction::Resolve(change.path.clone())
+            } else {
+                ChangeAction::Diff(change.clone())
+            });
+        }
+        response.context_menu(|ui| {
+            ui.set_min_width(240.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if let Some(a) = change_menu(ui, change) {
+                *action = Some(a);
+            }
+        });
     }
 
     fn change_action(&mut self, action: ChangeAction, host: &mut dyn Host) {
@@ -1348,6 +1403,10 @@ impl GitPlugin {
             ChangeAction::Resolve(path) => self.open_resolver(path),
             ChangeAction::Accept(path, theirs) => self.accept(path, theirs),
             ChangeAction::Resolved(path) => self.mark_resolved(path),
+            ChangeAction::Move(paths) => self.open_move(paths),
+            ChangeAction::MoveTo(paths, list) => self.move_to_list(paths, &list),
+            ChangeAction::Shelve(changes, name) => self.open_shelve(changes, name),
+            ChangeAction::List(command) => self.list_command(command),
         }
     }
 
@@ -2718,6 +2777,7 @@ fn paint_arrow_right(ui: &mut Ui) {
 fn change_menu(ui: &mut Ui, change: &Change) -> Option<ChangeAction> {
     let path = change.path.clone();
     let mut action = None;
+    let mut moved = false;
     let mut entry = |ui: &mut Ui, icon: Option<&str>, label: &str, a: ChangeAction| {
         if item(ui, icon, label) {
             action = Some(a);
@@ -2797,11 +2857,22 @@ fn change_menu(ui: &mut Ui, change: &Change) -> Option<ChangeAction> {
                 tr!("git.rollback"),
                 ChangeAction::Rollback(vec![change.clone()]),
             );
+            menu_separator(ui);
+            moved = super::changelists::move_item(ui);
+            entry(
+                ui,
+                Some("shelve"),
+                tr!("git.shelve_changes"),
+                ChangeAction::Shelve(vec![change.clone()], String::new()),
+            );
         }
     }
     menu_separator(ui);
     if item(ui, Some("copy"), tr!("git.copy_path")) {
-        ui.ctx().copy_text(path);
+        ui.ctx().copy_text(path.clone());
+    }
+    if moved {
+        action = Some(ChangeAction::Move(vec![path]));
     }
     action
 }

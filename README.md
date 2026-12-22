@@ -26,6 +26,8 @@
 - **Themes**: Islands, Material and Cuboid, each in a dozen color schemes, light or dark with the system. A theme of your own is a JSON file: colors, components (buttons, tabs, menus, windows…), fonts and icons.
 - **Code intelligence** for JavaScript, TypeScript, Rust and Java: tree-sitter right away, then tsserver, rust-analyzer or jdtls (completion, navigation, rename, quick actions, reformat).
 - **Git**: commit window, log with branch graph, branch widget, diff, conflict resolution, blame.
+- **Changelists and shelf**: group the changes of the Commit window in named changelists (drag and drop, Move to Another Changelist with F6, only the active list checked for the commit), and shelve changes as a patch kept in the project, to unshelve later with a three-way merge.
+- **Partial commit from the diff**: a checkbox by each change of the diff of a file, in step with the hunks of the Commit window, for modified, renamed and added files.
 - **Tests**: run a test, a group or a file from the editor gutter, with the results as a tree (Cargo, Vitest, Jest, Node.js, Bun, pytest, Maven, Gradle).
 - **Coverage and profiler**: Run with Coverage for tests and run configurations (cargo-llvm-cov, Vitest, Jest, Node.js, Bun, c8, pytest-cov, coverage.py, JaCoCo), with green, yellow and red bars in the gutter and a Coverage window of files and folders; Profile a run configuration (Node.js `--cpu-prof`, py-spy, samply) and see a flame graph and the hot functions.
 - **Debugger**: breakpoints in the gutter, stepping, frames, variables and a console, through the Debug Adapter Protocol (codelldb for Rust, js-debug for Node.js, debugpy for Python, java-debug for Java).

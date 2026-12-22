@@ -1,6 +1,8 @@
 //! The Git built-in plugin: state, background work and the operations behind the views.
 
+mod changelists;
 mod hunks;
+mod shelf;
 mod views;
 
 use super::{
@@ -204,6 +206,7 @@ struct Resolver {
 enum CommitTab {
     Changes,
     Stash,
+    Shelf,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -257,6 +260,14 @@ pub struct GitPlugin {
     included_new: BTreeSet<String>,
     /// The hunks of the files, for a commit of some of the changes of a file.
     hunks: hunks::HunkState,
+    /// The hunks checked, shared with the diff tabs of the working copy.
+    checks: diff::HunkChecks,
+    /// The changes by changelist, kept in the project.
+    changelists: changelists::ChangeLists,
+    list_dialog: Option<changelists::ListDialog>,
+    /// The pointer is over the Commit tool window: F6 is for it.
+    commit_hovered: bool,
+    shelf: shelf::ShelfState,
     selected: Option<String>,
     focus_message: bool,
     stash_selected: Option<String>,
@@ -319,6 +330,14 @@ impl Default for GitPlugin {
             excluded: BTreeSet::new(),
             included_new: BTreeSet::new(),
             hunks: Default::default(),
+            checks: Default::default(),
+            changelists: Default::default(),
+            list_dialog: None,
+            commit_hovered: false,
+            shelf: shelf::ShelfState {
+                stale: true,
+                ..Default::default()
+            },
             selected: None,
             focus_message: false,
             stash_selected: None,
@@ -387,6 +406,9 @@ impl GitPlugin {
             Ok(repo) => self.repo = repo,
             Err(e) => self.error = Some(format!("{e:#}")),
         }
+        if self.repo.is_some() {
+            self.changelists = changelists::ChangeLists::load(&root);
+        }
         self.project = Some(root);
     }
 
@@ -404,6 +426,7 @@ impl GitPlugin {
         self.base_jobs.clear();
         self.marks.clear();
         self.blame.clear();
+        self.shelf.stale = true;
     }
 
     /// True for an ignored file, or anything inside an ignored folder.
@@ -454,6 +477,8 @@ impl GitPlugin {
                 self.colors.insert(path, change.kind);
             }
         }
+        let before: HashSet<String> = self.snap.changes.iter().map(|c| c.path.clone()).collect();
+        self.sync_lists(&snap.changes, &before);
         let paths: HashSet<_> = snap.changes.iter().map(|c| c.path.as_str()).collect();
         self.excluded.retain(|p| paths.contains(p.as_str()));
         self.included_new.retain(|p| paths.contains(p.as_str()));
@@ -536,6 +561,7 @@ impl GitPlugin {
         {
             self.finish(job, host);
         }
+        self.sync_checks();
         let read: Vec<_> = self
             .base_jobs
             .iter()
@@ -846,10 +872,13 @@ impl GitPlugin {
                 }
                 let whole = |p: &&String| !partial.iter().any(|f| &f.path == *p);
                 let add: Vec<String> = add.iter().filter(whole).cloned().collect();
+                // The files no longer there (deleted, old names of renamed ones); the original of
+                // a copy stays.
                 let gone: Vec<String> = paths
                     .iter()
                     .filter(whole)
                     .filter(|p| !add.contains(*p))
+                    .filter(|p| git.abs(p).symlink_metadata().is_err())
                     .cloned()
                     .collect();
                 return hunks::commit_partial(git, &args, &add, &gone, &partial);
@@ -1338,6 +1367,11 @@ impl GitPlugin {
         let Some(repo) = self.repo.clone() else {
             return;
         };
+        // The working copy of a file that can be committed in part: a checkbox by each change.
+        let checks = match &source {
+            DiffSource::WorkingTree(change) if hunks::hunked(change) => Some(self.checks.clone()),
+            _ => None,
+        };
         // `git show` and the diff itself run in the background; the view opens when ready.
         self.diff_job = Some(thread::spawn(move || {
             let (change, old, new, left_title, right_title) = match source {
@@ -1373,6 +1407,7 @@ impl GitPlugin {
                 right_title,
                 old,
                 new,
+                checks,
             }
         }));
     }
@@ -1538,6 +1573,13 @@ impl BuiltinPlugin for GitPlugin {
         if pressed("git.update") {
             self.open_update();
         }
+        // Only for the Commit tool window: F6 is free elsewhere.
+        if self.commit_hovered
+            && self.commit_tab == CommitTab::Changes
+            && pressed("git.move_to_changelist")
+        {
+            self.move_selected();
+        }
     }
 
     fn file_saved(&mut self, _path: &Path) {
@@ -1563,6 +1605,7 @@ impl BuiltinPlugin for GitPlugin {
     fn windows(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
         self.resolver_window(ctx, host);
         self.dialog_window(ctx, host);
+        self.list_dialog_window(ctx, host);
         self.branch_popup_window(ctx, host);
     }
 

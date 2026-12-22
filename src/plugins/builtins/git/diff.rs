@@ -2,7 +2,11 @@
 
 use crate::plugins::builtin::{LineMark, MarkKind, Revert};
 use similar::{DiffOp, TextDiff};
-use std::{ops::Range, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    ops::Range,
+    sync::{Arc, Mutex},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RowKind {
@@ -283,6 +287,65 @@ pub fn apply(old: &str, new: &str, keep: impl Fn(&Hunk) -> bool) -> String {
     }
     out.push_str(&old_lines[at.min(old_lines.len())..].concat());
     if crlf { out.replace('\n', "\r\n") } else { out }
+}
+
+/// The hunks checked for the commit, shared by the Commit tool window and the diff tabs of the
+/// working copy: the Git plugin says what is checked, a tab says which hunk was clicked.
+#[derive(Clone, Default)]
+pub struct HunkChecks(Arc<Mutex<Checks>>);
+
+#[derive(Default)]
+struct Checks {
+    /// By file: whether it goes into the commit, and the keys of its hunks left out.
+    files: HashMap<String, (bool, BTreeSet<String>)>,
+    /// The hunks clicked in a diff tab since the plugin last took them.
+    toggled: Vec<Toggle>,
+}
+
+/// A hunk checked or unchecked in a diff tab, with the keys of all the hunks of its file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Toggle {
+    pub path: String,
+    pub key: String,
+    pub on: bool,
+    pub keys: Vec<String>,
+}
+
+impl HunkChecks {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Checks> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether the hunk `key` of `path` goes into the commit; None for a file the Commit tool
+    /// window does not list.
+    pub fn checked(&self, path: &str, key: &str) -> Option<bool> {
+        let checks = self.lock();
+        let (on, excluded) = checks.files.get(path)?;
+        Some(*on && !excluded.contains(key))
+    }
+
+    /// Says that a hunk was clicked in a diff tab.
+    pub fn toggle(&self, toggle: Toggle) {
+        self.lock().toggled.push(toggle);
+    }
+
+    /// The hunks clicked since the last call.
+    pub fn take_toggled(&self) -> Vec<Toggle> {
+        std::mem::take(&mut self.lock().toggled)
+    }
+
+    /// What is checked now, by file: whether it goes into the commit, and its hunks left out.
+    pub fn publish(&self, files: HashMap<String, (bool, BTreeSet<String>)>) {
+        let mut checks = self.lock();
+        if checks.files != files {
+            checks.files = files;
+        }
+    }
+
+    /// True while a diff tab holds them too.
+    pub fn shared(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
+    }
 }
 
 #[cfg(test)]
