@@ -44,15 +44,16 @@ jobs:
 
   build:
     needs: source
-    name: build (${{ matrix.os_name }}-${{ matrix.arch }})
+    name: build (${{ matrix.os_name }})
     strategy:
       fail-fast: false
       matrix:
+        # Both macOS targets build on one machine: macOS runners are scarce, and a release waits
+        # for every target, so one queue is better than two.
         include:
-          - { runner: windows-latest, target: x86_64-pc-windows-msvc, os_name: windows, arch: x86_64 }
-          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, os_name: linux, arch: x86_64 }
-          - { runner: macos-latest, target: aarch64-apple-darwin, os_name: macos, arch: aarch64 }
-          - { runner: macos-latest, target: x86_64-apple-darwin, os_name: macos, arch: x86_64 }
+          - { runner: windows-latest, targets: x86_64-pc-windows-msvc, os_name: windows }
+          - { runner: ubuntu-latest, targets: x86_64-unknown-linux-gnu, os_name: linux }
+          - { runner: macos-latest, targets: aarch64-apple-darwin x86_64-apple-darwin, os_name: macos }
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -75,35 +76,43 @@ jobs:
       - name: Toolchain
         run: |
           rustup toolchain install
-          rustup target add ${{ matrix.target }}
+          rustup target add ${{ matrix.targets }}
       # Only the compiled dependencies are worth keeping: downloading them takes seconds, compiling
       # them takes minutes, and each target compiles its own. A release runs on `main` and saves
       # its cache there, where the next one finds it.
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.targets }}
           save-if: ${{ github.event_name != 'pull_request' }}
 
       # The CI of the plugins runs this very command (with --workspace): keep them in step.
       - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        run: |
+          for target in ${{ matrix.targets }}; do
+            cargo build --release --locked --target "$target"
+          done
 
+      # The files of each target are named after its architecture, the start of the target.
       - name: Package
         run: |
           ext=""
           if [ "${{ matrix.os_name }}" = "windows" ]; then ext=".exe"; fi
-          out="target/${{ matrix.target }}/release"
-          mkdir -p dist/stage
-          cp "$out/atelier-ide$ext" "$out/atelier$ext" dist/stage/
-          name="atelier-ide-${{ matrix.os_name }}-${{ matrix.arch }}"
-          # The archive the bootstrap installs from: the IDE and the next bootstrap.
-          if [ "${{ matrix.os_name }}" = "windows" ]; then
-            (cd dist/stage && 7z a -tzip "../$name.zip" atelier-ide.exe atelier.exe)
-          else
-            tar -czf "dist/$name.tar.gz" -C dist/stage atelier-ide atelier
-          fi
-          # The program users download once.
-          cp "$out/atelier$ext" "dist/atelier-${{ matrix.os_name }}-${{ matrix.arch }}$ext"
+          for target in ${{ matrix.targets }}; do
+            arch="${target%%-*}"
+            out="target/$target/release"
+            rm -rf dist/stage
+            mkdir -p dist/stage
+            cp "$out/atelier-ide$ext" "$out/atelier$ext" dist/stage/
+            name="atelier-ide-${{ matrix.os_name }}-$arch"
+            # The archive the bootstrap installs from: the IDE and the next bootstrap.
+            if [ "${{ matrix.os_name }}" = "windows" ]; then
+              (cd dist/stage && 7z a -tzip "../$name.zip" atelier-ide.exe atelier.exe)
+            else
+              tar -czf "dist/$name.tar.gz" -C dist/stage atelier-ide atelier
+            fi
+            # The program users download once.
+            cp "$out/atelier$ext" "dist/atelier-${{ matrix.os_name }}-$arch$ext"
+          done
 
       - name: Windows installer
         if: matrix.os_name == 'windows'
@@ -126,7 +135,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: atelier-${{ matrix.os_name }}-${{ matrix.arch }}
+          name: atelier-${{ matrix.os_name }}
           path: dist/*
           if-no-files-found: error
           retention-days: 7
