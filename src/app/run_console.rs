@@ -132,7 +132,9 @@ pub fn encode_powershell(script: &str) -> String {
 
 /// `shell`, started to run `command` and end with its exit code.
 pub fn run_shell(shell: &Shell, command: &str) -> Shell {
-    let program = Path::new(&shell.program)
+    // A Windows path names the shell on every system, so split on both separators.
+    let name = shell.program.rsplit(['/', '\\']).next().unwrap_or_default();
+    let program = Path::new(name)
         .file_stem()
         .map(|n| n.to_string_lossy().to_lowercase())
         .unwrap_or_default();
