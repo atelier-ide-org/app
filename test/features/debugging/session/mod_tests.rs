@@ -270,9 +270,6 @@ fn serve(
                     event(stream, "exited", json!({"exitCode": 3}));
                 }
                 event(stream, "terminated", json!({}));
-                if index > 0 {
-                    event(&streams.lock().unwrap()[0], "terminated", json!({}));
-                }
             }
             "pause" => {
                 respond(stream, &message, json!({}));
@@ -321,6 +318,11 @@ fn serve(
             "disconnect" => {
                 respond(stream, &message, json!({}));
                 let _ = stream.shutdown(Shutdown::Both);
+                // As js-debug, the parent ends once its child is gone: on another
+                // connection, so only then is the child's exit code surely read first.
+                if index > 0 {
+                    event(&streams.lock().unwrap()[0], "terminated", json!({}));
+                }
                 return;
             }
             _ => send(
