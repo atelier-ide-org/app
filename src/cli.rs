@@ -2,10 +2,11 @@
 //! open, or starts one.
 //!
 //! Every running IDE registers itself in a small file (its port, a secret and the project it
-//! shows) and listens on a local socket. A new process that is given a path looks for the IDE
-//! the path belongs to (the project that contains it, else the one used last), asks it to open
-//! the path and exits; with none to ask, it starts normally. `-n` / `--new-window` skips the
-//! asking, which is also how an IDE opens a project in a window of its own.
+//! shows) and listens on a local socket. A folder opens in a new window. A file goes to the IDE
+//! whose project contains it, which opens it and comes to the front; with none, it opens in a
+//! new window too. `-r` / `--reuse-window` hands anything to a running IDE (the one of its
+//! project, else the one used last); `-n` / `--new-window` never asks one, which is also how an
+//! IDE opens a project in a window of its own.
 
 use crate::project::simplify;
 use serde::{Deserialize, Serialize};
@@ -95,11 +96,35 @@ pub fn target() -> Option<PathBuf> {
         .find(|p| p.exists())
 }
 
-/// `-n` / `--new-window`: do not reuse a running IDE.
-pub fn new_window() -> bool {
-    std::env::args_os()
-        .skip(1)
-        .any(|a| a == "-n" || a == "--new-window")
+fn flag(short: &str, long: &str) -> bool {
+    std::env::args_os().skip(1).any(|a| a == short || a == long)
+}
+
+/// What a running IDE may be given, from the command line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reuse {
+    /// Nothing: this process opens a window of its own (`-n` / `--new-window`).
+    Never,
+    /// A file inside the project an IDE shows, and nothing else: a folder opens a new window
+    /// rather than an IDE asking whether to replace its project. The default.
+    Project,
+    /// Anything, to the IDE of its project or else the one used last (`-r` /
+    /// `--reuse-window`).
+    Any,
+}
+
+/// How the command line asks to reuse a running IDE.
+pub fn reuse() -> Reuse {
+    reuse_from(flag("-n", "--new-window"), flag("-r", "--reuse-window"))
+}
+
+/// [`reuse`] from its flags: `-n` wins over `-r`.
+fn reuse_from(new_window: bool, reuse_window: bool) -> Reuse {
+    match (new_window, reuse_window) {
+        (true, _) => Reuse::Never,
+        (false, true) => Reuse::Any,
+        (false, false) => Reuse::Project,
+    }
 }
 
 fn entries() -> Vec<(PathBuf, Entry)> {
@@ -145,9 +170,17 @@ fn send(entry: &Entry, path: &Path) -> bool {
     BufReader::new(stream).read_line(&mut reply).is_ok() && reply.trim() == "ok"
 }
 
-/// Gives `path` to a running IDE. False when there is none, and this process should open it.
-pub fn forward(path: &Path) -> bool {
+/// Gives `path` to a running IDE, as `reuse` allows. False when there is none, and this process
+/// should open it.
+pub fn forward(path: &Path, reuse: Reuse) -> bool {
+    let wanted: fn(usize) -> bool = match reuse {
+        Reuse::Never => return false,
+        Reuse::Project if path.is_dir() => return false,
+        Reuse::Project => |score: usize| score > 0,
+        Reuse::Any => |_: usize| true,
+    };
     let mut running = entries();
+    running.retain(|(_, e)| wanted(score(e, path)));
     running.sort_by_key(|(_, e)| std::cmp::Reverse((score(e, path), e.active_at)));
     for (file, entry) in running {
         if send(&entry, path) {

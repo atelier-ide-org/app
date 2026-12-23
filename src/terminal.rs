@@ -173,6 +173,10 @@ pub struct Terminal {
     /// Takes the keyboard at the next frame (new tab or pane).
     pub want_focus: bool,
     pub exited: bool,
+    /// How the shell ended, once it has.
+    status: Option<portable_pty::ExitStatus>,
+    /// The shell runs a run configuration and ends with it: the console of a run.
+    pub run: bool,
     /// Wakes the UI when the shell prints something.
     repaint: Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>,
     size: (u16, u16),
@@ -199,7 +203,6 @@ impl Terminal {
             pixel_height: 0,
         })?;
         let mut cmd = CommandBuilder::new(&shell.program);
-        cmd.args(&shell.args);
         if is_wsl(shell) {
             // wsl.exe cannot translate the `\\?\UNC\wsl.localhost\…` current directory of a project
             // opened from WSL: it gets the Linux path through `--cd` instead.
@@ -219,6 +222,8 @@ impl Terminal {
         } else {
             cmd.cwd(crate::project::simplify(root));
         }
+        // After `--cd`: the arguments of a run end with the command WSL executes.
+        cmd.args(&shell.args);
         cmd.env("TERM", "xterm-256color");
         // Where an AI started here finds the MCP server of the IDE.
         let mcp = crate::plugins::builtins::mcp::env();
@@ -282,6 +287,8 @@ impl Terminal {
             want_focus: false,
             wheel: 0.0,
             exited: false,
+            status: None,
+            run: false,
             repaint,
             size: (24, 120),
             query_tail: Vec::new(),
@@ -344,11 +351,21 @@ impl Terminal {
                 }
             }
         }
-        self.exited = self
-            .child
-            .as_mut()
-            .is_none_or(|child| child.try_wait().ok().flatten().is_some());
+        if self.status.is_none()
+            && let Some(child) = self.child.as_mut()
+        {
+            self.status = child.try_wait().ok().flatten();
+        }
+        self.exited = self.child.is_none() || self.status.is_some();
         received
+    }
+    /// How the shell ended: none while it runs.
+    pub fn exit_status(&self) -> Option<&portable_pty::ExitStatus> {
+        self.status.as_ref()
+    }
+    /// Shows `text` on the screen as if the shell had printed it, as the end of a run.
+    pub fn print(&mut self, text: &str) {
+        self.parser.process(text.as_bytes());
     }
     #[cfg(test)]
     pub fn screen(&self) -> String {

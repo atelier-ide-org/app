@@ -1,5 +1,5 @@
 ---
 name: GitHub
-summary: La pull request de la branche avec ses revues (avec gh), et les schémas des workflows et de
-  Dependabot.
+summary: Les pull requests du dépôt (liste, revue, fusion, création) avec gh, les merge requests de
+  GitLab avec glab, et les schémas des workflows et de Dependabot.
 ---

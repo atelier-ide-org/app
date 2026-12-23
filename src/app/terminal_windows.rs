@@ -48,7 +48,9 @@ pub(super) fn draw_panes(
             if !error.is_empty() {
                 ui.colored_label(t.error, error);
             }
-            if tab.count() == 1 && tab.root.leaves().first().is_some_and(|p| p.term.exited) {
+            // A run console says itself how its program ended.
+            let ended = |p: &&Pane| p.term.exited && !p.term.run;
+            if tab.count() == 1 && tab.root.leaves().first().is_some_and(ended) {
                 ui.colored_label(t.warning, tr!("session_ended_restart_open_new"));
             }
             const GAP: f32 = 6.0;
@@ -240,7 +242,7 @@ pub(super) struct TerminalWindow {
 }
 
 /// What a terminal window asked of the IDE.
-enum WindowAction {
+pub(super) enum WindowAction {
     /// Back in the Terminal panel.
     Attach,
     Split(bool),
@@ -318,7 +320,21 @@ impl Ide {
         self.set_terminal(true);
     }
 
+    /// Does what a terminal window asked; closing asks first when programs still run in it.
     fn window_action(&mut self, w: usize, action: WindowAction) {
+        let Some(id) = self.terminal_windows.get(w).map(|window| window.id) else {
+            return;
+        };
+        match action {
+            WindowAction::Close => self.close_terminals(super::TerminalClose::Window(id)),
+            WindowAction::ClosePane => {
+                self.close_terminals(super::TerminalClose::WindowPane(id));
+            }
+            action => self.window_action_now(w, action),
+        }
+    }
+
+    pub(super) fn window_action_now(&mut self, w: usize, action: WindowAction) {
         match action {
             WindowAction::Attach => self.attach_terminal(w),
             WindowAction::Close => {

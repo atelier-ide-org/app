@@ -280,3 +280,44 @@ fn the_fixes_of_a_plugin_linter_come_with_alt_enter() {
     );
     assert!(wait(service.quick_fixes(&doc, "# title", 20)).is_empty());
 }
+
+/// An open document that changed while hidden (a refactoring of another file changed it) is
+/// given to its provider before the next request, so that a language server counts the places
+/// of a rename in its text. One never shown and without changes is left to the disk.
+#[test]
+fn a_hidden_document_that_changed_is_given_to_its_provider() {
+    let seen: Seen = Arc::default();
+    let service = Service::default();
+    service.add(Box::new(Fake {
+        language: "js",
+        seen: seen.clone(),
+        problem: 0..1,
+    }));
+    let doc = |key: u64| DocRef {
+        key,
+        path: Some(PathBuf::from(format!("src/{key}.js"))),
+        language: "js".into(),
+    };
+    let texts = || -> Vec<String> {
+        seen.lock()
+            .unwrap()
+            .0
+            .iter()
+            .map(|(_, t)| t.clone())
+            .collect()
+    };
+    // Shown once by its editor.
+    service.update(&doc(1), "shown", 1);
+    // Not changed since: nothing to give.
+    service.sync_open(&doc(1), "shown", 1, false);
+    assert_eq!(texts(), ["shown"]);
+    // Changed while hidden.
+    service.sync_open(&doc(1), "changed", 2, false);
+    assert_eq!(texts(), ["shown", "changed"]);
+    // Never shown, as on disk: the server reads the file.
+    service.sync_open(&doc(2), "on disk", 1, false);
+    assert_eq!(texts().len(), 2);
+    // Never shown, with changes not saved.
+    service.sync_open(&doc(2), "not saved", 2, true);
+    assert_eq!(texts(), ["shown", "changed", "not saved"]);
+}

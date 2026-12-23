@@ -134,6 +134,63 @@ pub fn start() {
         });
 }
 
+/// Processes a terminal starts for itself, never a program someone runs in it.
+const HELPERS: [&str; 2] = ["conhost.exe", "openconsole.exe"];
+
+/// The names of the programs still running under the shells `shells` (their descendants, not the
+/// shells themselves), each once, in a stable order. Reads every process now: for a question
+/// asked once, as before closing a terminal.
+pub fn running_under(shells: &[u32]) -> Vec<String> {
+    if shells.is_empty() {
+        return Vec::new();
+    }
+    let Ok(mut system) = System::new() else {
+        return Vec::new();
+    };
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut names: HashMap<u32, String> = HashMap::new();
+    for (pid, process) in system.processes() {
+        names.insert(pid.as_u32(), process.name().to_string_lossy().into_owned());
+        if let Some(parent) = process.parent() {
+            children
+                .entry(parent.as_u32())
+                .or_default()
+                .push(pid.as_u32());
+        }
+    }
+    programs_under(&children, &names, shells)
+}
+
+/// [`running_under`] from who started whom and the name of each process.
+pub fn programs_under(
+    children: &HashMap<u32, Vec<u32>>,
+    names: &HashMap<u32, String>,
+    shells: &[u32],
+) -> Vec<String> {
+    let mut seen: HashSet<u32> = shells.iter().copied().collect();
+    let mut stack: Vec<u32> = shells
+        .iter()
+        .flat_map(|s| children.get(s).into_iter().flatten().copied())
+        .collect();
+    let mut found = Vec::new();
+    while let Some(pid) = stack.pop() {
+        // A pid reused by the system could make a loop.
+        if !seen.insert(pid) {
+            continue;
+        }
+        if let Some(name) = names.get(&pid)
+            && !HELPERS.contains(&name.to_lowercase().as_str())
+        {
+            found.push(name.clone());
+        }
+        stack.extend(children.get(&pid).into_iter().flatten().copied());
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
 pub fn memory_bytes() -> u64 {
     MEMORY.load(Ordering::Relaxed)
 }

@@ -7,17 +7,24 @@
 
 mod actions;
 mod assist;
+mod change_signature;
 mod color_picker;
+mod commands;
 mod context;
 mod easing_editor;
 mod effects_editor;
 mod fold;
 mod gradient_editor;
+mod inline;
 mod intel;
 mod intentions;
+mod members;
+mod moving;
 mod multi;
 mod radius_editor;
+mod ranges;
 mod refactor;
+mod rollback;
 mod shadow_editor;
 mod spell;
 mod templates;
@@ -25,11 +32,14 @@ mod templates;
 use crate::{
     highlight::Incremental,
     languages::lsp::extras::{HintKind, InlayHint},
-    plugins::builtin::{Command, LineMark, MarkKind, RunMark, RunState},
+    plugins::builtin::{
+        BreakKind, BreakMark, BreakState, Command, CoverMark, CoverState, LineMark, MarkKind,
+        RunMark, RunState,
+    },
     ui::Theme,
 };
 use assist::AssistState;
-pub use assist::{Assist, FormatRequest};
+pub use assist::{Assist, FormatRequest, kind_style};
 use eframe::egui::{
     self, Color32, FontId, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui, pos2, text::CCursor,
     vec2,
@@ -91,6 +101,8 @@ pub struct EditorState {
     pub anchor: usize,
     /// Display column kept while moving up and down.
     preferred_column: Option<usize>,
+    /// Escape was pressed with nothing for it to close or clear (see [`Self::take_escape`]).
+    escape_unused: bool,
     /// Byte offset of the start of each line.
     lines: Vec<usize>,
     /// Text length the index was built for; `usize::MAX` forces a rebuild.
@@ -137,6 +149,9 @@ pub struct EditorState {
     visible: Vec<usize>,
     /// The mouse press that is on a fold marker: it does not select.
     fold_press: bool,
+    /// The line whose number the mouse went down on: its breakpoint is set or removed when the
+    /// button comes back up there, and a drag to another line selects lines instead.
+    break_press: Option<usize>,
     /// The mouse press began in this editor. A press begun elsewhere, such as the Ctrl + click
     /// that opened this file, does not select while the button is still down.
     own_press: bool,
@@ -168,6 +183,10 @@ pub struct EditorState {
     swatch_press: bool,
     /// The color picker open on a color of the text.
     color_edit: Option<ColorEdit>,
+    /// Rollback Lines: the popup of a change marker, the change chosen in a menu.
+    rollback: rollback::RollbackState,
+    /// The suggestion of the AI assistant after the caret.
+    inline: crate::features::ai::inline::InlineState,
 }
 
 impl Default for EditorState {
@@ -176,6 +195,7 @@ impl Default for EditorState {
             cursor: 0,
             anchor: 0,
             preferred_column: None,
+            escape_unused: false,
             lines: vec![0],
             indexed_len: usize::MAX,
             indexed_hash: 0,
@@ -204,6 +224,7 @@ impl Default for EditorState {
             fold_language: String::new(),
             visible: Vec::new(),
             fold_press: false,
+            break_press: None,
             own_press: false,
             expanded: Vec::new(),
             extras: Vec::new(),
@@ -219,7 +240,9 @@ impl Default for EditorState {
             swatch_rects: Vec::new(),
             url_hover: None,
             swatch_press: false,
+            rollback: Default::default(),
             color_edit: None,
+            inline: Default::default(),
         }
     }
 }
@@ -517,6 +540,145 @@ fn paint_run(
     painter.circle_filled(dot, 3.2, color);
 }
 
+/// What a press on the numbers of the gutter is for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum NumberZone {
+    /// The run icon of a line that can be run.
+    Run,
+    /// The breakpoint of the line.
+    Breakpoint,
+}
+
+/// What is at `x` (from the left of the gutter) on a line: the run icon keeps its place, the
+/// rest of the numbers is the breakpoint's. `numbers_x` is where the numbers start, `marks_x`
+/// where they end.
+fn number_zone(
+    x: f32,
+    numbers_x: f32,
+    marks_x: f32,
+    runnable: bool,
+    breakable: bool,
+) -> Option<NumberZone> {
+    let run = marks_x - RUN_ZONE..marks_x - 1.0;
+    if runnable && run.contains(&x) {
+        return Some(NumberZone::Run);
+    }
+    let end = if runnable { run.start } else { run.end };
+    (breakable && (numbers_x - 10.0..end).contains(&x)).then_some(NumberZone::Breakpoint)
+}
+
+/// The center of the breakpoint of a line, from the left of the gutter: in the place of the
+/// number, or left of the run icon.
+fn breakpoint_x(marks_x: f32, runnable: bool) -> f32 {
+    if runnable {
+        marks_x - RUN_ZONE - 6.0
+    } else {
+        marks_x - 12.0
+    }
+}
+
+/// The dot of a breakpoint: full once set, with a check when the debugger placed it, hollow and
+/// grey when it could not. A conditional one has a question mark instead of the check, a log
+/// point is a diamond, as in IntelliJ and VS Code.
+fn paint_breakpoint(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius: f32,
+    mark: &BreakMark,
+    t: &Theme,
+) {
+    let state = mark.state;
+    if matches!(state, BreakState::Disabled | BreakState::Muted) {
+        paint_breakpoint_off(painter, center, radius, mark, t);
+        return;
+    }
+    if mark.kind == BreakKind::Log {
+        let r = radius * 1.1;
+        let points = vec![
+            center + vec2(0.0, -r),
+            center + vec2(r, 0.0),
+            center + vec2(0.0, r),
+            center + vec2(-r, 0.0),
+        ];
+        let shape = match state {
+            BreakState::Unverified => {
+                egui::Shape::closed_line(points, Stroke::new(1.5_f32, t.text_secondary))
+            }
+            _ => egui::Shape::convex_polygon(points, t.error, Stroke::NONE),
+        };
+        painter.add(shape);
+        return;
+    }
+    if mark.kind == BreakKind::Conditional && state != BreakState::Unverified {
+        painter.circle_filled(center, radius, t.error);
+        let font = FontId::proportional(radius * 1.6);
+        let at = center + vec2(0.0, 0.5);
+        painter.text(at, egui::Align2::CENTER_CENTER, "?", font, Color32::WHITE);
+        return;
+    }
+    match state {
+        BreakState::Unverified => {
+            painter.circle_stroke(
+                center,
+                radius - 0.75,
+                Stroke::new(1.5_f32, t.text_secondary),
+            );
+        }
+        BreakState::Set => {
+            painter.circle_filled(center, radius, t.error);
+        }
+        BreakState::Verified => {
+            painter.circle_filled(center, radius, t.error);
+            let r = radius * 0.5;
+            painter.add(egui::Shape::line(
+                vec![
+                    center + vec2(-r, 0.0),
+                    center + vec2(-r * 0.25, r * 0.7),
+                    center + vec2(r, -r * 0.7),
+                ],
+                Stroke::new(1.5_f32, Color32::WHITE),
+            ));
+        }
+        BreakState::Disabled | BreakState::Muted => {}
+    }
+}
+
+/// A breakpoint that does not stop: hollow and red when it is turned off, as in IntelliJ, full
+/// and grey while all are muted; a log point keeps its diamond.
+fn paint_breakpoint_off(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius: f32,
+    mark: &BreakMark,
+    t: &Theme,
+) {
+    let muted = mark.state == BreakState::Muted;
+    let color = if muted {
+        t.text_secondary.gamma_multiply(0.7)
+    } else {
+        t.error
+    };
+    let stroke = Stroke::new(1.5_f32, color);
+    if mark.kind == BreakKind::Log {
+        let r = radius * 1.1;
+        let points = vec![
+            center + vec2(0.0, -r),
+            center + vec2(r, 0.0),
+            center + vec2(0.0, r),
+            center + vec2(-r, 0.0),
+        ];
+        painter.add(if muted {
+            egui::Shape::convex_polygon(points, color, Stroke::NONE)
+        } else {
+            egui::Shape::closed_line(points, stroke)
+        });
+    } else if muted {
+        painter.circle_filled(center, radius, color);
+    } else {
+        painter.circle_stroke(center, radius - 0.75, stroke);
+    }
+}
+
 /// What the editor needs from the IDE for one frame.
 pub struct Options<'a> {
     pub language: &'a str,
@@ -527,6 +689,13 @@ pub struct Options<'a> {
     pub marks: &'a [LineMark],
     /// The lines that can be run: an icon is in the place of their number.
     pub run_marks: &'a [RunMark],
+    /// The breakpoints of the document: a dot is in the place of the number of their line.
+    pub breakpoints: &'a [BreakMark],
+    /// A click on the number of a line sets or removes its breakpoint: off for a document
+    /// without a path.
+    pub breakable: bool,
+    /// The line (0-based) the debugged program is stopped at.
+    pub execution_line: Option<usize>,
     /// One annotation per line (Git blame), shown left of the line numbers.
     pub annotations: Option<&'a str>,
     pub gutter_commands: &'a [(&'static str, Command)],
@@ -542,12 +711,16 @@ pub struct Options<'a> {
     pub sticky_lines: bool,
     /// The path of the code at the caret above the editor.
     pub breadcrumbs: bool,
-    /// The lines (0-based) that have a bookmark, and its number when it has one.
-    pub bookmarks: &'a [(usize, Option<u8>)],
+    /// The lines (0-based) that have a bookmark, its number when it has one, and its
+    /// description (the tooltip of its mark; empty for none).
+    pub bookmarks: &'a [(usize, Option<u8>, String)],
     /// The misspelled words of the comments and strings are underlined.
     pub spellcheck: bool,
     /// A background for whole lines (0-based), sorted by line: the changes of a diff.
     pub line_colors: &'a [(usize, Color32)],
+    /// The lines (0-based) a coverage run measured, sorted by line: a green, yellow or red bar
+    /// next to the change markers.
+    pub coverage: &'a [CoverMark],
     /// The numbers of the lines in the gutter: off where the annotations number them (the two
     /// files of a unified diff).
     pub line_numbers: bool,
@@ -563,6 +736,8 @@ pub struct Output {
     pub command: Option<(&'static str, &'static str)>,
     /// The line whose run icon was clicked (0-based).
     pub run: Option<usize>,
+    /// The line whose number was clicked (0-based): its breakpoint is to set or remove.
+    pub breakpoint: Option<usize>,
     /// The vertical scroll position moved this frame.
     pub scrolled: bool,
     /// Problems found in the document.
@@ -576,6 +751,10 @@ pub struct Output {
     pub message: Option<String>,
     /// Reformat Code was chosen in the menu of the text.
     pub reformat: bool,
+    /// Edit Bookmark Description was chosen in the menu of the gutter, for this line (0-based).
+    pub describe_bookmark: Option<usize>,
+    /// A refactoring is making its changes: its name, for a label in the Local History.
+    pub refactoring: Option<String>,
 }
 
 /// What a read-only editor does with an event: it moves, selects, folds and copies, nothing more.
@@ -587,23 +766,28 @@ fn allowed_when_read_only(event: &egui::Event) -> bool {
             pressed: true,
             modifiers,
             ..
-        } => match key {
-            Key::ArrowLeft
-            | Key::ArrowRight
-            | Key::ArrowUp
-            | Key::ArrowDown
-            | Key::PageUp
-            | Key::PageDown
-            | Key::Home
-            | Key::End
-            | Key::Escape => {
-                !(modifiers.shift && (modifiers.alt || modifiers.command)) || *key == Key::Escape
+        } => {
+            // A command of the keymap is run when it leaves the text as it is.
+            if let Some(allowed) = commands::read_only_allows(*key, *modifiers) {
+                return allowed;
             }
-            Key::A | Key::W | Key::M | Key::Period | Key::Minus | Key::Equals | Key::Plus => {
-                modifiers.command
+            match key {
+                Key::ArrowLeft
+                | Key::ArrowRight
+                | Key::ArrowUp
+                | Key::ArrowDown
+                | Key::PageUp
+                | Key::PageDown
+                | Key::Home
+                | Key::End
+                | Key::Escape => {
+                    !(modifiers.shift && (modifiers.alt || modifiers.command))
+                        || *key == Key::Escape
+                }
+                Key::A | Key::M => modifiers.command,
+                _ => false,
             }
-            _ => false,
-        },
+        }
         _ => false,
     }
 }
@@ -751,7 +935,7 @@ pub fn comment_prefix(language: &str) -> Option<&'static str> {
     match language {
         "rs" | "js" | "ts" | "java" | "c" | "cpp" | "cs" | "go" | "php" | "scss" | "sass"
         | "less" => Some("//"),
-        "py" | "sh" | "yaml" | "toml" | "cargo-lock" | "rb" => Some("#"),
+        "py" | "sh" | "yaml" | "toml" | "cargo-lock" | "rb" | "dockerfile" | "http" => Some("#"),
         "sql" => Some("--"),
         // The comment of Pug that does not go into the HTML.
         "pug" => Some("//-"),
@@ -999,7 +1183,11 @@ impl EditorState {
 
     /// Byte range of line `index`, without its line break.
     fn line_range(&self, text: &str, index: usize) -> Range<usize> {
-        let start = self.lines[index];
+        // A line of an older text (a big paste over a longer one): nothing, at the end, rather
+        // than a crash of the IDE.
+        let Some(&start) = self.lines.get(index) else {
+            return text.len()..text.len();
+        };
         let mut end = self
             .lines
             .get(index + 1)
@@ -1021,6 +1209,12 @@ impl EditorState {
         let line = self.line_of(self.cursor);
         let start = self.lines[line];
         (line + 1, text[start..self.cursor].chars().count() + 1)
+    }
+
+    /// Whether Escape was pressed in the editor since the last call with nothing to close or
+    /// clear: no selection, no popup, no extra caret.
+    pub fn take_escape(&mut self) -> bool {
+        std::mem::take(&mut self.escape_unused)
     }
 
     pub fn selection(&self) -> Range<usize> {
@@ -1660,6 +1854,7 @@ impl EditorState {
         let changed = changed || text.len() != before;
         if changed {
             self.assist_after_edit(text, typed_char, erased);
+            self.inline_after_edit(text);
         }
         changed
     }
@@ -1672,46 +1867,16 @@ impl EditorState {
         m: Modifiers,
         page: isize,
     ) -> bool {
+        // A suggestion of the AI shown: Tab, Ctrl+Right and Escape are for it.
+        if let Some(changed) = self.inline_key(text, key, m) {
+            return changed;
+        }
         if let Some(changed) = self.assist_key(text, key, m) {
             return changed;
         }
-        match key {
-            // Alt+J, Ctrl+Alt+Shift+J, Alt+Shift+J: the carets.
-            Key::J if m.alt && m.command && m.shift => {
-                self.select_all_occurrences(text);
-                return false;
-            }
-            Key::J if m.alt && m.shift => {
-                self.unselect_occurrence();
-                return false;
-            }
-            Key::J if m.alt && !m.command => {
-                self.add_next_occurrence(text);
-                return false;
-            }
-            Key::Insert if m.alt && m.shift => {
-                self.toggle_column_mode();
-                return false;
-            }
-            _ => {}
-        }
-        // The refactorings of the IDE.
-        if m.command && m.alt && !m.shift {
-            let native = match key {
-                Key::V => Some(refactor::Native::ExtractVariable),
-                Key::C => Some(refactor::Native::ExtractConstant),
-                Key::M => Some(refactor::Native::ExtractMethod),
-                Key::N => Some(refactor::Native::InlineVariable),
-                _ => None,
-            };
-            if let Some(which) = native {
-                self.run_native(text, language, which);
-                return true;
-            }
-        }
-        if key == Key::T && m.command && m.alt && !m.shift {
-            self.open_surround(text, language);
-            return false;
+        // The commands of the keymap: Duplicate Line, the carets, the refactorings of the IDE…
+        if let Some(changed) = self.editor_command(text, language, key, m) {
+            return changed;
         }
         if self.intel_key(key, m) {
             return false;
@@ -1756,14 +1921,6 @@ impl EditorState {
                 self.move_to(pos, extend);
                 self.preferred_column = None;
             }
-            Key::ArrowUp | Key::ArrowDown if m.shift && m.alt => {
-                self.move_lines(text, key == Key::ArrowUp);
-                return true;
-            }
-            Key::ArrowUp | Key::ArrowDown if m.shift && m.command => {
-                self.move_statement(text, key == Key::ArrowUp);
-                return true;
-            }
             Key::ArrowUp => self.vertical(text, -1, extend),
             Key::ArrowDown => self.vertical(text, 1, extend),
             Key::PageUp => self.vertical(text, -page, extend),
@@ -1802,41 +1959,6 @@ impl EditorState {
                     };
                     self.move_to(target + 1, extend);
                 }
-            }
-            Key::W if m.command && m.shift => self.shrink_selection(),
-            Key::W if m.command => self.extend_selection(text),
-            Key::J if m.command && m.shift => {
-                self.join_lines(text);
-                return true;
-            }
-            Key::U if m.command && m.shift => {
-                self.toggle_case(text);
-                return true;
-            }
-            Key::Z if m.command && m.shift => return self.redo(text),
-            Key::Z if m.command => return self.undo(text),
-            // Redo after an undo (the Windows habit), otherwise IntelliJ's delete line.
-            Key::Y if m.command && !self.redo.is_empty() => return self.redo(text),
-            Key::Y if m.command => {
-                self.delete_line(text);
-                return true;
-            }
-            Key::D if m.command => {
-                self.duplicate(text);
-                return true;
-            }
-            Key::Minus if m.command && m.shift => self.fold_all(true),
-            Key::Minus if m.command => self.fold_caret(true),
-            Key::Equals if m.command && m.shift => self.fold_all(false),
-            Key::Equals | Key::Plus if m.command => self.fold_caret(false),
-            Key::Period if m.command => {
-                let line = self.line_of(self.cursor);
-                let collapse = self.folded_at(line).is_none();
-                self.fold_caret(collapse);
-            }
-            Key::Slash if m.command => {
-                self.toggle_comment(text, language);
-                return true;
             }
             Key::Enter => {
                 self.newline(text);
@@ -1890,6 +2012,8 @@ impl EditorState {
                 return true;
             }
             Key::Escape => {
+                // Nothing selected: the Escape is left to the IDE (it leaves Zen mode).
+                self.escape_unused = self.anchor == self.cursor;
                 self.anchor = self.cursor;
             }
             _ => {}
@@ -1962,6 +2086,11 @@ impl EditorState {
             modifiers,
         };
         let ctrl = Modifiers::COMMAND;
+        // The first key of an action in the keymap in use: the entry presses it.
+        let press = |id: &str| match commands::press_of(id) {
+            Some((keys, event)) => (keys, event, true),
+            None => (String::new(), key(Key::Escape, Modifiers::NONE), false),
+        };
         let mut chosen = None;
         let mut entry = |ui: &mut Ui,
                          icon: Option<&str>,
@@ -1975,14 +2104,17 @@ impl EditorState {
             }
         };
         if code {
-            entry(
-                ui,
-                None,
-                tr!("editor_menu.context_actions"),
-                "Alt+Enter",
-                true,
-                key(Key::Enter, Modifiers::ALT),
-            );
+            {
+                let (keys, event, bound) = press("code.context_actions");
+                entry(
+                    ui,
+                    None,
+                    tr!("editor_menu.context_actions"),
+                    &keys,
+                    bound,
+                    event,
+                );
+            }
             crate::ui::menu_separator(ui);
         }
         entry(
@@ -2024,68 +2156,59 @@ impl EditorState {
             true,
             key(Key::A, ctrl),
         );
-        entry(
-            ui,
-            None,
-            tr!("editor_menu.extend_selection"),
-            "Ctrl+W",
-            true,
-            key(Key::W, ctrl),
-        );
+        {
+            let (keys, event, bound) = press("editor.extend_selection");
+            entry(
+                ui,
+                None,
+                tr!("editor_menu.extend_selection"),
+                &keys,
+                bound,
+                event,
+            );
+        }
         if editable {
             crate::ui::menu_separator(ui);
-            entry(
-                ui,
-                None,
-                tr!("editor_menu.comment"),
-                "Ctrl+/",
-                true,
-                key(Key::Slash, ctrl),
-            );
-            entry(
-                ui,
-                None,
-                tr!("editor_menu.duplicate"),
-                "Ctrl+D",
-                true,
-                key(Key::D, ctrl),
-            );
+            {
+                let (keys, event, bound) = press("editor.comment");
+                entry(ui, None, tr!("editor_menu.comment"), &keys, bound, event);
+            }
+            {
+                let (keys, event, bound) = press("editor.duplicate");
+                entry(ui, None, tr!("editor_menu.duplicate"), &keys, bound, event);
+            }
         }
         if code {
             crate::ui::menu_separator(ui);
-            entry(
-                ui,
-                None,
-                tr!("editor_menu.go_declaration"),
-                "Ctrl+B",
-                true,
-                key(Key::B, ctrl),
-            );
-            entry(
-                ui,
-                None,
-                tr!("editor_menu.usages"),
-                "Alt+F7",
-                true,
-                key(Key::F7, Modifiers::ALT),
-            );
-            entry(
-                ui,
-                None,
-                tr!("editor_menu.documentation"),
-                "Ctrl+Q",
-                true,
-                key(Key::Q, ctrl),
-            );
-            if editable {
+            {
+                let (keys, event, bound) = press("code.declaration");
                 entry(
                     ui,
                     None,
-                    tr!("editor_menu.rename"),
-                    "Shift+F6",
-                    true,
-                    key(Key::F6, Modifiers::SHIFT),
+                    tr!("editor_menu.go_declaration"),
+                    &keys,
+                    bound,
+                    event,
                 );
+            }
+            {
+                let (keys, event, bound) = press("code.usages");
+                entry(ui, None, tr!("editor_menu.usages"), &keys, bound, event);
+            }
+            {
+                let (keys, event, bound) = press("code.quick_documentation");
+                entry(
+                    ui,
+                    None,
+                    tr!("editor_menu.documentation"),
+                    &keys,
+                    bound,
+                    event,
+                );
+            }
+            if editable {
+                let (keys, event, bound) = press("code.rename");
+                entry(ui, None, tr!("editor_menu.rename"), &keys, bound, event);
             }
         }
         crate::ui::menu_separator(ui);
@@ -2093,7 +2216,7 @@ impl EditorState {
             ui,
             None,
             tr!("editor_menu.reformat"),
-            Some("Ctrl+Alt+L"),
+            Some(&crate::keymap::shortcut("code.reformat")),
             false,
             editable,
         )
@@ -2101,6 +2224,21 @@ impl EditorState {
         {
             self.menu_reformat = true;
             ui.close();
+        }
+        if editable && rollback::revert_at(opt.marks, self.line_of(self.cursor)).is_some() {
+            crate::ui::menu_separator(ui);
+            if crate::ui::menu_item(
+                ui,
+                None,
+                tr!("editor_menu.rollback_lines"),
+                Some("Ctrl+Alt+Z"),
+                false,
+            )
+            .clicked()
+            {
+                self.rollback.menu = true;
+                ui.close();
+            }
         }
         if !opt.gutter_commands.is_empty() {
             crate::ui::menu_separator(ui);
@@ -2110,6 +2248,21 @@ impl EditorState {
                     ui.close();
                 }
             }
+        }
+        if code || editable {
+            use crate::features::ai::chat::{PLUGIN, prompt::Action};
+            crate::ui::menu_separator(ui);
+            ui.menu_button(tr!("ai_chat.ai_actions"), |ui| {
+                crate::ui::menu_begin(ui);
+                for action in Action::ALL {
+                    let keys = crate::keymap::shortcut(action.id());
+                    if crate::ui::menu_item(ui, None, action.label(), Some(&keys), false).clicked()
+                    {
+                        self.menu_command = Some((PLUGIN, action.id()));
+                        ui.close();
+                    }
+                }
+            });
         }
         if let Some(event) = chosen {
             self.menu_events.push(event);
@@ -2589,6 +2742,12 @@ impl EditorState {
             }
             response.context_menu(|ui| self.text_menu(ui, opt));
             output.reformat = std::mem::take(&mut self.menu_reformat);
+            if std::mem::take(&mut self.rollback.menu)
+                && let Some(revert) = rollback::revert_at(opt.marks, self.line_of(self.cursor))
+            {
+                self.rollback_lines(text, &revert);
+                output.changed = true;
+            }
             if let Some(command) = self.menu_command.take() {
                 output.command = Some(command);
             }
@@ -2614,6 +2773,8 @@ impl EditorState {
             // Leaving the editor closes the popup (not before it ever had the focus).
             self.assist.focus_changed(focused);
             if focused {
+                // Escape dismisses a suggestion of the AI: the editor keeps the keyboard then.
+                let escape = self.inline.shown().is_some();
                 ui.memory_mut(|m| {
                     m.set_focus_lock_filter(
                         response.id,
@@ -2621,12 +2782,21 @@ impl EditorState {
                             tab: true,
                             horizontal_arrows: true,
                             vertical_arrows: true,
-                            ..Default::default()
+                            escape,
                         },
                     )
                 });
+                // Ctrl+Alt+Z: Rollback Lines, not Undo.
+                if !opt.read_only
+                    && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::ALT, Key::Z))
+                    && let Some(revert) = rollback::revert_at(opt.marks, self.line_of(self.cursor))
+                {
+                    self.rollback_lines(text, &revert);
+                    output.changed = true;
+                }
                 output.changed |= self.handle_events(ui, text, opt.language, page, opt.read_only);
             }
+            self.inline_frame(ui, text, opt, focused);
             // A press on a color swatch opens the picker, and nothing else.
             if !ui.input(|i| i.pointer.primary_down()) {
                 self.swatch_press = false;
@@ -2656,8 +2826,10 @@ impl EditorState {
                 output.changed |= taken;
             }
             let over_sticky = pointer.is_some_and(|p| sticky_rect.is_some_and(|r| r.contains(p)));
+            let change_popup = self.change_popup_rect(ui.ctx(), id);
             let over_popup = over_sticky
-                || pointer.is_some_and(|p| self.popup_rect().is_some_and(|r| r.contains(p)));
+                || pointer.is_some_and(|p| self.popup_rect().is_some_and(|r| r.contains(p)))
+                || pointer.is_some_and(|p| change_popup.is_some_and(|r| r.contains(p)));
             // A click on a kept line goes to it.
             if let (Some(pos), Some(area)) = (pointer, sticky_rect)
                 && over_sticky
@@ -2723,12 +2895,21 @@ impl EditorState {
                 if row_index >= 0.0 && (row_index as usize) < self.row_count() {
                     let line = self.line_at(row_index as usize);
                     let local_x = pos.x - origin.x - viewport.min.x;
-                    // The run icon, in the place of the number.
-                    if (marks_x - RUN_ZONE..marks_x - 1.0).contains(&local_x)
-                        && opt.run_marks.iter().any(|m| m.line == line)
-                    {
-                        output.run = Some(line);
-                        self.fold_press = true;
+                    // The run icon and the breakpoint, in the place of the number. Shift
+                    // extends the selection of lines, as anywhere in the gutter.
+                    let runnable = opt.run_marks.iter().any(|m| m.line == line);
+                    let breakable =
+                        opt.breakable && opt.line_numbers && !ui.input(|i| i.modifiers.shift);
+                    match number_zone(local_x, numbers_x, marks_x, runnable, breakable) {
+                        Some(NumberZone::Run) => {
+                            output.run = Some(line);
+                            self.fold_press = true;
+                        }
+                        Some(NumberZone::Breakpoint) => {
+                            self.break_press = Some(line);
+                            self.fold_press = true;
+                        }
+                        None => {}
                     }
                     // The bulb of the caret line: its fixes, and no selection of the line.
                     if opt.assist.is_some()
@@ -2736,6 +2917,17 @@ impl EditorState {
                         && (marks_x..marks_x + 10.0).contains(&local_x)
                     {
                         self.open_line_fixes();
+                        self.fold_press = true;
+                        response.request_focus();
+                    }
+                    // A change marker: its popup, to see the old lines and put them back.
+                    if !self.fold_press
+                        && (marks_x..marks_x + 10.0).contains(&local_x)
+                        && let Some(mark) =
+                            rollback::mark_at(opt.marks, line, (pos.y - origin.y) / row - row_index)
+                    {
+                        let mark = mark.clone();
+                        self.open_change_popup(ui, &mark, pos + vec2(10.0, 6.0));
                         self.fold_press = true;
                         response.request_focus();
                     }
@@ -2759,6 +2951,27 @@ impl EditorState {
                             self.toggle_fold(open);
                             self.fold_press = true;
                         }
+                    }
+                }
+            }
+            // A press on a number: the breakpoint when the button comes back up on its line,
+            // a selection of lines once the pointer is on another one.
+            if let Some(line) = self.break_press {
+                let over = pointer.map(|pos| {
+                    let shown = ((pos.y - origin.y) / row).floor().max(0.0) as usize;
+                    self.line_at(shown.min(self.row_count().saturating_sub(1)))
+                });
+                if ui.input(|i| i.pointer.primary_down()) {
+                    if over.is_some_and(|l| l != line) && line < self.lines.len() {
+                        self.break_press = None;
+                        self.fold_press = false;
+                        self.clear_extras();
+                        self.anchor = self.lines[line];
+                    }
+                } else {
+                    self.break_press = None;
+                    if over == Some(line) && ui.input(|i| i.pointer.primary_released()) {
+                        output.breakpoint = Some(line);
                     }
                 }
             }
@@ -2877,9 +3090,52 @@ impl EditorState {
                     egui::CursorIcon::Text
                 });
             }
+            // A right click in the gutter: Rollback Lines is for the change of that line, and a
+            // breakpoint there gets the caret, so that Edit Breakpoint in the menu is for it.
+            if gutter_response.secondary_clicked()
+                && let Some(pos) = gutter_response.interact_pointer_pos()
+            {
+                let shown = ((pos.y - origin.y) / row).floor().max(0.0) as usize;
+                let shown = shown.min(self.row_count().saturating_sub(1));
+                let line = self.line_at(shown);
+                self.rollback.gutter_line = Some(line);
+                if line < self.lines.len() && opt.breakpoints.iter().any(|m| m.line == line) {
+                    self.clear_extras();
+                    self.anchor = self.lines[line];
+                    self.cursor = self.lines[line];
+                }
+            }
             gutter_response.context_menu(|ui| {
                 crate::ui::menu_begin(ui);
-                if opt.gutter_commands.is_empty() {
+                let revert = self
+                    .rollback
+                    .gutter_line
+                    .filter(|_| !opt.read_only)
+                    .and_then(|line| rollback::revert_at(opt.marks, line));
+                let reverts = revert.is_some();
+                if let Some(revert) = revert
+                    && crate::ui::menu_item(
+                        ui,
+                        None,
+                        tr!("editor_menu.rollback_lines"),
+                        Some("Ctrl+Alt+Z"),
+                        false,
+                    )
+                    .clicked()
+                {
+                    self.rollback.chosen = Some(revert);
+                    ui.close();
+                }
+                let bookmark = (self.rollback.gutter_line)
+                    .filter(|line| opt.bookmarks.iter().any(|(l, _, _)| l == line));
+                if let Some(line) = bookmark {
+                    if crate::ui::menu_item(ui, None, tr!("edit_bookmark_description"), None, false)
+                        .clicked()
+                    {
+                        output.describe_bookmark = Some(line);
+                        ui.close();
+                    }
+                } else if !reverts && opt.gutter_commands.is_empty() {
                     crate::ui::menu_entry(ui, None, tr!("no_actions"), None, false, false);
                 }
                 for (plugin, command) in opt.gutter_commands {
@@ -2889,6 +3145,10 @@ impl EditorState {
                     }
                 }
             });
+            if let Some(revert) = self.rollback.chosen.take() {
+                self.rollback_lines(text, &revert);
+                output.changed = true;
+            }
 
             let first = ((viewport.min.y / row).floor().max(0.0) as usize).min(self.row_count());
             // The viewport may be unbounded on the first frame of a tab: `as usize` then
@@ -2938,8 +3198,16 @@ impl EditorState {
                 if let Ok(i) = opt.line_colors.binary_search_by_key(&index, |(l, _)| *l) {
                     painter.rect_filled(row_rect, 0.0, opt.line_colors[i].1);
                 }
-                if index == caret_line && selection.is_empty() {
+                if opt.execution_line == Some(index) {
+                    painter.rect_filled(row_rect, 0.0, t.execution_row);
+                } else if index == caret_line && selection.is_empty() {
                     painter.rect_filled(row_rect, 0.0, t.caret_row);
+                }
+                // A breakpoint tints its line, as in IntelliJ, unless the program is stopped there.
+                if opt.execution_line != Some(index)
+                    && (opt.breakpoints.iter()).any(|m| m.line == index && m.state.active())
+                {
+                    painter.rect_filled(row_rect, 0.0, t.error.gamma_multiply(0.12));
                 }
                 let galley = self.galley(ui, text, index, opt);
                 let range = self.line_range(text, index);
@@ -3091,6 +3359,7 @@ impl EditorState {
                     }
                 }
             }
+            self.inline_paint(ui, &painter, text, opt, origin, text_left, row);
             if !opt.read_only && self.color_picker(ui, id, text, t) {
                 output.changed = true;
             }
@@ -3104,16 +3373,40 @@ impl EditorState {
             let marks_at = |index: usize| opt.marks.iter().filter(move |m| m.line == index);
             // The change under the mouse, to show what its lines were.
             let mut change_tip: Option<(MarkKind, std::sync::Arc<str>)> = None;
+            // The coverage bar under the mouse, to say how many times its line ran.
+            let mut cover_tip: Option<CoverMark> = None;
             let gutter_hot = hover_pos.is_some_and(|p| visible.contains(p));
             let bulb = opt.assist.as_ref().and_then(|_| self.bulb());
+            // The line whose number is under the mouse: a click there is for its breakpoint.
+            let break_hover = hover_pos
+                .filter(|_| opt.breakable && opt.line_numbers)
+                .filter(|_| gutter_hot && !over_popup && response.contains_pointer())
+                .and_then(|p| {
+                    let shown = ((p.y - origin.y) / row).floor();
+                    if shown < 0.0 || shown as usize >= self.row_count() {
+                        return None;
+                    }
+                    let line = self.line_at(shown as usize);
+                    let runnable = opt.run_marks.iter().any(|m| m.line == line);
+                    let zone = number_zone(p.x - left, numbers_x, marks_x, runnable, true);
+                    (zone == Some(NumberZone::Breakpoint)).then_some(line)
+                });
+            if break_hover.is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
             for shown in first..last {
                 let index = self.line_at(shown);
                 let y = origin.y + shown as f32 * row;
-                if index == caret_line && selection.is_empty() {
+                let executing = opt.execution_line == Some(index);
+                if executing || (index == caret_line && selection.is_empty()) {
                     painter.rect_filled(
                         Rect::from_min_max(pos2(left, y), pos2(left + gutter, y + row)),
                         0.0,
-                        t.caret_row,
+                        if executing {
+                            t.execution_row
+                        } else {
+                            t.caret_row
+                        },
                     );
                 }
                 if let Some((_, severity)) = bulb.filter(|(l, _)| *l == index) {
@@ -3145,12 +3438,28 @@ impl EditorState {
                         t.text_secondary,
                     );
                 }
-                let color = if index == caret_line {
+                let color = if executing {
+                    t.text
+                } else if index == caret_line {
                     t.line_number_current
                 } else {
                     t.line_number
                 };
-                if let Some(mark) = opt.run_marks.iter().find(|m| m.line == index) {
+                let run_mark = opt.run_marks.iter().find(|m| m.line == index);
+                let breakpoint = opt.breakpoints.iter().find(|m| m.line == index);
+                let cue = breakpoint.is_none() && break_hover == Some(index);
+                if breakpoint.is_some() || cue {
+                    let x = breakpoint_x(marks_x, run_mark.is_some());
+                    let center = pos2(left + x, y + row / 2.0);
+                    let radius = (row * 0.32).min(6.0);
+                    match breakpoint {
+                        Some(mark) => paint_breakpoint(&painter, center, radius, mark, &t),
+                        None => {
+                            painter.circle_filled(center, radius, t.error.gamma_multiply(0.4));
+                        }
+                    }
+                }
+                if let Some(mark) = run_mark {
                     let center = pos2(left + marks_x - 12.0, y + row / 2.0);
                     let side = (row - 2.0).min(16.0);
                     paint_run(ui, &painter, center, side, mark.state, &t);
@@ -3163,7 +3472,7 @@ impl EditorState {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
                     tip.on_hover_text(&mark.label);
-                } else if opt.line_numbers {
+                } else if opt.line_numbers && breakpoint.is_none() && !cue {
                     painter.text(
                         pos2(left + marks_x - 6.0, y + row / 2.0),
                         egui::Align2::RIGHT_CENTER,
@@ -3172,10 +3481,17 @@ impl EditorState {
                         color,
                     );
                 }
-                if let Some((_, number)) = opt.bookmarks.iter().find(|(l, _)| *l == index) {
+                if let Some((_, number, description)) =
+                    opt.bookmarks.iter().find(|(l, _, _)| *l == index)
+                {
                     let x = left + 3.0;
                     // A numbered one is wider, to hold its digit.
                     let w = if number.is_some() { 11.0 } else { 7.0 };
+                    if !description.is_empty() {
+                        let zone = Rect::from_min_size(pos2(x - 1.0, y), vec2(w + 2.0, row));
+                        ui.interact(zone, id.with(("bookmark", index)), egui::Sense::hover())
+                            .on_hover_text(description);
+                    }
                     painter.add(egui::Shape::convex_polygon(
                         vec![
                             pos2(x, y + 2.0),
@@ -3195,6 +3511,15 @@ impl EditorState {
                             FontId::proportional(9.0),
                             Color32::WHITE,
                         );
+                    }
+                }
+                if let Ok(i) = opt.coverage.binary_search_by_key(&index, |m| m.line) {
+                    let mark = opt.coverage[i];
+                    let x = left + marks_x + 6.0;
+                    let bar = Rect::from_min_max(pos2(x, y), pos2(x + 4.0, y + row));
+                    painter.rect_filled(bar, 0.0, mark.state.color());
+                    if hover_pos.is_some_and(|p| bar.expand2(vec2(1.0, 0.0)).contains(p)) {
+                        cover_tip = Some(mark);
                     }
                 }
                 for mark in marks_at(index) {
@@ -3268,8 +3593,15 @@ impl EditorState {
                     Stroke::new(1.0_f32, t.separator),
                 );
             }
-            if let Some((kind, before)) = change_tip {
+            if let Some((kind, before)) = change_tip
+                && !self.change_popup_open()
+            {
                 change_tooltip(ui, kind, &before, opt.font.clone());
+            } else if let Some(mark) = cover_tip {
+                coverage_tooltip(ui, mark);
+            }
+            if self.change_popup(ui, id, text, opt.font.clone(), !opt.read_only) {
+                output.changed = true;
             }
             self.assist_paint(ui, text, opt, origin, text_left, row, hover_pos);
             self.intel_paint(ui, text, opt, origin, text_left, row);
@@ -3309,6 +3641,7 @@ impl EditorState {
         (output.errors, output.warnings) = self.assist.counts();
         output.navigate = self.assist.navigate.take();
         output.file_edits = std::mem::take(&mut self.assist.file_edits);
+        output.refactoring = self.assist.refactoring.take();
         output.message = self.assist.message.take();
         output
     }
@@ -3321,6 +3654,9 @@ mod tests;
 #[cfg(test)]
 #[path = "../test/editor/ctrl_y_tests.rs"]
 mod ctrl_y_tests;
+#[cfg(test)]
+#[path = "../test/editor/paste_tests.rs"]
+mod paste_tests;
 
 #[cfg(test)]
 #[path = "../test/editor/multi_tests.rs"]
@@ -3329,6 +3665,10 @@ mod multi_tests;
 #[cfg(test)]
 #[path = "../test/editor/hints_tests.rs"]
 mod hints_tests;
+
+#[cfg(test)]
+#[path = "../test/editor/breakpoint_tests.rs"]
+mod breakpoint_tests;
 
 /// A bulb, as IntelliJ shows on a line with fixes: its glass, and its base under it.
 fn paint_bulb(painter: &egui::Painter, center: Pos2, color: Color32) {
@@ -3343,6 +3683,23 @@ fn paint_bulb(painter: &egui::Painter, center: Pos2, color: Color32) {
 #[cfg(test)]
 #[path = "../test/editor/context_tests.rs"]
 mod context_tests;
+
+/// How many times the line of a coverage bar ran, under the mouse in the gutter.
+fn coverage_tooltip(ui: &egui::Ui, mark: CoverMark) {
+    let text = match mark.state {
+        CoverState::Uncovered => tr!("coverage_line_not_covered").to_string(),
+        CoverState::Partial => trf!("coverage_line_partly_covered", hits = mark.hits),
+        CoverState::Covered => trf!("coverage_line_covered", hits = mark.hits),
+    };
+    let pointer = ui.ctx().pointer_hover_pos().unwrap_or_default();
+    egui::Tooltip::always_open(
+        ui.ctx().clone(),
+        ui.layer_id(),
+        ui.scope_id().with("coverage_tip"),
+        pointer,
+    )
+    .show(|ui| ui.label(text));
+}
 
 /// What the lines of a change were, or the lines deleted, under the mouse in the gutter.
 fn change_tooltip(ui: &egui::Ui, kind: MarkKind, before: &str, font: FontId) {

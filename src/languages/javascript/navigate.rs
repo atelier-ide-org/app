@@ -338,9 +338,7 @@ fn package_file(package: &Path, subpath: &[&str]) -> Option<PathBuf> {
 
 /// The export `imported` of the module in `file`, or the start of the file.
 fn export_location(file: &Path, imported: &str) -> Option<Location> {
-    let text = std::fs::read_to_string(file)
-        .ok()
-        .filter(|t| t.len() <= MAX_TEXT)?;
+    let text = crate::languages::open_texts::read(file).filter(|t| t.len() <= MAX_TEXT)?;
     let range = Analysis::new(&text)
         .and_then(|analysis| export_range(&analysis, imported))
         .unwrap_or(0..0);

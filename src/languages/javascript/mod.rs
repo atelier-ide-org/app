@@ -12,6 +12,7 @@ pub(crate) mod complete;
 pub(crate) mod hover;
 pub(crate) mod imports;
 pub(crate) mod navigate;
+pub(crate) mod overrides;
 pub(crate) mod rename;
 pub(crate) mod server;
 pub(crate) mod symbols;
@@ -280,6 +281,10 @@ impl Provider for JavaScript {
             .into_iter()
             .filter_map(|(uri, list)| Some((lsp::uri_to_path(&uri)?, list)))
             .collect()
+    }
+
+    fn server_edits(&mut self) -> Vec<lsp::workspace::ServerEdit> {
+        self.client().map(|c| c.take_edits()).unwrap_or_default()
     }
 
     fn lsp_target(&mut self, doc: &DocRef) -> Option<(Arc<lsp::Client>, String)> {

@@ -1,0 +1,15 @@
+{
+  "debugging.session.adapter_stopped": "The debugger stopped unexpectedly",
+  "debugging.session.cannot_connect": "The debugger does not answer on {address}",
+  "debugging.session.cannot_set": "This debugger cannot change the value of a variable",
+  "debugging.session.cannot_start": "{program} could not be started: {error}",
+  "debugging.session.connecting": "Connecting to the debugger…",
+  "debugging.session.launching": "Starting the program…",
+  "debugging.session.no_child_session": "This debugger cannot open another session",
+  "debugging.session.no_program": "This debugger has no program to start",
+  "debugging.session.not_stopped": "The program is not stopped",
+  "debugging.session.preparing": "Preparing the debugger…",
+  "debugging.session.request_failed": "The debugger refused the request",
+  "debugging.session.thread": "Thread {id}",
+  "debugging.session.unsupported_request": "Request not supported: {command}"
+}

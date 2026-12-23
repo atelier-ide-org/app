@@ -505,7 +505,7 @@ impl Ide {
         let active = self.groups[gi].active;
         let main_path = self.documents.get(self.active).and_then(|d| d.path.clone());
         let uncolored = self.uncolored_languages();
-        let font = FontId::monospace(self.settings.font_size);
+        let font = FontId::monospace(self.editor_font_size());
         if let Some(path) = self.groups[gi].tabs.get(active).map(|p| p.path.clone())
             && let Some(index) = self
                 .documents
@@ -515,10 +515,13 @@ impl Ide {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
             let highlight = !uncolored.contains(&self.documents[index].language.as_str());
             // The language service follows one view of a file: not the one of the main group.
+            // The same gutter as the first editor's: changes, run icons, coverage, breakpoints.
+            let gutter = self.gutter_of(index);
+            let quiet = self.distraction_free();
             let service = (main_path.as_ref() != Some(&path)).then_some(&*self.languages);
             let pane = &mut self.groups[gi].tabs[active];
             let doc = &mut self.documents[index];
-            super::split::show(
+            let clicked = super::split::show(
                 &mut child,
                 pane,
                 doc,
@@ -528,7 +531,18 @@ impl Ide {
                 &self.settings,
                 t,
                 font,
+                &gutter,
+                quiet,
             );
+            if let Some(line) = clicked.breakpoint {
+                self.each_builtin(|plugin, ide| plugin.toggle_breakpoint(&path, line, ide));
+            }
+            if let Some(line) = clicked.run {
+                self.click_run_mark(index, line);
+            }
+            if let Some((plugin, command)) = clicked.command {
+                self.click_gutter_command(index, plugin, command);
+            }
         }
         if let Some(i) = close {
             self.take_tab(id, i);

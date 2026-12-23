@@ -171,7 +171,7 @@ pub(crate) fn locations_from_server(result: &Value, uri: &str, snapshot: &str) -
         } else {
             owned = path
                 .as_ref()
-                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|p| crate::languages::open_texts::read(p))
                 .filter(|t| t.len() <= 4_000_000)
                 .unwrap_or_default();
             &owned
@@ -197,7 +197,8 @@ pub(crate) fn locations_from_server(result: &Value, uri: &str, snapshot: &str) -
 }
 
 /// The files and edits of a `WorkspaceEdit`. `uri` is the document the request was made in:
-/// its edits come with a path None.
+/// its edits come with a path None. The places of another file are counted in its open
+/// document's text when it is open (the server was given it), else in the file's.
 pub(crate) fn workspace_edit(result: &Value, uri: &str, snapshot: &str) -> Vec<FileEdit> {
     let wanted = lsp::normalize_uri(uri);
     let mut per_file: Vec<(String, Vec<Value>)> = Vec::new();
@@ -236,7 +237,7 @@ pub(crate) fn workspace_edit(result: &Value, uri: &str, snapshot: &str) -> Vec<F
         } else {
             owned = path
                 .as_ref()
-                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|p| crate::languages::open_texts::read(p))
                 .unwrap_or_default();
             &owned
         };

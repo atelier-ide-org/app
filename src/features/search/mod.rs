@@ -191,8 +191,7 @@ impl BuiltinPlugin for SearchPlugin {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
-        use egui::{Key, Modifiers};
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::F)) {
+        if crate::keymap::pressed(ctx, "find.in_files") {
             host.find_in_files();
         }
     }

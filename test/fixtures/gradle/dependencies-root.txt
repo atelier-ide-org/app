@@ -1,0 +1,17 @@
+> Task :dependencies
+
+------------------------------------------------------------
+Root project 'shop'
+------------------------------------------------------------
+
+compileClasspath - Compile classpath for source set 'main'.
+\--- org.apache.commons:commons-lang3:3.14.0
+
+runtimeClasspath - Runtime classpath of source set 'main'.
+\--- org.apache.commons:commons-lang3:3.14.0
+
+testCompileClasspath - Compile classpath for source set 'test'.
+No dependencies
+
+BUILD SUCCESSFUL in 1s
+1 actionable task: 1 executed

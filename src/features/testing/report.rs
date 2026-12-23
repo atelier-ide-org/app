@@ -358,6 +358,10 @@ pub enum Flavor {
     Nested,
     /// Maven and Gradle: the name of the class.
     Java,
+    /// CTest: a name for each test, `Suite.Name` for those of GoogleTest.
+    Ctest,
+    /// A program of GoogleTest (`--gtest_output=xml`): the suite, then the test.
+    Gtest,
 }
 
 /// The cases of a JUnit report. `only` is the file of the run when there is one, for the
@@ -493,6 +497,25 @@ fn case(
             names.push(name);
             path = names;
         }
+        Flavor::Ctest => {
+            // `Suite.Name`, as `gtest_discover_tests` names the tests of GoogleTest.
+            let names: Vec<String> = match name.split_once('.') {
+                Some((suite, test)) if !suite.contains('/') && !test.contains(['/', '.']) => {
+                    vec![suite.to_string(), test.to_string()]
+                }
+                _ => vec![name.clone()],
+            };
+            id = name;
+            shown = names.clone();
+            path = names;
+        }
+        Flavor::Gtest => {
+            // GoogleTest counts from 1.
+            line = line.map(|l| l.saturating_sub(1));
+            id = format!("{class}.{name}");
+            shown = vec![class.to_string(), name.clone()];
+            path = vec![class.to_string(), name];
+        }
     }
     Case {
         shown,
@@ -504,6 +527,104 @@ fn case(
         message,
         line,
     }
+}
+
+// ---- .NET --------------------------------------------------------------------------------
+
+/// `00:00:01.2500000` in seconds.
+fn trx_seconds(duration: &str) -> Option<f64> {
+    let mut parts = duration.split(':').rev();
+    let seconds: f64 = parts.next()?.parse().ok()?;
+    let minutes: f64 = parts.next().map_or(Ok(0.0), str::parse).ok()?;
+    let hours: f64 = parts.next().map_or(Ok(0.0), str::parse).ok()?;
+    Some(hours * 3600.0 + minutes * 60.0 + seconds)
+}
+
+/// The tests of a report (`id` → class and method) and its results.
+fn trx_walk<'a>(
+    parent: &'a Element,
+    tests: &mut HashMap<String, (String, String)>,
+    results: &mut Vec<&'a Element>,
+) {
+    for element in &parent.children {
+        match element.name.as_str() {
+            "UnitTest" => {
+                if let Some(method) = element.children.iter().find(|m| m.name == "TestMethod") {
+                    // MSTest may add the assembly after a comma.
+                    let class = method.get("className").split(',').next().unwrap_or("");
+                    tests.insert(
+                        element.get("id").to_string(),
+                        (class.trim().to_string(), method.get("name").to_string()),
+                    );
+                }
+            }
+            "UnitTestResult" => results.push(element),
+            _ => trx_walk(element, tests, results),
+        }
+    }
+}
+
+/// The text of the first element named `name` under `parent`, at any depth.
+fn trx_text<'a>(parent: &'a Element, name: &str) -> Option<&'a str> {
+    parent.children.iter().find_map(|c| {
+        if c.name == name {
+            Some(c.text.trim())
+        } else {
+            trx_text(c, name)
+        }
+    })
+}
+
+/// The cases of the report of `dotnet test` (`--logger trx`). The files of the classes are found
+/// afterwards (`command::csharp_source`).
+pub fn trx(text: &str) -> Result<Vec<Case>, String> {
+    let document = elements(text.trim_start_matches('\u{feff}'))?;
+    let mut tests = HashMap::new();
+    let mut results = Vec::new();
+    trx_walk(&document, &mut tests, &mut results);
+    let mut out = Vec::new();
+    for result in results {
+        let (class, method) = tests.get(result.get("testId")).cloned().unwrap_or_default();
+        let test_name = result.get("testName");
+        // xUnit names a test in full (`Acme.CalcTests.Adds(a: 1)`), NUnit and MSTest by its method.
+        let shown_name = test_name
+            .strip_prefix(&format!("{class}."))
+            .unwrap_or(test_name)
+            .to_string();
+        let method = match method.is_empty() {
+            true => shown_name.split('(').next().unwrap_or("").to_string(),
+            false => method,
+        };
+        let simple = class.rsplit('.').next().unwrap_or(&class);
+        let mut path: Vec<String> = simple
+            .split('+')
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect();
+        path.push(shown_name.clone());
+        let status = match result.get("outcome") {
+            "Passed" => Status::Passed,
+            "Failed" | "Error" | "Timeout" | "Aborted" => Status::Failed,
+            _ => Status::Skipped,
+        };
+        let parts: Vec<&str> = ["Message", "StackTrace", "StdOut"]
+            .iter()
+            .filter_map(|n| trx_text(result, n))
+            .filter(|t| !t.is_empty())
+            .collect();
+        out.push(Case {
+            shown: vec![class.clone(), shown_name],
+            file: None,
+            path,
+            id: format!("{class}.{method}"),
+            status,
+            seconds: trx_seconds(result.get("duration")),
+            message: plain(&parts.join("\n\n")),
+            line: None,
+        });
+    }
+    distinct(&mut out);
+    Ok(out)
 }
 
 // ---- pytest ------------------------------------------------------------------------------
@@ -539,6 +660,145 @@ pub fn pytest_line(line: &str, places: &Places) -> Option<Case> {
         message: String::new(),
         line: None,
     })
+}
+
+// ---- go test -----------------------------------------------------------------------------
+
+/// Reads the events of `go test -json` line by line: the tests as they end, and the output
+/// to show in place of the JSON.
+pub struct GoTest {
+    module: PathBuf,
+    /// The path of the module, as the packages start with it.
+    path: String,
+    /// What each running test printed, by package and name.
+    output: HashMap<(String, String), String>,
+    /// Where the functions of the tests of a package are: name, file, 0-based line.
+    places: HashMap<String, Vec<(String, PathBuf, usize)>>,
+}
+
+/// What a line of `go test -json` tells.
+#[derive(Debug, Default, PartialEq)]
+pub struct GoLine {
+    /// The text to show; none for an event without output.
+    pub shown: Option<String>,
+    pub case: Option<Case>,
+}
+
+impl GoTest {
+    pub fn new(module: PathBuf, path: String) -> Self {
+        Self {
+            module,
+            path,
+            output: HashMap::new(),
+            places: HashMap::new(),
+        }
+    }
+
+    /// The folder of a package of the module: `example.com/app/store` is `<module>/store`.
+    pub fn package_dir(&self, package: &str) -> PathBuf {
+        let rest = match package.strip_prefix(&self.path) {
+            Some(rest) if !self.path.is_empty() => rest.trim_start_matches('/'),
+            _ => "",
+        };
+        rest.split('/')
+            .filter(|p| !p.is_empty())
+            .fold(self.module.clone(), |dir, part| dir.join(part))
+    }
+
+    /// The file and the line of the function of a test, read from the `_test.go` files of its
+    /// package.
+    fn place(&mut self, package: &str, name: &str) -> Option<(PathBuf, usize)> {
+        let dir = self.package_dir(package);
+        let found = self.places.entry(package.to_string()).or_insert_with(|| {
+            let mut out = Vec::new();
+            let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.to_string_lossy().ends_with("_test.go"))
+                .collect();
+            files.sort();
+            for file in files {
+                let Ok(text) = std::fs::read_to_string(&file) else {
+                    continue;
+                };
+                for (line, content) in text.lines().enumerate() {
+                    if let Some(rest) = content.strip_prefix("func ") {
+                        let name: String = rest
+                            .chars()
+                            .take_while(|c| c.is_alphanumeric() || *c == '_')
+                            .collect();
+                        if !name.is_empty() {
+                            out.push((name, file.clone(), line));
+                        }
+                    }
+                }
+            }
+            out
+        });
+        found
+            .iter()
+            .find(|(n, _, _)| n == name)
+            .map(|(_, file, line)| (file.clone(), *line))
+    }
+
+    pub fn line(&mut self, line: &str) -> GoLine {
+        let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
+            // What is not an event (an error of the build) is shown as it is.
+            return GoLine {
+                shown: Some(line.to_string()),
+                case: None,
+            };
+        };
+        let text = |key: &str| event[key].as_str().unwrap_or_default().to_string();
+        let (action, package, test) = (text("Action"), text("Package"), text("Test"));
+        let output = text("Output");
+        let shown = (!output.is_empty()).then(|| output.trim_end_matches('\n').to_string());
+        if test.is_empty() {
+            return GoLine { shown, case: None };
+        }
+        let key = (package.clone(), test.clone());
+        let status = match action.as_str() {
+            "output" => {
+                // The `=== RUN` lines are the runner's, not the test's.
+                let own = !output.starts_with("=== ") && !output.trim_start().starts_with("--- ");
+                if own {
+                    self.output.entry(key).or_default().push_str(&output);
+                }
+                return GoLine { shown, case: None };
+            }
+            "pass" => Status::Passed,
+            "fail" => Status::Failed,
+            "skip" => Status::Skipped,
+            _ => return GoLine { shown, case: None },
+        };
+        let message = self.output.remove(&key).unwrap_or_default();
+        let path: Vec<String> = test.split('/').map(str::to_string).collect();
+        let place = self.place(&package, &path[0]);
+        let label = match package.strip_prefix(&self.path) {
+            Some("") if !self.path.is_empty() => {
+                package.rsplit('/').next().unwrap_or("").to_string()
+            }
+            Some(rest) if !self.path.is_empty() => rest.trim_start_matches('/').to_string(),
+            _ => package.clone(),
+        };
+        let mut shown_path = vec![label];
+        shown_path.extend(path.iter().cloned());
+        GoLine {
+            shown,
+            case: Some(Case {
+                shown: shown_path,
+                file: place.as_ref().map(|(file, _)| file.clone()),
+                line: place.map(|(_, line)| line).filter(|_| path.len() == 1),
+                path,
+                id: test,
+                status,
+                seconds: event["Elapsed"].as_f64(),
+                message: message.trim().to_string(),
+            }),
+        }
+    }
 }
 
 // ---- The names of the source -------------------------------------------------------------

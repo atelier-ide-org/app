@@ -44,10 +44,11 @@ fn is_a_sub_plugin_of_git_on_github_projects() {
     let plugin = GitHubPlugin::default();
     assert_eq!(plugin.parent(), Some("git"));
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    assert!(on_github(root));
-    assert!(!on_github(
-        &std::env::temp_dir().join("atelier-no-such-project")
-    ));
+    assert_eq!(forge_of(root), Some(Forge::GitHub));
+    assert_eq!(
+        forge_of(&std::env::temp_dir().join("atelier-no-such-project")),
+        None
+    );
 }
 
 fn diagnostics(path: &Path, text: &str) -> Vec<(String, String)> {

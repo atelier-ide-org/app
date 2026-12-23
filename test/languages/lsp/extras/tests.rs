@@ -75,9 +75,11 @@ fn a_refactoring_can_change_other_files_and_create_one() {
     let found = refactorings_from_server(&result, "file:///tmp/p/main.ts", "abc();\nrest\n");
     assert_eq!(
         found.len(),
-        2,
-        "the action that only runs a command is left out"
+        3,
+        "the action that only runs a command is kept: the server runs it"
     );
+    assert_eq!(found[1].title, "Needs a command");
+    assert!(found[1].command.is_some() && found[1].files.is_empty());
     assert_eq!(found[0].title, "Move to a new file");
     assert_eq!(
         found[0].creates,
@@ -87,5 +89,27 @@ fn a_refactoring_can_change_other_files_and_create_one() {
     assert_eq!(found[0].files.len(), 2);
     assert!(found[0].files.iter().any(|f| f.path.is_none()));
     assert!(found[0].files.iter().any(|f| f.path.is_some()));
-    assert!(found[1].files[0].path.is_none());
+    assert!(found[2].files[0].path.is_none());
+}
+
+#[test]
+fn refactorings_that_run_a_command_are_kept() {
+    let result = json!([
+        {"title": "Extract method", "command": "java.action.applyRefactoringCommand", "arguments": ["extractMethod", {}]},
+        {"title": "Change signature", "kind": "refactor", "command": {"title": "Change signature", "command": "java.action.applyRefactoringCommand", "arguments": ["changeSignature", {}]}},
+        {"title": "Disabled", "kind": "refactor", "disabled": {"reason": "no"}, "command": {"title": "x", "command": "x"}},
+        {"title": "Nothing", "kind": "refactor"},
+    ]);
+    let found = refactorings_from_server(&result, "file:///a.java", "class A {}");
+    let titles: Vec<&str> = found.iter().map(|r| r.title.as_str()).collect();
+    assert_eq!(titles, vec!["Extract method", "Change signature"]);
+    assert_eq!(
+        found[0].command.as_ref().unwrap()["arguments"][0],
+        "extractMethod"
+    );
+    assert_eq!(
+        found[1].command.as_ref().unwrap()["arguments"][0],
+        "changeSignature"
+    );
+    assert!(found[1].files.is_empty());
 }

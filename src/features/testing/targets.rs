@@ -1,7 +1,8 @@
 //! What can be run in a file: its tests, the groups they are in, and its `main`. Read with
 //! tree-sitter, for the icons of the gutter and to find a test of the results again.
 
-use crate::languages::{java, javascript, python, rust};
+use crate::languages::ItemKind;
+use crate::languages::{cpp, csharp, go, java, javascript, kotlin, lexical::Decl, python, rust};
 use std::path::Path;
 use tree_sitter::Node;
 
@@ -56,14 +57,167 @@ pub fn find(path: &Path, language: &str, text: &str) -> Vec<Target> {
                 python_items(tree.root_node(), path, text, &mut out);
             }
         }
+        "go" if text.contains("func ") => {
+            if let Some(tree) = go::analysis::parse(text) {
+                go_items(tree.root_node(), path, text, &mut out);
+            }
+        }
         "java" if text.contains('@') || text.contains("main") => {
             if let Some(tree) = java::analysis::parse(text) {
                 java_classes(tree.root_node(), text, &mut Vec::new(), &mut out);
             }
         }
+        "kt" if text.contains('@') || text.contains("main") => {
+            let decls = kotlin::analysis::declarations(text);
+            declared(&decls, text, &mut out, |d| {
+                if d.name == "main" && d.parents.is_empty() && d.kind == ItemKind::Function {
+                    return Some((Kind::Main, false));
+                }
+                let many = d
+                    .annotations
+                    .iter()
+                    .filter_map(|a| kotlin::analysis::test_annotation(a))
+                    .reduce(|a, b| a | b)?;
+                (d.kind == ItemKind::Method).then_some((Kind::Test, many))
+            });
+        }
+        "cs" => {
+            let decls = csharp::analysis::declarations(text);
+            declared(&decls, text, &mut out, |d| {
+                let many = d
+                    .annotations
+                    .iter()
+                    .filter_map(|a| csharp::analysis::test_attribute(a))
+                    .reduce(|a, b| a | b);
+                match many {
+                    Some(many) if d.kind == ItemKind::Method => Some((Kind::Test, many)),
+                    None if d.name == "Main"
+                        && d.kind == ItemKind::Method
+                        && d.modifiers.iter().any(|m| m == "static") =>
+                    {
+                        Some((Kind::Main, false))
+                    }
+                    _ => None,
+                }
+            });
+            if !out.iter().any(|t| t.kind == Kind::Main)
+                && let Some(line) = csharp::analysis::top_level_statement(text)
+            {
+                out.insert(
+                    0,
+                    Target {
+                        line,
+                        kind: Kind::Main,
+                        path: vec!["Main".into()],
+                        many: false,
+                    },
+                );
+                out.sort_by_key(|t| t.line);
+            }
+        }
+        "c" | "cpp" if text.contains("main") || text.contains("TEST") => cpp_items(text, &mut out),
         _ => {}
     }
     out
+}
+
+// ---- C and C++ ---------------------------------------------------------------------------
+
+/// A test of GoogleTest declared on a line (`TEST(Suite, Name)`, `TEST_F`, `TEST_P`,
+/// `TYPED_TEST`): its suite, its name, and whether it runs as several.
+pub fn gtest_test(line: &str) -> Option<(String, String, bool)> {
+    let (call, rest) = line.trim_start().split_once('(')?;
+    let many = match call.trim_end() {
+        "TEST" | "TEST_F" => false,
+        "TEST_P" | "TYPED_TEST" | "TYPED_TEST_P" => true,
+        _ => return None,
+    };
+    let (suite, name) = rest.split(')').next()?.split_once(',')?;
+    let word = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let (suite, name) = (suite.trim(), name.trim());
+    (word(suite) && word(name)).then(|| (suite.to_string(), name.to_string(), many))
+}
+
+/// The `main` of a C or C++ file, and its tests of GoogleTest.
+fn cpp_items(text: &str, out: &mut Vec<Target>) {
+    if text.contains("main")
+        && let Some(tree) = cpp::analysis::parse(text)
+    {
+        for node in children(tree.root_node()) {
+            if node.kind() == "function_definition"
+                && let Some(declarator) = node.child_by_field_name("declarator")
+                && cpp::analysis::declared_name(declarator)
+                    .is_some_and(|n| slice(n, text) == "main")
+            {
+                out.push(Target {
+                    line: node.start_position().row,
+                    kind: Kind::Main,
+                    path: vec!["main".into()],
+                    many: false,
+                });
+            }
+        }
+    }
+    for (line, content) in text.lines().enumerate() {
+        if let Some((suite, name, many)) = gtest_test(content) {
+            out.push(Target {
+                line,
+                kind: Kind::Test,
+                path: vec![suite, name],
+                many,
+            });
+        }
+    }
+    out.sort_by_key(|t| t.line);
+}
+
+// ---- Kotlin and C# -----------------------------------------------------------------------
+
+/// The tests and the `main` of the declarations of a file read without a parser: `kind` says
+/// what a declaration is. A class with tests is their group.
+fn declared(
+    decls: &[Decl],
+    text: &str,
+    out: &mut Vec<Target>,
+    kind: impl Fn(&Decl) -> Option<(Kind, bool)>,
+) {
+    let line = |d: &Decl| crate::languages::lsp::to_position(text, d.range.start).0;
+    let mut found: Vec<Target> = Vec::new();
+    for decl in decls {
+        if let Some((kind, many)) = kind(decl) {
+            let mut path = decl.parents.clone();
+            path.push(decl.name.clone());
+            found.push(Target {
+                line: line(decl),
+                kind,
+                path,
+                many,
+            });
+        }
+    }
+    // The classes, before their tests.
+    for decl in decls.iter().filter(|d| {
+        matches!(
+            d.kind,
+            ItemKind::Class | ItemKind::Interface | ItemKind::Enum
+        )
+    }) {
+        let mut path = decl.parents.clone();
+        path.push(decl.name.clone());
+        let has_tests = found.iter().any(|t| {
+            t.kind == Kind::Test && t.path.len() > path.len() && t.path.starts_with(&path)
+        });
+        if has_tests {
+            found.push(Target {
+                line: line(decl),
+                kind: Kind::Suite,
+                path,
+                many: false,
+            });
+        }
+    }
+    found.sort_by_key(|t| (t.line, t.kind != Kind::Suite));
+    out.extend(found);
 }
 
 fn slice<'a>(node: Node, text: &'a str) -> &'a str {
@@ -86,6 +240,59 @@ fn group(out: &mut Vec<Target>, at: usize, line: usize, path: &[String], many: b
                 many,
             },
         );
+    }
+}
+
+// ---- Go ----------------------------------------------------------------------------------
+
+/// What `go test` runs of a function of a `_test.go` file: `TestX`, `BenchmarkX`, `ExampleX`,
+/// `FuzzX`, whose next letter is not a lower-case one (`Testing` is not a test).
+pub fn go_test_kind(name: &str) -> Option<&'static str> {
+    ["Test", "Benchmark", "Example", "Fuzz"]
+        .into_iter()
+        .find(|prefix| {
+            name.strip_prefix(prefix)
+                .is_some_and(|rest| !rest.starts_with(|c: char| c.is_lowercase()))
+        })
+}
+
+fn go_items(root: Node, path: &Path, text: &str, out: &mut Vec<Target>) {
+    let test_file = path
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().ends_with("_test.go"));
+    let main_package = children(root).into_iter().any(|n| {
+        n.kind() == "package_clause"
+            && children(n)
+                .first()
+                .is_some_and(|name| slice(*name, text) == "main")
+    });
+    for node in children(root) {
+        if node.kind() != "function_declaration" {
+            continue;
+        }
+        let Some(name) = node.child_by_field_name("name").map(|n| slice(n, text)) else {
+            continue;
+        };
+        let line = node.start_position().row;
+        if test_file && go_test_kind(name).is_some() {
+            // `t.Run` makes subtests whose names are only known when they run.
+            let many = node
+                .child_by_field_name("body")
+                .is_some_and(|b| slice(b, text).contains(".Run("));
+            out.push(Target {
+                line,
+                kind: Kind::Test,
+                path: vec![name.to_string()],
+                many,
+            });
+        } else if !test_file && main_package && name == "main" {
+            out.push(Target {
+                line,
+                kind: Kind::Main,
+                path: vec!["main".into()],
+                many: false,
+            });
+        }
     }
 }
 

@@ -38,9 +38,9 @@ fn quotes_change_and_the_inside_follows() {
     ));
     // Rust has no single-quoted strings.
     assert!(!offers(
-        "let a = \"x|\";\nlet b = 1;\n",
+        "let a = \"xy|\";\nlet b = 1;\n",
         "rs",
-        "let a = 'x';\nlet b = 1;\n"
+        "let a = 'xy';\nlet b = 1;\n"
     ));
 }
 
@@ -60,8 +60,12 @@ fn comparisons_and_booleans_are_swapped() {
     assert!(offers("let x = tr|ue;\n", "rs", "let x = false;\n"));
     assert!(offers("let x = a +| b;\n", "js", "let x = a - b;\n"));
     // An arrow, a sign and an increment are not operators to swap.
-    assert!(results("let f = (a) =|> a;\n", "js").is_empty());
-    assert!(results("let x = -|1;\n", "js").is_empty());
+    assert!(
+        !results("let f = (a) =|> a;\n", "js")
+            .iter()
+            .any(|r| r.contains("(a) <") || r.contains("(a) !="))
+    );
+    assert!(!offers("let x = -|1;\n", "js", "let x = +1;\n"));
     assert!(results("i+|+;\n", "js").is_empty());
     // A string's content is no operator.
     assert!(!offers(
@@ -101,10 +105,11 @@ fn braces_are_added_and_removed() {
     ));
     // Two statements: the braces stay.
     assert!(
-        results(
+        !results(
             "    if (a|) {\n        go();\n        stop();\n    }\n",
             "js"
         )
-        .is_empty()
+        .iter()
+        .any(|r| r.contains("if (a) go();"))
     );
 }

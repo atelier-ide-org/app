@@ -57,7 +57,7 @@ Une analyse peut être longue (le mutator lance les tests une fois par mutant). 
 
 ## Sessions d'IA
 
-Chaque connexion d'un agent au serveur est une **session du projet**, enregistrée dans `.atelier/sessions/` (ignoré par git grâce à `.atelier/.gitignore`). La fenêtre **Sessions IA** (**Alt+7**) les liste, avec l'agent, l'heure, les appels faits à l'IDE et les notes laissées.
+Chaque connexion d'un agent au serveur est une **session du projet**, enregistrée dans `.atelier/sessions/` (ignoré par git grâce à `.atelier/.gitignore`). La fenêtre **Sessions IA**, sur le rail du bas, les liste, avec l'agent, l'heure, les appels faits à l'IDE et les notes laissées.
 
 Le protocole ne montre pas la conversation, seulement les appels d'outils. C'est donc l'IDE qui tient le contexte : l'agent est invité (dans les instructions du serveur) à noter l'objectif, les décisions, les tâches restantes et l'avancement avec `session_note`.
 

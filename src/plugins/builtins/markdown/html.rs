@@ -758,7 +758,7 @@ fn text_format(ui: &egui::Ui, piece: &Inline, size: f32, page: &Page) -> TextFor
         format.strikethrough = Stroke::new(1.0, color);
     }
     if *code {
-        format.background = ui.visuals().code_bg_color;
+        format.background = ui.visuals().code.bg_color;
     }
     format
 }

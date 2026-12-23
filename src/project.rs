@@ -55,6 +55,8 @@ pub struct Document {
     pub view: crate::editor::EditorState,
     /// A diff shown in this tab instead of a file: never saved.
     pub diff: Option<Box<crate::diff_tab::DiffTab>>,
+    /// The title of a tab without a file that a plugin opened (Docker's Inspect): read-only.
+    pub caption: Option<String>,
 }
 
 impl Document {
@@ -63,6 +65,16 @@ impl Document {
         Self {
             read_only: true,
             diff: Some(Box::new(diff)),
+            ..Self::untitled()
+        }
+    }
+    /// A read-only tab without a file showing `text`, colored as a file of `extension`.
+    pub fn virtual_text(title: String, text: String, extension: &str) -> Self {
+        Self {
+            read_only: true,
+            language: language(Path::new(&format!("virtual.{extension}"))).into(),
+            text,
+            caption: Some(title),
             ..Self::untitled()
         }
     }
@@ -80,6 +92,7 @@ impl Document {
             language: "txt".into(),
             view: Default::default(),
             diff: None,
+            caption: None,
         }
     }
     pub fn open(path: PathBuf) -> Result<Self> {
@@ -104,6 +117,7 @@ impl Document {
             language,
             view: Default::default(),
             diff: None,
+            caption: None,
         })
     }
     /// A file displayed by a plugin: nothing is read, the text stays empty.
@@ -148,6 +162,7 @@ impl Document {
             saved_encoding: TextEncoding::default(),
             view: Default::default(),
             diff: None,
+            caption: None,
         })
     }
     /// Collects the result of the background read. Returns `Some(Err)` when it failed, in
@@ -266,6 +281,9 @@ impl Document {
     pub fn title(&self) -> String {
         if let Some(diff) = &self.diff {
             return diff.title();
+        }
+        if let Some(caption) = &self.caption {
+            return caption.clone();
         }
         self.path
             .as_ref()
@@ -413,6 +431,11 @@ pub fn language(path: &Path) -> &'static str {
     if path.file_name().is_some_and(|n| n == "Cargo.lock") {
         return "cargo-lock";
     }
+    // `Dockerfile`, `Dockerfile.dev`, `Containerfile`, `app.dockerfile`: colored by the Docker
+    // plugin.
+    if crate::plugins::builtins::docker::cli::is_dockerfile(path) {
+        return "dockerfile";
+    }
     match path
         .extension()
         .and_then(|s| s.to_str())
@@ -440,12 +463,15 @@ pub fn language(path: &Path) -> &'static str {
         "xml" | "svg" => "xml",
         "sh" | "bash" | "zsh" => "sh",
         "c" | "h" => "c",
-        "cpp" | "cc" | "cxx" | "hpp" => "cpp",
-        "cs" => "cs",
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
+        "cs" | "csx" => "cs",
+        "kt" | "kts" => "kt",
         "go" => "go",
         "rb" => "rb",
         "php" => "php",
         "sql" => "sql",
+        // The requests of the HTTP Client.
+        "http" | "rest" => "http",
         _ => "txt",
     }
 }

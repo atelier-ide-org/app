@@ -128,6 +128,9 @@ impl TestingPlugin {
                     results.error = Some(error);
                     over = true;
                 }
+                Ok(Event::Coverage(spec)) => {
+                    crate::features::coverage::deliver(spec, results.title.clone());
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     over = true;
@@ -170,21 +173,27 @@ impl TestingPlugin {
     }
 
     fn start_picks(&mut self, picks: Vec<Pick>, title: String, host: &mut dyn Host) {
+        self.start_with(picks, title, false, host);
+    }
+
+    /// Runs the picks, with coverage or not.
+    fn start_with(&mut self, picks: Vec<Pick>, title: String, coverage: bool, host: &mut dyn Host) {
         let request = Request {
             root: host.root().to_path_buf(),
             near: host.active_file(),
             picks,
             title,
+            coverage,
         };
         self.start(request, host);
     }
 
-    fn run_project(&mut self, host: &mut dyn Host) {
+    fn run_project(&mut self, host: &mut dyn Host, coverage: bool) {
         let title = tr!("testing.all_tests").to_string();
-        self.start_picks(Vec::new(), title, host);
+        self.start_with(Vec::new(), title, coverage, host);
     }
 
-    fn run_file(&mut self, path: &Path, host: &mut dyn Host) {
+    fn run_file(&mut self, path: &Path, host: &mut dyn Host, coverage: bool) {
         let title = file_name(path);
         let pick = Pick {
             file: path.to_path_buf(),
@@ -193,11 +202,11 @@ impl TestingPlugin {
             many: false,
             id: None,
         };
-        self.start_picks(vec![pick], title, host);
+        self.start_with(vec![pick], title, coverage, host);
     }
 
     /// The test or the group around the caret, else the file.
-    fn run_at_caret(&mut self, host: &mut dyn Host) {
+    fn run_at_caret(&mut self, host: &mut dyn Host, coverage: bool) {
         let Some((path, line)) = host
             .editor_state()
             .and_then(|s| Some((s.path?, s.line.saturating_sub(1))))
@@ -210,12 +219,12 @@ impl TestingPlugin {
             .rfind(|t| t.line <= line && t.kind != Kind::Main)
             .cloned();
         match target {
-            Some(target) => self.run_target(&path, &target, host),
-            None => self.run_file(&path, host),
+            Some(target) => self.run_target(&path, &target, host, coverage),
+            None => self.run_file(&path, host, coverage),
         }
     }
 
-    fn run_target(&mut self, path: &Path, target: &Target, host: &mut dyn Host) {
+    fn run_target(&mut self, path: &Path, target: &Target, host: &mut dyn Host, coverage: bool) {
         if target.kind == Kind::Main {
             return run_main(path, target, host);
         }
@@ -226,7 +235,7 @@ impl TestingPlugin {
             many: target.many,
             id: None,
         };
-        self.start_picks(vec![pick], target.name().to_string(), host);
+        self.start_with(vec![pick], target.name().to_string(), coverage, host);
     }
 
     fn targets_of(&self, path: &Path) -> &[Target] {
@@ -330,6 +339,17 @@ fn run_main(path: &Path, target: &Target, host: &mut dyn Host) {
         }
         return;
     }
+    if extension == "go"
+        && let Some(dir) = path.parent()
+    {
+        // The package of the file, all its files: `go run .` in its folder.
+        if host.save_files() {
+            let args = vec!["run".to_string(), ".".to_string()];
+            let line = crate::plugins::command_in(dir, &root, "go", &args);
+            host.run_configuration("go run .".into(), line);
+        }
+        return;
+    }
     if extension == "java"
         && let Some((dir, program, args)) = command::maven_program(path, &target.path, &root)
     {
@@ -339,7 +359,89 @@ fn run_main(path: &Path, target: &Target, host: &mut dyn Host) {
         }
         return;
     }
+    if (extension == "kt" || extension == "kts")
+        && let Some((name, line)) = kotlin_program(path, &root)
+    {
+        if host.save_files() {
+            host.run_configuration(name, line);
+        }
+        return;
+    }
+    if extension == "cs"
+        && let Some(project) = crate::languages::csharp::project_of(path, &root)
+    {
+        crate::languages::csharp::run_project(&project, host);
+        return;
+    }
+    if matches!(crate::project::language(path), "c" | "cpp") {
+        return crate::languages::cpp::run_program(path, host);
+    }
     host.run_active_file();
+}
+
+/// How to run the `main` of a Kotlin file: `gradle run` in a module with the `application`
+/// plugin, else compiled by `kotlinc` and run by `java`. The name of the run and its command.
+fn kotlin_program(path: &Path, root: &Path) -> Option<(String, String)> {
+    use crate::plugins::builtins::gradle;
+    let module = path
+        .ancestors()
+        .skip(1)
+        .take_while(|d| d.starts_with(root))
+        .find(|d| d.join("build.gradle.kts").is_file() || d.join("build.gradle").is_file());
+    if let Some(module) = module {
+        let build = ["build.gradle.kts", "build.gradle"]
+            .iter()
+            .find_map(|f| std::fs::read_to_string(module.join(f)).ok())
+            .unwrap_or_default();
+        if build.contains("application") {
+            let top = module
+                .ancestors()
+                .take_while(|d| d.starts_with(root))
+                .filter(|d| {
+                    d.join("settings.gradle.kts").is_file() || d.join("settings.gradle").is_file()
+                })
+                .last()
+                .unwrap_or(module);
+            let mut project = String::new();
+            for part in module.strip_prefix(top).ok()?.components() {
+                project.push(':');
+                project.push_str(&part.as_os_str().to_string_lossy());
+            }
+            let task = match project.is_empty() {
+                true => "run".to_string(),
+                false => format!("{project}:run"),
+            };
+            let program = gradle::program(top);
+            let args = vec!["--console=plain".to_string(), task.clone()];
+            return Some((
+                format!("gradle {task}"),
+                crate::plugins::command_in(top, root, &program, &args),
+            ));
+        }
+    }
+    let kotlinc = ["kotlinc", "kotlinc-jvm"]
+        .iter()
+        .find_map(|n| crate::languages::downloads::on_path(&[n]))?;
+    let stem = path.file_stem()?.to_string_lossy().into_owned();
+    let jar = std::env::temp_dir().join(format!("atelier-{stem}.jar"));
+    let jar = jar.to_string_lossy().into_owned();
+    let compile = crate::plugins::shell_command(
+        &kotlinc.to_string_lossy(),
+        &[
+            path.to_string_lossy().into_owned(),
+            "-include-runtime".into(),
+            "-d".into(),
+            jar.clone(),
+        ],
+    );
+    let run = crate::plugins::shell_command("java", &["-jar".into(), jar]);
+    // Run only once it compiled.
+    let line = if cfg!(windows) {
+        format!("{compile}; if ($?) {{ {run} }}")
+    } else {
+        format!("{compile} && {run}")
+    };
+    Some((format!("kotlinc {stem}.kt"), line))
 }
 
 impl BuiltinPlugin for TestingPlugin {
@@ -377,38 +479,47 @@ impl BuiltinPlugin for TestingPlugin {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context, host: &mut dyn Host) {
-        use egui::{Key, Modifiers};
-        let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
-        if pressed(Modifiers::ALT, Key::Num4) {
-            host.show_tool_window(&TOOL_WINDOWS[0]);
+        let pressed = |id| crate::keymap::pressed(ctx, id);
+        if pressed("run.test_at_caret") {
+            self.run_at_caret(host, false);
         }
-        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::F10) {
-            self.run_at_caret(host);
-        }
-        if self.last.is_some() && pressed(Modifiers::COMMAND, Key::F5) {
+        if self.last.is_some() && pressed("run.rerun") {
             self.rerun(host);
         }
         // Else it stops the program of the terminal.
-        if self.run.is_some() && pressed(Modifiers::COMMAND, Key::F2) {
+        if self.run.is_some() && pressed("run.stop") {
             self.stop();
         }
     }
 
     fn commands(&self) -> Vec<Command> {
+        // The name, then the shortcut in effect.
+        let label = |name: &str, action| match crate::keymap::shortcut(action) {
+            keys if keys.is_empty() => name.to_string(),
+            keys => format!("{name}  {keys}"),
+        };
         let mut all = vec![
             Command {
                 id: "caret",
-                label: format!("{}  Ctrl+Shift+F10", tr!("testing.run_at_caret")),
+                label: label(tr!("testing.run_at_caret"), "run.test_at_caret"),
             },
             Command {
                 id: "all",
                 label: tr!("testing.run_all").into(),
             },
+            Command {
+                id: "caret_coverage",
+                label: tr!("testing.run_at_caret_with_coverage").into(),
+            },
+            Command {
+                id: "all_coverage",
+                label: tr!("testing.run_all_with_coverage").into(),
+            },
         ];
         if self.last.is_some() {
             all.push(Command {
                 id: "rerun",
-                label: format!("{}  Ctrl+F5", tr!("testing.rerun")),
+                label: label(tr!("testing.rerun"), "run.rerun"),
             });
             all.push(Command {
                 id: "failed",
@@ -420,13 +531,15 @@ impl BuiltinPlugin for TestingPlugin {
 
     fn run_command(&mut self, id: &str, host: &mut dyn Host) {
         match id {
-            "caret" => self.run_at_caret(host),
-            "all" => self.run_project(host),
+            "caret" => self.run_at_caret(host, false),
+            "all" => self.run_project(host, false),
+            "caret_coverage" => self.run_at_caret(host, true),
+            "all_coverage" => self.run_project(host, true),
             "rerun" => self.rerun(host),
             "failed" => self.rerun_failed(host),
-            "file" => {
+            "file" | "file_coverage" => {
                 if let Some(path) = host.active_file() {
-                    self.run_file(&path, host);
+                    self.run_file(&path, host, id == "file_coverage");
                 }
             }
             _ => {}
@@ -445,6 +558,14 @@ impl BuiltinPlugin for TestingPlugin {
             Command {
                 id: "file",
                 label: tr!("testing.run_file").into(),
+            },
+            Command {
+                id: "caret_coverage",
+                label: tr!("testing.run_at_caret_with_coverage").into(),
+            },
+            Command {
+                id: "file_coverage",
+                label: tr!("testing.run_file_with_coverage").into(),
             },
         ]
     }
@@ -486,7 +607,7 @@ impl BuiltinPlugin for TestingPlugin {
     fn run_mark(&mut self, path: &Path, line: usize, host: &mut dyn Host) {
         let target = self.targets_of(path).iter().find(|t| t.line == line);
         if let Some(target) = target.cloned() {
-            self.run_target(path, &target, host);
+            self.run_target(path, &target, host, false);
         }
     }
 
@@ -500,7 +621,7 @@ impl BuiltinPlugin for TestingPlugin {
         match action {
             Some(view::Action::Rerun) => self.rerun(host),
             Some(view::Action::RerunFailed) => self.rerun_failed(host),
-            Some(view::Action::RunAll) => self.run_project(host),
+            Some(view::Action::RunAll) => self.run_project(host, false),
             Some(view::Action::Stop) => self.stop(),
             Some(view::Action::Run(key)) => {
                 let under: Vec<&Case> = (self.results.iter())

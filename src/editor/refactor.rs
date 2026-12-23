@@ -733,6 +733,8 @@ pub enum Native {
     ExtractConstant,
     ExtractMethod,
     InlineVariable,
+    /// Move (Java): the dialog of [`super::moving`], jdtls making the change.
+    Move,
 }
 
 impl Native {
@@ -742,15 +744,17 @@ impl Native {
             Native::ExtractConstant => tr!("extract_constant"),
             Native::ExtractMethod => tr!("extract_method"),
             Native::InlineVariable => tr!("inline_variable"),
+            Native::Move => tr!("refactor_move"),
         }
     }
 
-    pub fn shortcut(self) -> &'static str {
+    pub fn shortcut(self) -> String {
         match self {
-            Native::ExtractVariable => "Ctrl+Alt+V",
-            Native::ExtractConstant => "Ctrl+Alt+C",
-            Native::ExtractMethod => "Ctrl+Alt+M",
-            Native::InlineVariable => "Ctrl+Alt+N",
+            Native::ExtractVariable => "Ctrl+Alt+V".into(),
+            Native::ExtractConstant => "Ctrl+Alt+C".into(),
+            Native::ExtractMethod => "Ctrl+Alt+M".into(),
+            Native::InlineVariable => "Ctrl+Alt+N".into(),
+            Native::Move => crate::keymap::shortcut("refactor.move"),
         }
     }
 }
@@ -788,11 +792,19 @@ impl EditorState {
         {
             found.push(Native::InlineVariable);
         }
+        if language == "java" {
+            found.push(Native::Move);
+        }
         found
     }
 
     /// Does a refactoring of the IDE. The new name, when there is one, is selected for a rename.
     pub(super) fn run_native(&mut self, text: &mut String, language: &str, which: Native) {
+        if which == Native::Move {
+            // Its dialog opens at the next frame, which has the language service.
+            self.intel.want = Some(super::intel::Want::Move);
+            return;
+        }
         let selection = self.selection();
         let result: Result<Change, String> = match which {
             Native::ExtractVariable => extract_variable(text, &selection, language)
@@ -828,10 +840,12 @@ impl EditorState {
                 });
                 inline_variable(text, self.cursor, language, end)
             }
+            Native::Move => return,
         };
         match result {
             Ok(change) => {
                 let name_at = change.name_at;
+                self.assist.refactoring = Some(which.title().into());
                 self.apply_edits(text, change.edits);
                 if let Some(at) = name_at {
                     let word = self.word_at(text, at.min(text.len()));

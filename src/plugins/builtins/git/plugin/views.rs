@@ -34,7 +34,7 @@ const GROUPS: [(Text, Kind); 3] = [
 
 // ---- Small drawing helpers ---------------------------------------------------------------
 
-fn body() -> FontId {
+pub(super) fn body() -> FontId {
     FontId::proportional(13.0)
 }
 
@@ -42,7 +42,7 @@ fn stroke(width: f32, color: Color32) -> Stroke {
     Stroke::new(width, color)
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
+pub(super) fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n > 1 { many } else { one })
 }
 
@@ -153,7 +153,7 @@ fn tabs<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, items: &[(T, &str)]) 
 }
 
 /// Toolbar of icon buttons.
-fn toolbar<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+pub(super) fn toolbar<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         ui.add_space(4.0);
@@ -162,7 +162,7 @@ fn toolbar<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     .inner
 }
 
-fn tool_separator(ui: &mut Ui) {
+pub(super) fn tool_separator(ui: &mut Ui) {
     let t = kit::theme(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(vec2(9.0, kit::BUTTON), Sense::hover());
     let y = rect.center().y;
@@ -232,12 +232,12 @@ fn menu_row(ui: &mut Ui, icon: Option<&str>, text: &str, keys: &str, submenu: bo
     response
 }
 
-fn menu_item(ui: &mut Ui, icon: Option<&str>, text: &str, keys: &str) -> Response {
+pub(super) fn menu_item(ui: &mut Ui, icon: Option<&str>, text: &str, keys: &str) -> Response {
     menu_row(ui, icon, text, keys, false)
 }
 
 /// A menu item that closes its menu when clicked.
-fn item(ui: &mut Ui, icon: Option<&str>, text: &str) -> bool {
+pub(super) fn item(ui: &mut Ui, icon: Option<&str>, text: &str) -> bool {
     let clicked = menu_item(ui, icon, text, "").clicked();
     if clicked {
         ui.close();
@@ -245,7 +245,7 @@ fn item(ui: &mut Ui, icon: Option<&str>, text: &str) -> bool {
     clicked
 }
 
-fn menu_separator(ui: &mut Ui) {
+pub(super) fn menu_separator(ui: &mut Ui) {
     let t = kit::theme(ui.ctx());
     let width = ui.min_rect().width().max(120.0);
     let (rect, _) = ui.allocate_exact_size(vec2(width, 9.0), Sense::hover());
@@ -257,15 +257,19 @@ fn menu_separator(ui: &mut Ui) {
 }
 
 /// A full-width tree row; hover follows the pointer even over the row's own checkbox.
-fn tree_row(ui: &mut Ui, selected: bool) -> (Rect, Response) {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), kit::ROW), Sense::click());
+pub(super) fn tree_row(ui: &mut Ui, selected: bool) -> (Rect, Response) {
+    tree_row_sensed(ui, selected, Sense::click())
+}
+
+/// A tree row that can also be dragged.
+fn tree_row_sensed(ui: &mut Ui, selected: bool, sense: Sense) -> (Rect, Response) {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), kit::ROW), sense);
     kit::paint_row(ui, rect, selected, response.contains_pointer());
     (rect, response)
 }
 
 /// IntelliJ checkbox drawn inside a row, on top of the row's own click area.
-fn row_check(ui: &Ui, id: Id, x: f32, row: Rect, state: Option<bool>) -> Response {
+pub(super) fn row_check(ui: &Ui, id: Id, x: f32, row: Rect, state: Option<bool>) -> Response {
     let t = kit::theme(ui.ctx());
     let boxed = Rect::from_min_size(pos2(x, row.center().y - 8.0), Vec2::splat(16.0));
     let response = ui.interact(boxed.expand(2.0), id, Sense::click());
@@ -303,7 +307,7 @@ fn row_check(ui: &Ui, id: Id, x: f32, row: Rect, state: Option<bool>) -> Respons
 }
 
 /// File icon, name in the color of its status and folder in gray, as in IntelliJ change lists.
-fn paint_change(ui: &Ui, rect: Rect, x: f32, change: &Change, t: &Theme) {
+pub(super) fn paint_change(ui: &Ui, rect: Rect, x: f32, change: &Change, t: &Theme) {
     let (name, dir) = file_name(&change.path);
     egui::Image::new(crate::icons::file(Path::new(name), t.dark)).paint_at(
         ui,
@@ -455,7 +459,7 @@ fn sync_width(ui: &Ui, ahead: u32, behind: u32) -> f32 {
         .sum()
 }
 
-fn field(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
+pub(super) fn field(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
     ui.add(
         TextEdit::singleline(text)
             .hint_text(hint)
@@ -473,7 +477,7 @@ fn focus_first(ui: &Ui, field: &Response) {
 }
 
 /// A form row: a label in a fixed column, then the control.
-fn labeled<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+pub(super) fn labeled<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(110.0, 28.0), Sense::hover());
         let t = kit::theme(ui.ctx());
@@ -483,14 +487,14 @@ fn labeled<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     .inner
 }
 
-fn secondary(ui: &mut Ui, text: impl Into<String>) {
+pub(super) fn secondary(ui: &mut Ui, text: impl Into<String>) {
     let t = kit::theme(ui.ctx());
     ui.label(RichText::new(text.into()).color(t.text_secondary));
 }
 
 // ---- Actions collected while drawing ---------------------------------------------------------
 
-enum ChangeAction {
+pub(super) enum ChangeAction {
     Diff(Change),
     Open(String),
     History(String),
@@ -500,6 +504,13 @@ enum ChangeAction {
     Resolve(String),
     Accept(String, bool),
     Resolved(String),
+    /// Opens Move to Another Changelist for these files.
+    Move(Vec<String>),
+    /// Moves files to a changelist (dropped on it).
+    MoveTo(Vec<String>, String),
+    /// Opens Shelve Changes for these changes, under a name.
+    Shelve(Vec<Change>, String),
+    List(super::changelists::ListCommand),
 }
 
 enum LogAction {
@@ -516,6 +527,8 @@ enum LogAction {
     Diff(Change),
     Open(String),
     History(String),
+    Rebase(String),
+    PickChanges(Change),
 }
 
 impl GitPlugin {
@@ -547,7 +560,7 @@ impl GitPlugin {
         }
     }
 
-    fn toggle_collapsed(&mut self, key: String) {
+    pub(super) fn toggle_collapsed(&mut self, key: String) {
         if !self.collapsed.remove(&key) {
             self.collapsed.insert(key);
         }
@@ -1041,14 +1054,21 @@ impl GitPlugin {
             self.no_repository(ui, host);
             return;
         }
+        // F6 moves the file selected to another changelist while the pointer is over the window.
+        self.commit_hovered = ui.rect_contains_pointer(ui.max_rect());
         tabs(
             ui,
             &mut self.commit_tab,
-            &[(CommitTab::Changes, "Commit"), (CommitTab::Stash, "Stash")],
+            &[
+                (CommitTab::Changes, "Commit"),
+                (CommitTab::Stash, "Stash"),
+                (CommitTab::Shelf, tr!("git.shelf")),
+            ],
         );
         match self.commit_tab {
             CommitTab::Changes => self.changes_view(ui, host),
             CommitTab::Stash => self.stash_view(ui, host),
+            CommitTab::Shelf => self.shelf_view(ui, host),
         }
     }
 
@@ -1067,7 +1087,7 @@ impl GitPlugin {
         });
     }
 
-    fn selected_change(&self) -> Option<Change> {
+    pub(super) fn selected_change(&self) -> Option<Change> {
         let selected = self.selected.as_ref()?;
         self.snap
             .changes
@@ -1103,6 +1123,17 @@ impl GitPlugin {
             {
                 action = Some(ChangeAction::Diff(change));
             }
+            if kit::icon_button(ui, "shelve", tr!("git.shelve_changes")).clicked() {
+                // The files checked, or the one selected.
+                let mut changes: Vec<Change> = self.checked();
+                if changes.iter().all(|c| !super::changelists::listed(c))
+                    && let Some(selected) = self.selected_change()
+                {
+                    changes = vec![selected];
+                }
+                let name = self.changelists.active.clone();
+                action = Some(ChangeAction::Shelve(changes, name));
+            }
             tool_separator(ui);
             if kit::icon_button(ui, "update", tr!("git.update_project_ctrl_t")).clicked() {
                 self.open_update();
@@ -1118,6 +1149,10 @@ impl GitPlugin {
                 for (title, _) in GROUPS {
                     self.collapsed.insert(format!("changes:{}", title.0));
                 }
+                for list in &self.changelists.lists {
+                    self.collapsed
+                        .insert(super::changelists::list_key(&list.name));
+                }
             }
         });
         if let Some(state) = self.state_label() {
@@ -1129,6 +1164,7 @@ impl GitPlugin {
                 .outer_margin(Margin::symmetric(6, 4))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
+                    let state = self.rebase_progress().unwrap_or(state.to_string());
                     ui.label(RichText::new(state).color(t.text));
                     secondary(
                         ui,
@@ -1144,6 +1180,11 @@ impl GitPlugin {
                             && kit::primary_button(ui, tr!("git.continue")).clicked()
                         {
                             self.continue_operation(host);
+                        }
+                        if self.snap.state == State::Rebasing
+                            && kit::button(ui, tr!("git.skip")).clicked()
+                        {
+                            self.skip_rebase(host);
                         }
                         if kit::button(ui, tr!("git.abort")).clicked() {
                             self.abort_operation();
@@ -1169,17 +1210,40 @@ impl GitPlugin {
                         let r = kit::icon_toggle(
                             ui,
                             "settings",
-                            self.signoff,
+                            self.signoff || self.before_commit.any(),
                             tr!("git.commit_options"),
                         );
                         Popup::menu(&r)
                             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                             .show(|ui| {
-                                ui.set_min_width(180.0);
+                                ui.set_min_width(220.0);
                                 kit::checkbox(ui, &mut self.signoff, "Sign-off");
+                                ui.add_space(4.0);
+                                kit::section(ui, tr!("git.before_commit"));
+                                let whole = tr!("git.checks_whole_files");
+                                kit::checkbox(
+                                    ui,
+                                    &mut self.before_commit.reformat,
+                                    tr!("git.reformat_code"),
+                                )
+                                .on_hover_text(whole);
+                                kit::checkbox(
+                                    ui,
+                                    &mut self.before_commit.optimize_imports,
+                                    tr!("git.optimize_imports"),
+                                )
+                                .on_hover_text(whole);
+                                kit::checkbox(
+                                    ui,
+                                    &mut self.before_commit.cleanup,
+                                    tr!("git.cleanup"),
+                                )
+                                .on_hover_text(format!("{}\n{whole}", tr!("git.cleanup_hint")));
                             });
+                        self.ai_message_button(ui);
                     });
                 });
+                self.poll_ai_message(ui.ctx());
                 ui.add_space(2.0);
                 let edit = ui.add(
                     TextEdit::multiline(&mut self.message)
@@ -1214,6 +1278,7 @@ impl GitPlugin {
                 });
             });
 
+        self.hunks_panel(ui);
         egui::CentralPanel::default()
             .frame(Frame::NONE)
             .show(ui, |ui| {
@@ -1240,13 +1305,12 @@ impl GitPlugin {
             return;
         }
         for (title, group) in GROUPS {
-            let members: Vec<&Change> = changes
-                .iter()
-                .filter(|c| match group {
-                    Kind::Modified => !matches!(c.kind, Kind::Untracked | Kind::Conflicted),
-                    other => c.kind == other,
-                })
-                .collect();
+            if group == Kind::Modified {
+                // The changes under Git, by changelist.
+                self.list_groups(ui, &changes, action);
+                continue;
+            }
+            let members: Vec<&Change> = changes.iter().filter(|c| c.kind == group).collect();
             if members.is_empty() {
                 continue;
             }
@@ -1289,41 +1353,66 @@ impl GitPlugin {
                 continue;
             }
             for change in members {
-                let selected = self.selected.as_ref() == Some(&change.path);
-                let (rect, response) = tree_row(ui, selected);
-                let left = rect.left() + 4.0;
-                let on = self.included(change);
-                let check = row_check(
-                    ui,
-                    Id::unique(("git_change", &change.path)),
-                    left + 42.0,
-                    rect,
-                    Some(on),
-                );
-                paint_change(ui, rect, left + 64.0, change, &t);
-                if check.clicked() {
-                    self.set_included(change, !on);
-                }
-                let response = response.on_hover_text_at_pointer(change_tooltip(change));
-                if response.clicked() || response.secondary_clicked() {
-                    self.selected = Some(change.path.clone());
-                }
-                if response.double_clicked() {
-                    *action = Some(if change.kind == Kind::Conflicted {
-                        ChangeAction::Resolve(change.path.clone())
-                    } else {
-                        ChangeAction::Diff(change.clone())
-                    });
-                }
-                response.context_menu(|ui| {
-                    ui.set_min_width(240.0);
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    if let Some(a) = change_menu(ui, change) {
-                        *action = Some(a);
-                    }
-                });
+                self.change_row(ui, change, action, None);
             }
         }
+    }
+
+    /// The row of a changed file, with its checkbox; in a changelist (`list`), it can be dragged
+    /// to another one and takes the files dropped on it.
+    pub(super) fn change_row(
+        &mut self,
+        ui: &mut Ui,
+        change: &Change,
+        action: &mut Option<ChangeAction>,
+        list: Option<&str>,
+    ) {
+        let t = self.theme;
+        let selected = self.selected.as_ref() == Some(&change.path);
+        let sense = if list.is_some() {
+            Sense::click_and_drag()
+        } else {
+            Sense::click()
+        };
+        let (rect, response) = tree_row_sensed(ui, selected, sense);
+        if let Some(list) = list {
+            response
+                .dnd_set_drag_payload(super::changelists::DraggedFiles(vec![change.path.clone()]));
+            super::changelists::drop_target(ui, &response, rect, list, action);
+        }
+        let left = rect.left() + 4.0;
+        let on = self.included(change);
+        // Some of its hunks left out: half checked, a click checks them all.
+        let partial = on && self.partial(&change.path);
+        let check = row_check(
+            ui,
+            Id::unique(("git_change", &change.path)),
+            left + 42.0,
+            rect,
+            if partial { None } else { Some(on) },
+        );
+        paint_change(ui, rect, left + 64.0, change, &t);
+        if check.clicked() {
+            self.set_included(change, !on || partial);
+        }
+        let response = response.on_hover_text_at_pointer(change_tooltip(change));
+        if response.clicked() || response.secondary_clicked() {
+            self.selected = Some(change.path.clone());
+        }
+        if response.double_clicked() {
+            *action = Some(if change.kind == Kind::Conflicted {
+                ChangeAction::Resolve(change.path.clone())
+            } else {
+                ChangeAction::Diff(change.clone())
+            });
+        }
+        response.context_menu(|ui| {
+            ui.set_min_width(240.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if let Some(a) = change_menu(ui, change) {
+                *action = Some(a);
+            }
+        });
     }
 
     fn change_action(&mut self, action: ChangeAction, host: &mut dyn Host) {
@@ -1345,6 +1434,10 @@ impl GitPlugin {
             ChangeAction::Resolve(path) => self.open_resolver(path),
             ChangeAction::Accept(path, theirs) => self.accept(path, theirs),
             ChangeAction::Resolved(path) => self.mark_resolved(path),
+            ChangeAction::Move(paths) => self.open_move(paths),
+            ChangeAction::MoveTo(paths, list) => self.move_to_list(paths, &list),
+            ChangeAction::Shelve(changes, name) => self.open_shelve(changes, name),
+            ChangeAction::List(command) => self.list_command(command),
         }
     }
 
@@ -2049,6 +2142,11 @@ impl GitPlugin {
                                 if item(ui, Some("history"), tr!("git.file_history")) {
                                     *action = Some(LogAction::History(change.path.clone()));
                                 }
+                                if change.kind != Kind::Deleted
+                                    && item(ui, None, tr!("git.pick_selected_changes"))
+                                {
+                                    *action = Some(LogAction::PickChanges(change.clone()));
+                                }
                             });
                         }
                     });
@@ -2115,6 +2213,12 @@ impl GitPlugin {
                 if let Some(repo) = &self.repo {
                     let path = repo.abs(&path);
                     self.show_history(&path, host);
+                }
+            }
+            LogAction::Rebase(hash) => self.open_rebase(hash),
+            LogAction::PickChanges(change) => {
+                if let Some(hash) = self.log.selected.clone() {
+                    self.open_picker(hash, change);
                 }
             }
         }
@@ -2249,6 +2353,7 @@ impl GitPlugin {
         let mut cancel = false;
         let mut force = false;
         let mut remove_remote = None;
+        let mut fix_now: Option<Vec<ProblemFix>> = None;
         let modal = egui::Modal::new(Id::unique("git_dialog"))
             .frame(crate::ui::dialog_frame(ctx))
             .show(ctx, |ui| {
@@ -2298,6 +2403,92 @@ impl GitPlugin {
                                 });
                         }
                         (ok, cancel) = kit::dialog_buttons(ui, tr!("git.confirm"));
+                    }
+                    Dialog::Problems {
+                        problems,
+                        count,
+                        whole,
+                        fixes,
+                        found,
+                        fixed,
+                        ..
+                    } => {
+                        if found.is_none() {
+                            *found = fixes.take().map(|list| same_paths(list, problems));
+                            if found.is_none() {
+                                ui.ctx().request_repaint_after(Duration::from_millis(100));
+                            }
+                        }
+                        kit::dialog_title(ui, tr!("git.errors_before_commit"));
+                        ui.label(trf!("git.errors_in_files_commit_anyway", count = *count));
+                        if *fixed > 0 {
+                            secondary(ui, trf!("git.fixes_applied", count = *fixed));
+                        }
+                        let root = host.root().to_path_buf();
+                        let mut wanted: Vec<ProblemFix> = Vec::new();
+                        Frame::new()
+                            .stroke(stroke(1.0, t.border))
+                            .corner_radius(t.components.card.radius)
+                            .inner_margin(4)
+                            .show(ui, |ui| {
+                                egui::ScrollArea::vertical()
+                                    .max_height(260.0)
+                                    .show(ui, |ui| {
+                                        for problem in problems.iter() {
+                                            let fix = found.as_ref().and_then(|list| {
+                                                list.iter().find(|f| {
+                                                    f.path == problem.path
+                                                        && f.line == Some(problem.line)
+                                                })
+                                            });
+                                            ui.horizontal(|ui| {
+                                                let name = problem
+                                                    .path
+                                                    .strip_prefix(&root)
+                                                    .unwrap_or(&problem.path)
+                                                    .display()
+                                                    .to_string();
+                                                if let Some(fix) = fix
+                                                    && kit::button(ui, tr!("git.fix"))
+                                                        .on_hover_text(&fix.title)
+                                                        .clicked()
+                                                {
+                                                    wanted.push(fix.clone());
+                                                }
+                                                ui.label(format!(
+                                                    "{name}:{}  {}",
+                                                    problem.line + 1,
+                                                    problem.message.lines().next().unwrap_or("")
+                                                ));
+                                            });
+                                        }
+                                    });
+                            });
+                        ui.horizontal(|ui| {
+                            let all = found.clone().unwrap_or_default();
+                            let hint = if whole.is_empty() {
+                                tr!("git.no_fix_partial_files")
+                            } else {
+                                tr!("git.checks_whole_files")
+                            };
+                            let r = ui
+                                .add_enabled_ui(!all.is_empty(), |ui| {
+                                    kit::button(ui, tr!("git.fix_all"))
+                                })
+                                .inner
+                                .on_hover_text(hint)
+                                .on_disabled_hover_text(hint);
+                            if r.clicked() {
+                                wanted = all;
+                            }
+                            if found.is_none() && !whole.is_empty() {
+                                secondary(ui, tr!("git.looking_for_fixes"));
+                            }
+                        });
+                        if !wanted.is_empty() {
+                            fix_now = Some(wanted);
+                        }
+                        (ok, cancel) = kit::dialog_buttons(ui, tr!("git.commit_anyway"));
                     }
                     Dialog::NewBranch {
                         from,
@@ -2599,6 +2790,33 @@ impl GitPlugin {
                 }
             });
         cancel |= modal.should_close();
+        if let Some(wanted) = fix_now
+            && let Dialog::Problems {
+                problems,
+                count,
+                whole,
+                fixes,
+                found,
+                fixed,
+                ..
+            } = &mut dialog
+        {
+            let changed = host.apply_fixes(wanted.clone());
+            if changed > 0 {
+                *fixed += changed;
+                // The problems a fix was applied to are gone; the fixes are asked again, for
+                // the new text.
+                let before = problems.len();
+                problems.retain(|p| {
+                    !wanted
+                        .iter()
+                        .any(|f| f.path == p.path && f.line == Some(p.line))
+                });
+                *count = count.saturating_sub(before - problems.len());
+                *found = None;
+                *fixes = host.problem_fixes(whole);
+            }
+        }
         if let Some(remote) = remove_remote {
             self.git(tr!("git.removing_remote"), &["remote", "remove", &remote]);
         }
@@ -2610,7 +2828,7 @@ impl GitPlugin {
             return;
         }
         match dialog {
-            Dialog::Confirm { pending, .. } => {
+            Dialog::Confirm { pending, .. } | Dialog::Problems { pending, .. } => {
                 self.spawn_task(pending.label, pending.after, pending.task)
             }
             Dialog::NewBranch {
@@ -2715,6 +2933,7 @@ fn paint_arrow_right(ui: &mut Ui) {
 fn change_menu(ui: &mut Ui, change: &Change) -> Option<ChangeAction> {
     let path = change.path.clone();
     let mut action = None;
+    let mut moved = false;
     let mut entry = |ui: &mut Ui, icon: Option<&str>, label: &str, a: ChangeAction| {
         if item(ui, icon, label) {
             action = Some(a);
@@ -2794,11 +3013,22 @@ fn change_menu(ui: &mut Ui, change: &Change) -> Option<ChangeAction> {
                 tr!("git.rollback"),
                 ChangeAction::Rollback(vec![change.clone()]),
             );
+            menu_separator(ui);
+            moved = super::changelists::move_item(ui);
+            entry(
+                ui,
+                Some("shelve"),
+                tr!("git.shelve_changes"),
+                ChangeAction::Shelve(vec![change.clone()], String::new()),
+            );
         }
     }
     menu_separator(ui);
     if item(ui, Some("copy"), tr!("git.copy_path")) {
-        ui.ctx().copy_text(path);
+        ui.ctx().copy_text(path.clone());
+    }
+    if moved {
+        action = Some(ChangeAction::Move(vec![path]));
     }
     action
 }
@@ -2878,6 +3108,14 @@ fn commit_menu(
         tr!("git.reset_current_branch_here"),
         LogAction::Reset(hash.clone(), commit.subject.clone()),
     );
+    if current.is_some() {
+        entry(
+            ui,
+            None,
+            tr!("git.rebase_from_here"),
+            LogAction::Rebase(hash.clone()),
+        );
+    }
     if head == Some(hash.as_str()) && !commit.parents.is_empty() {
         entry(
             ui,
@@ -3036,4 +3274,21 @@ fn conflict_block(ui: &mut Ui, t: &Theme, number: usize, c: &mut conflict::Confl
             });
         });
     ui.add_space(8.0);
+}
+
+/// The fixes with the paths of the problems they are for: the language service names the files
+/// by their canonical path, the analysis sometimes not.
+fn same_paths(mut fixes: Vec<ProblemFix>, problems: &[Problem]) -> Vec<ProblemFix> {
+    let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let known: Vec<(PathBuf, PathBuf)> = problems
+        .iter()
+        .map(|p| (canonical(&p.path), p.path.clone()))
+        .collect();
+    for fix in &mut fixes {
+        let mine = canonical(&fix.path);
+        if let Some((_, path)) = known.iter().find(|(c, _)| *c == mine) {
+            fix.path = path.clone();
+        }
+    }
+    fixes
 }

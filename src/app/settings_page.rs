@@ -3,6 +3,7 @@
 //! of the settings: nothing changes before Apply or OK, and Cancel forgets the draft.
 
 use super::{Ide, SHORTCUTS, Settings};
+use crate::keymap::{self, Combo};
 use crate::ui::{self, Theme};
 use eframe::egui::{self, Align, FontId, Layout, Rect, RichText, Sense, UiBuilder, pos2, vec2};
 use std::collections::BTreeSet;
@@ -21,6 +22,7 @@ pub(super) enum Page {
     Editor,
     EditorGeneral,
     LiveTemplates,
+    Todo,
     Fonts,
     Plugins,
     Languages,
@@ -28,12 +30,14 @@ pub(super) enum Page {
     Rust,
     Build,
     RunTools,
+    Tools,
+    AiAssistant,
     Sync,
 }
 
 impl Page {
     /// The tree, in the order it is shown: each page and the group it belongs to.
-    pub(super) const TREE: [(Page, Option<Page>); 15] = [
+    pub(super) const TREE: [(Page, Option<Page>); 18] = [
         (Page::AppearanceBehavior, None),
         (Page::Appearance, Some(Page::AppearanceBehavior)),
         (Page::Fonts, Some(Page::AppearanceBehavior)),
@@ -42,12 +46,15 @@ impl Page {
         (Page::Editor, None),
         (Page::EditorGeneral, Some(Page::Editor)),
         (Page::LiveTemplates, Some(Page::Editor)),
+        (Page::Todo, Some(Page::Editor)),
         (Page::Plugins, None),
         (Page::Languages, None),
         (Page::JavaScript, Some(Page::Languages)),
         (Page::Rust, Some(Page::Languages)),
         (Page::Build, None),
         (Page::RunTools, Some(Page::Build)),
+        (Page::Tools, None),
+        (Page::AiAssistant, Some(Page::Tools)),
         (Page::Sync, None),
     ];
 
@@ -60,6 +67,7 @@ impl Page {
             Page::Editor => tr!("editor"),
             Page::EditorGeneral => tr!("general"),
             Page::LiveTemplates => tr!("live_templates"),
+            Page::Todo => tr!("todo.todo"),
             Page::Fonts => tr!("fonts"),
             Page::Plugins => tr!("plugins"),
             Page::Languages => tr!("languages_frameworks"),
@@ -67,6 +75,8 @@ impl Page {
             Page::Rust => tr!("rust"),
             Page::Build => tr!("build_execution_deployment"),
             Page::RunTools => tr!("run_tools"),
+            Page::Tools => tr!("ai.tools"),
+            Page::AiAssistant => tr!("ai.assistant"),
             Page::Sync => tr!("settings_sync"),
         }
     }
@@ -102,7 +112,9 @@ impl Page {
                 );
                 words
             }
-            Page::Keymap => SHORTCUTS.iter().map(|(_, action)| action.get()).collect(),
+            Page::Keymap => (keymap::ACTIONS.iter().map(|action| action.label.get()))
+                .chain(SHORTCUTS.iter().map(|(_, action)| action.get()))
+                .collect(),
             Page::EditorGeneral => vec![
                 tr!("mouse_control"),
                 tr!("wheel"),
@@ -135,6 +147,19 @@ impl Page {
             ],
             Page::Rust => vec!["rust-analyzer", "cargo", tr!("language_server")],
             Page::RunTools => vec!["cargo", "python", "java", "node", "tsx", "F5"],
+            Page::Todo => vec!["FIXME", tr!("todo.patterns")],
+            Page::AiAssistant => vec![
+                "AI",
+                "Anthropic",
+                "Claude",
+                "OpenAI",
+                "Gemini",
+                "Mistral",
+                "Ollama",
+                "OpenRouter",
+                tr!("ai.inline_completion"),
+                tr!("ai.api_key"),
+            ],
             Page::LiveTemplates => vec![
                 tr!("live_templates"),
                 tr!("postfix_templates"),
@@ -167,18 +192,26 @@ impl Page {
 pub(super) struct Draft {
     pub theme: crate::theme::Choice,
     pub font_size: f32,
+    /// The size of the code in presentation mode (View > Appearance).
+    pub presentation_font_size: f32,
     pub wheel_zoom_off: bool,
     pub inlay_hints_off: bool,
     pub sticky_lines_off: bool,
     pub breadcrumbs_off: bool,
     pub spellcheck_off: bool,
+    pub spellcheck_names_off: bool,
     pub commit_check_off: bool,
+    pub remote_schemas_off: bool,
     pub templates: Vec<crate::languages::templates::Template>,
+    pub todo_patterns: Vec<crate::features::todo::patterns::Pattern>,
     pub fonts: ui::Fonts,
     /// Identifier of the language of the interface.
     pub language: String,
     pub disabled_builtins: BTreeSet<String>,
     pub enabled_plugins: BTreeSet<String>,
+    pub keymap: keymap::Overrides,
+    /// The AI assistant, and the API keys typed and not applied yet.
+    pub ai: crate::features::ai::settings::Draft,
 }
 
 impl Draft {
@@ -186,34 +219,51 @@ impl Draft {
         Self {
             theme: settings.theme_choice(),
             font_size: settings.font_size,
+            presentation_font_size: match settings.presentation_font_size {
+                size if size >= 8.0 => size,
+                _ => super::appearance::PRESENTATION_FONT_SIZE,
+            },
             wheel_zoom_off: settings.wheel_zoom_off,
             inlay_hints_off: settings.inlay_hints_off,
             sticky_lines_off: settings.sticky_lines_off,
             breadcrumbs_off: settings.breadcrumbs_off,
             spellcheck_off: settings.spellcheck_off,
+            spellcheck_names_off: settings.spellcheck_names_off,
             commit_check_off: settings.commit_check_off,
+            remote_schemas_off: settings.remote_schemas_off,
             templates: crate::languages::templates::user().to_vec(),
+            todo_patterns: crate::features::todo::patterns::user().to_vec(),
             fonts: settings.fonts.clone(),
             language: crate::i18n::current().to_string(),
             disabled_builtins: settings.disabled_builtins.clone(),
             enabled_plugins: settings.enabled_plugins.clone(),
+            keymap: settings.keymap.clone(),
+            ai: crate::features::ai::settings::Draft::of(&settings.ai),
         }
     }
 
     /// Whether the options of a page differ from `other`.
     fn page_differs(&self, other: &Draft, page: Page) -> bool {
         match page {
-            Page::Appearance => self.theme != other.theme,
+            Page::Appearance => {
+                self.theme != other.theme
+                    || self.presentation_font_size != other.presentation_font_size
+            }
             Page::LanguageRegion => self.language != other.language,
+            Page::Keymap => self.keymap != other.keymap,
             Page::EditorGeneral => {
                 self.wheel_zoom_off != other.wheel_zoom_off
                     || self.inlay_hints_off != other.inlay_hints_off
                     || self.sticky_lines_off != other.sticky_lines_off
                     || self.breadcrumbs_off != other.breadcrumbs_off
                     || self.spellcheck_off != other.spellcheck_off
+                    || self.spellcheck_names_off != other.spellcheck_names_off
                     || self.commit_check_off != other.commit_check_off
+                    || self.remote_schemas_off != other.remote_schemas_off
             }
             Page::LiveTemplates => self.templates != other.templates,
+            Page::Todo => self.todo_patterns != other.todo_patterns,
+            Page::AiAssistant => self.ai != other.ai,
             Page::Fonts => self.font_size != other.font_size || self.fonts != other.fonts,
             Page::Plugins => {
                 self.disabled_builtins != other.disabled_builtins
@@ -226,17 +276,25 @@ impl Draft {
     /// Puts back the options of a page as they are in `other`.
     fn reset_page(&mut self, other: &Draft, page: Page) {
         match page {
-            Page::Appearance => self.theme = other.theme.clone(),
+            Page::Appearance => {
+                self.theme = other.theme.clone();
+                self.presentation_font_size = other.presentation_font_size;
+            }
             Page::LanguageRegion => self.language = other.language.clone(),
+            Page::Keymap => self.keymap = other.keymap.clone(),
             Page::EditorGeneral => {
                 self.wheel_zoom_off = other.wheel_zoom_off;
                 self.inlay_hints_off = other.inlay_hints_off;
                 self.sticky_lines_off = other.sticky_lines_off;
                 self.breadcrumbs_off = other.breadcrumbs_off;
                 self.spellcheck_off = other.spellcheck_off;
+                self.spellcheck_names_off = other.spellcheck_names_off;
                 self.commit_check_off = other.commit_check_off;
+                self.remote_schemas_off = other.remote_schemas_off;
             }
             Page::LiveTemplates => self.templates = other.templates.clone(),
+            Page::Todo => self.todo_patterns = other.todo_patterns.clone(),
+            Page::AiAssistant => self.ai = other.ai.clone(),
             Page::Fonts => {
                 self.font_size = other.font_size;
                 self.fonts = other.fonts.clone();
@@ -357,6 +415,13 @@ impl Ide {
 
     /// Makes the draft the settings.
     pub(super) fn apply_settings(&mut self, ctx: &egui::Context) {
+        // The keys typed go to the credential store, never to the settings.
+        if let Err(e) = crate::features::ai::settings::apply_keys(
+            &mut self.settings_draft.ai,
+            &self.settings_original.ai.settings,
+        ) {
+            self.status = trf!("error_detail", e = e);
+        }
         let draft = self.settings_draft.clone();
         let original = self.settings_original.clone();
         if draft.theme != original.theme
@@ -368,14 +433,26 @@ impl Ide {
             self.settings.fonts = draft.fonts.clone();
             self.apply_theme(ctx);
         }
+        self.settings.presentation_font_size = draft.presentation_font_size;
         self.settings.wheel_zoom_off = draft.wheel_zoom_off;
         self.settings.inlay_hints_off = draft.inlay_hints_off;
         self.settings.sticky_lines_off = draft.sticky_lines_off;
         self.settings.breadcrumbs_off = draft.breadcrumbs_off;
         self.settings.spellcheck_off = draft.spellcheck_off;
+        self.settings.spellcheck_names_off = draft.spellcheck_names_off;
         self.settings.commit_check_off = draft.commit_check_off;
+        self.settings.remote_schemas_off = draft.remote_schemas_off;
+        self.settings.keymap = draft.keymap.clone();
+        keymap::set(&draft.keymap);
+        self.settings.ai = draft.ai.settings.clone();
+        crate::features::ai::settings::publish(&self.settings.ai);
         if draft.templates != original.templates
             && let Err(e) = crate::languages::templates::save(&draft.templates)
+        {
+            self.status = trf!("error_detail", e = format!("{e:#}"));
+        }
+        if draft.todo_patterns != original.todo_patterns
+            && let Err(e) = crate::features::todo::patterns::save(&draft.todo_patterns)
         {
             self.status = trf!("error_detail", e = format!("{e:#}"));
         }
@@ -666,7 +743,55 @@ impl Ide {
             }
         });
         ui.add_space(12.0);
-        group(ui, t, tr!("sync_folder"));
+        group(ui, t, tr!("sync"));
+        #[derive(Clone, Copy, PartialEq)]
+        enum Mode {
+            Off,
+            Folder,
+            Gist,
+        }
+        let mode = if self.settings.gist_sync.on {
+            Mode::Gist
+        } else if self.settings.sync_folder.is_some() || self.gist.folder_chosen {
+            Mode::Folder
+        } else {
+            Mode::Off
+        };
+        let mut chosen = mode;
+        ui.horizontal(|ui| {
+            ui::radio_value(ui, &mut chosen, Mode::Off, tr!("sync_off"));
+            ui.add_space(12.0);
+            ui::radio_value(ui, &mut chosen, Mode::Folder, tr!("sync_folder"));
+            ui.add_space(12.0);
+            ui::radio_value(ui, &mut chosen, Mode::Gist, tr!("sync_gist"));
+        });
+        if chosen != mode {
+            self.gist.folder_chosen = chosen == Mode::Folder;
+            self.settings.gist_sync.on = chosen == Mode::Gist;
+            if chosen != Mode::Folder {
+                self.settings.sync_folder = None;
+            }
+            if chosen == Mode::Gist {
+                self.gist.account = None;
+                self.gist.message = None;
+            }
+            let _ = self.persist_settings();
+            if chosen == Mode::Gist {
+                // Back to a Gist already connected: what changed meanwhile goes one way or the
+                // other.
+                self.gist_sync_now(&ctx);
+            }
+        }
+        ui.add_space(4.0);
+        match chosen {
+            Mode::Off => note(ui, t, tr!("sync_off_hint")),
+            Mode::Folder => self.sync_folder_ui(ui, t, &ctx),
+            Mode::Gist => self.sync_gist_ui(ui, t, &ctx),
+        }
+    }
+
+    /// The sync folder: where it is, and choosing another.
+    fn sync_folder_ui(&mut self, ui: &mut egui::Ui, t: &Theme, ctx: &egui::Context) {
         let shown = self.settings.sync_folder.as_ref().map_or_else(
             || tr!("no_sync_folder").to_string(),
             |p| p.display().to_string(),
@@ -678,21 +803,159 @@ impl Ide {
             {
                 self.settings.sync_folder = Some(folder);
                 // What is in the folder wins when it is newer, else this machine writes it.
-                self.sync_in(&ctx);
+                self.sync_in(ctx);
                 self.sync_out();
                 let _ = self.persist_settings();
             }
             if self.settings.sync_folder.is_some() {
                 if ui::button(ui, tr!("sync_now")).clicked() {
-                    self.sync_in(&ctx);
+                    self.sync_in(ctx);
                     self.sync_out();
                 }
                 if ui::button(ui, tr!("stop_sync")).clicked() {
                     self.settings.sync_folder = None;
+                    self.gist.folder_chosen = false;
                     let _ = self.persist_settings();
                 }
             }
         });
+    }
+
+    /// The private Gist: the GitHub account of `gh`, the Gist, and what to do with it.
+    fn sync_gist_ui(&mut self, ui: &mut egui::Ui, t: &Theme, ctx: &egui::Context) {
+        use super::gist_sync::{self, Account};
+        note(ui, t, tr!("sync_gist_hint"));
+        ui.add_space(6.0);
+        if self.gist.account.is_none() && !self.gist.checking() && !self.gist.busy() {
+            self.gist_check_account(ctx);
+        }
+        let account = self.gist.account.clone();
+        let login = match &account {
+            None => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new(tr!("gist_checking")).color(t.text_secondary));
+                });
+                return;
+            }
+            Some(Account::NoCli) => {
+                ui.label(RichText::new(tr!("gist_no_gh")).color(t.error));
+                if ui.link(tr!("gist_check_again")).clicked() {
+                    self.gist_check_account(ctx);
+                }
+                return;
+            }
+            Some(Account::SignedOut(_)) => {
+                ui.label(RichText::new(tr!("gist_signed_out")).color(t.text_secondary));
+                ui.horizontal(|ui| {
+                    if ui::button(ui, tr!("gist_run_login")).clicked() {
+                        // `gh` asks its questions in a terminal of the IDE.
+                        self.show_settings = false;
+                        self.set_terminal(true);
+                        self.start_terminal(None);
+                        self.execute("gh auth login");
+                    }
+                    if ui.link(tr!("gist_check_again")).clicked() {
+                        self.gist.account = None;
+                        self.gist_check_account(ctx);
+                    }
+                });
+                return;
+            }
+            Some(Account::SignedIn(login)) => login.clone(),
+        };
+        ui.label(RichText::new(trf!("gist_signed_in_as", login = login)).color(t.text_secondary));
+        ui.add_space(4.0);
+        let busy = self.gist.busy();
+        match self.settings.gist_sync.id.clone() {
+            Some(id) => {
+                ui.horizontal(|ui| {
+                    ui.label(tr!("gist_label"));
+                    ui.hyperlink_to(&id, gist_sync::page(&id));
+                });
+                ui.horizontal(|ui| {
+                    ui.add_enabled_ui(!busy, |ui| {
+                        if ui::button(ui, tr!("sync_now")).clicked() {
+                            self.gist_sync_now(ctx);
+                        }
+                        if ui::button(ui, tr!("gist_push")).clicked() {
+                            self.gist_push(ctx, true, false);
+                        }
+                        if ui::button(ui, tr!("gist_pull")).clicked() {
+                            self.gist_pull(ctx);
+                        }
+                        if ui::button(ui, tr!("gist_disconnect")).clicked() {
+                            self.gist_disconnect();
+                        }
+                    });
+                    if busy {
+                        ui.spinner();
+                    }
+                });
+                note(ui, t, tr!("gist_disconnect_hint"));
+            }
+            None => {
+                if self.gist.candidates.is_none() && !busy {
+                    self.gist_find(ctx);
+                }
+                ui.horizontal(|ui| {
+                    ui.add_enabled_ui(!busy, |ui| {
+                        if ui::primary_button(ui, tr!("gist_create")).clicked() {
+                            self.gist_push(ctx, true, false);
+                        }
+                    });
+                    if busy {
+                        ui.spinner();
+                    }
+                });
+                let candidates = self.gist.candidates.clone().unwrap_or_default();
+                for candidate in candidates.iter().take(3) {
+                    ui.horizontal(|ui| {
+                        let when: String = candidate
+                            .updated_at
+                            .replace('T', " ")
+                            .chars()
+                            .take(16)
+                            .collect();
+                        ui.label(
+                            RichText::new(trf!("gist_found", when = when)).color(t.text_secondary),
+                        );
+                        ui.hyperlink_to(&candidate.id, gist_sync::page(&candidate.id));
+                        if ui
+                            .add_enabled_ui(!busy, |ui| ui::button(ui, tr!("gist_use_this")))
+                            .inner
+                            .clicked()
+                        {
+                            let id = candidate.id.clone();
+                            self.gist_use(ctx, &id);
+                        }
+                    });
+                }
+                ui.add_space(4.0);
+                ui.label(tr!("gist_use_existing"));
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.gist.paste)
+                            .hint_text(tr!("gist_paste_hint"))
+                            .desired_width(320.0),
+                    );
+                    let ready = !busy && !self.gist.paste.trim().is_empty();
+                    if ui
+                        .add_enabled_ui(ready, |ui| ui::button(ui, tr!("gist_use")))
+                        .inner
+                        .clicked()
+                    {
+                        let paste = self.gist.paste.clone();
+                        self.gist_use(ctx, &paste);
+                    }
+                });
+            }
+        }
+        if let Some((message, error)) = &self.gist.message {
+            ui.add_space(4.0);
+            let color = if *error { t.error } else { t.text_secondary };
+            ui.add(egui::Label::new(RichText::new(message).color(color)).wrap());
+        }
     }
 
     pub(super) fn settings_dialog(&mut self, ctx: &egui::Context) {
@@ -960,7 +1223,11 @@ impl Ide {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 match page {
-                    Page::AppearanceBehavior | Page::Editor | Page::Languages | Page::Build => {
+                    Page::AppearanceBehavior
+                    | Page::Editor
+                    | Page::Languages
+                    | Page::Build
+                    | Page::Tools => {
                         // A group lists its pages, as links.
                         for sub in page.children() {
                             if ui.link(sub.title()).clicked() {
@@ -1047,6 +1314,17 @@ impl Ide {
                             super::forget_project_look(ui.ctx(), &self.root);
                             self.report(result);
                         }
+                        group(ui, t, tr!("appearance.presentation_mode"));
+                        form_row(ui, tr!("appearance.presentation_font_size"), |ui| {
+                            ui.add(
+                                egui::DragValue::new(
+                                    &mut self.settings_draft.presentation_font_size,
+                                )
+                                .range(8.0..=72.0)
+                                .speed(0.2)
+                                .max_decimals(0),
+                            );
+                        });
                     }
                     Page::LanguageRegion => {
                         form_row(ui, tr!("language_label"), |ui| {
@@ -1082,7 +1360,9 @@ impl Ide {
                             (&mut draft.sticky_lines_off, tr!("show_sticky_lines")),
                             (&mut draft.breadcrumbs_off, tr!("show_breadcrumbs")),
                             (&mut draft.spellcheck_off, tr!("check_spelling")),
+                            (&mut draft.spellcheck_names_off, tr!("check_spelling_names")),
                             (&mut draft.commit_check_off, tr!("check_before_commit")),
+                            (&mut draft.remote_schemas_off, tr!("download_json_schemas")),
                         ] {
                             let mut on = !*off;
                             if ui::checkbox(ui, &mut on, label).changed() {
@@ -1092,7 +1372,14 @@ impl Ide {
                     }
                     Page::Fonts => self.fonts_page(ui, t),
                     Page::Sync => self.sync_page(ui, t),
+                    Page::AiAssistant => {
+                        crate::features::ai::settings::page::show(ui, &mut self.settings_draft.ai)
+                    }
                     Page::LiveTemplates => self.templates_page(ui, t),
+                    Page::Todo => crate::features::todo::patterns::settings_page(
+                        ui,
+                        &mut self.settings_draft.todo_patterns,
+                    ),
                     Page::JavaScript => self.language_server_page(
                         ui,
                         t,
@@ -1137,43 +1424,207 @@ impl Ide {
             });
     }
 
+    /// The keymap of the draft: per action its shortcuts, which a right click adds, removes or
+    /// resets, as in IntelliJ. The shortcuts the keymap does not change are listed, dimmed.
     fn keymap_page(&mut self, ui: &mut egui::Ui, t: &Theme) {
-        let filter_id = ui.make_persistent_id("keymap_filter");
-        let mut filter: String = ui.data(|d| d.get_temp(filter_id)).unwrap_or_default();
+        let state_id = ui.make_persistent_id("keymap_state");
+        let mut state: KeymapState = ui.data(|d| d.get_temp(state_id)).unwrap_or_default();
+        let entries = keymap::entries(self.settings_draft.keymap.keymap());
+        let default_of = |id: &str| entries.iter().find(|e| e.id == id).map_or("", |e| e.keys);
+        // Waiting for a combination: every key goes here, none to the fields or the IDE.
+        if let Some(id) = state.capture.clone() {
+            keymap::capture(ui.ctx());
+            if let Some(combo) = take_combo(ui.ctx()) {
+                state.capture = None;
+                if let Some(combo) = combo {
+                    let draft = &mut self.settings_draft.keymap;
+                    let others: Vec<String> = keymap::conflicts(&entries, draft, &id, combo)
+                        .into_iter()
+                        .map(|e| e.id.clone())
+                        .collect();
+                    if others.is_empty() {
+                        draft.add(&id, default_of(&id), combo);
+                    } else {
+                        state.conflict = Some((id, combo, others));
+                    }
+                }
+            }
+            ui.ctx().request_repaint();
+        }
+        let draft = &mut self.settings_draft.keymap;
+        let mut chosen = None;
         form_row(ui, tr!("keymap_label"), |ui| {
-            ui.add_enabled_ui(false, |ui| {
-                egui::ComboBox::from_id_salt("settings_keymap")
-                    .width(220.0)
-                    .selected_text(tr!("intellij_windows"))
-                    .show_ui(ui, |_| {});
-            });
+            let current = draft.keymap().to_string();
+            let name = keymap::KEYMAPS
+                .iter()
+                .find(|(id, _)| *id == current)
+                .map_or(tr!("intellij_windows"), |(_, name)| name.get());
+            egui::ComboBox::from_id_salt("settings_keymap")
+                .width(220.0)
+                .selected_text(name)
+                .show_ui(ui, |ui| {
+                    for (id, name) in keymap::KEYMAPS {
+                        if ui.selectable_label(current == id, name.get()).clicked() {
+                            chosen = Some(id);
+                        }
+                    }
+                });
+            ui.add_space(8.0);
+            let modified = !draft.bindings.is_empty();
+            if ui
+                .add_enabled_ui(modified, |ui| ui::button(ui, tr!("keymap.reset_all")))
+                .inner
+                .clicked()
+            {
+                draft.reset_all();
+                state.conflict = None;
+            }
         });
+        // Another keymap: its own changes come back, its defaults are listed from the next
+        // frame.
+        if let Some(id) = chosen {
+            draft.choose(id);
+            state.conflict = None;
+            state.capture = None;
+            ui.ctx().request_repaint();
+        }
+        note(ui, t, tr!("keymap.hint"));
+        // Outside macOS, its Ctrl is Meta, a key the window is not told of.
+        if draft.keymap() == keymap::INTELLIJ_MACOS && !cfg!(target_os = "macos") {
+            note(ui, t, tr!("keymap.meta_note"));
+        }
         ui.add_space(6.0);
-        ui::search_field(ui, &mut filter, tr!("search_actions"), 320.0);
-        ui.data_mut(|d| d.insert_temp(filter_id, filter.clone()));
+        ui::search_field(ui, &mut state.filter, tr!("search_actions"), 320.0);
         ui.add_space(8.0);
-        let wanted = filter.trim().to_lowercase();
-        // The IDE's actions, then those the plugins add with a shortcut.
-        let mut rows: Vec<(String, String)> = SHORTCUTS
+        // A combination another action has: take it from it, give it to both, or leave it.
+        if let Some((id, combo, others)) = state.conflict.clone() {
+            let names: Vec<&str> = others
+                .iter()
+                .filter_map(|o| entries.iter().find(|e| e.id == *o))
+                .map(|e| e.label.as_str())
+                .collect();
+            egui::Frame::new()
+                .fill(t.hover)
+                .stroke(egui::Stroke::new(1.0_f32, t.warning))
+                .corner_radius(t.components.control.radius)
+                .inner_margin(8)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let text = trf!(
+                        "keymap.conflict",
+                        keys = combo.display(),
+                        actions = names.join(", ")
+                    );
+                    ui.add(egui::Label::new(RichText::new(text).color(t.text)).wrap());
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if ui::primary_button(ui, tr!("keymap.remove_other")).clicked() {
+                            for other in &others {
+                                draft.remove(other, default_of(other), combo);
+                            }
+                            draft.add(&id, default_of(&id), combo);
+                            state.conflict = None;
+                        }
+                        if ui::button(ui, tr!("keymap.keep_both")).clicked() {
+                            draft.add(&id, default_of(&id), combo);
+                            state.conflict = None;
+                        }
+                        if ui::button(ui, tr!("cancel")).clicked() {
+                            state.conflict = None;
+                        }
+                    });
+                });
+            ui.add_space(8.0);
+        }
+        let wanted = state.filter.trim().to_lowercase();
+        let shown = |action: &str, keys: &[String]| {
+            wanted.is_empty()
+                || action.to_lowercase().contains(&wanted)
+                || keys.iter().any(|k| k.to_lowercase().contains(&wanted))
+        };
+        let mut change = None;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for entry in &entries {
+            let combos = draft.effective(&entry.id, entry.keys);
+            // Found by its shortcut as shown, and as written in English.
+            let mut texts: Vec<String> = combos.iter().map(|c| c.display()).collect();
+            let english: Vec<String> = combos.iter().map(Combo::to_string).collect();
+            if !shown(&entry.label, &[texts.clone(), english].concat()) {
+                continue;
+            }
+            let waiting = state.capture.as_deref() == Some(entry.id.as_str());
+            if waiting {
+                texts = vec![tr!("keymap.press_keys").to_string()];
+            }
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), TREE_ROW), Sense::click());
+            ui::paint_row(ui, rect, waiting, response.hovered());
+            // A changed action is in the link color, as IntelliJ marks it.
+            let color = if draft.is_modified(&entry.id) {
+                t.link
+            } else {
+                t.text
+            };
+            ui::paint_text(
+                ui,
+                rect,
+                rect.left() + 10.0,
+                &entry.label,
+                color,
+                FontId::proportional(13.0),
+            );
+            paint_keys(ui, t, rect, &texts);
+            if response.double_clicked() {
+                change = Some(KeymapChange::Capture(entry.id.clone()));
+            }
+            response.context_menu(|ui| {
+                ui::menu_begin(ui);
+                if ui::menu_item(ui, Some("add"), tr!("keymap.add_shortcut"), None, false).clicked()
+                {
+                    change = Some(KeymapChange::Capture(entry.id.clone()));
+                }
+                for combo in &combos {
+                    let label = trf!("keymap.remove_shortcut", keys = combo.display());
+                    if ui::menu_item(ui, None, &label, None, false).clicked() {
+                        change = Some(KeymapChange::Remove(entry.id.clone(), *combo));
+                    }
+                }
+                if draft.is_modified(&entry.id)
+                    && ui::menu_item(ui, None, tr!("keymap.reset_shortcuts"), None, false).clicked()
+                {
+                    change = Some(KeymapChange::Reset(entry.id.clone()));
+                }
+            });
+        }
+        match change {
+            Some(KeymapChange::Capture(id)) => {
+                state.capture = Some(id);
+                state.conflict = None;
+            }
+            Some(KeymapChange::Remove(id, combo)) => draft.remove(&id, default_of(&id), combo),
+            Some(KeymapChange::Reset(id)) => draft.reset(&id),
+            None => {}
+        }
+        // What the keymap does not change: the editor's own keys, and the shortcuts of the
+        // commands of plugins that have no action in it.
+        let mut fixed: Vec<(String, String)> = SHORTCUTS
             .iter()
-            .map(|(key, action)| (action.get().to_string(), key.get().to_string()))
+            .map(|(keys, action)| (action.get().to_string(), keys.get().to_string()))
             .collect();
         for plugin in &self.builtins {
             for command in plugin.commands() {
-                if let Some((label, keys)) = command.label.split_once("  ")
-                    && !rows.iter().any(|(_, k)| k == keys.trim())
+                if keymap::command_action(plugin.id(), command.id).is_none()
+                    && let Some((label, keys)) = command.label.split_once("  ")
+                    && !fixed.iter().any(|(_, k)| k == keys.trim())
                 {
-                    rows.push((label.to_string(), keys.trim().to_string()));
+                    fixed.push((label.to_string(), keys.trim().to_string()));
                 }
             }
         }
-        rows.retain(|(action, keys)| {
-            wanted.is_empty()
-                || action.to_lowercase().contains(&wanted)
-                || keys.to_lowercase().contains(&wanted)
-        });
-        ui.spacing_mut().item_spacing.y = 0.0;
-        for (action, keys) in rows {
+        for (action, keys) in fixed {
+            if !shown(&action, std::slice::from_ref(&keys)) {
+                continue;
+            }
             let (rect, response) =
                 ui.allocate_exact_size(vec2(ui.available_width(), TREE_ROW), Sense::hover());
             ui::paint_row(ui, rect, false, response.hovered());
@@ -1182,30 +1633,13 @@ impl Ide {
                 rect,
                 rect.left() + 10.0,
                 &action,
-                t.text,
+                t.text_secondary,
                 FontId::proportional(13.0),
             );
-            // The shortcut, right-aligned, as a key.
-            let galley =
-                ui.painter()
-                    .layout_no_wrap(keys, FontId::proportional(11.5), t.text_secondary);
-            let key = Rect::from_min_size(
-                pos2(
-                    rect.right() - galley.size().x - 22.0,
-                    rect.center().y - galley.size().y / 2.0 - 3.0,
-                ),
-                galley.size() + vec2(12.0, 6.0),
-            );
-            ui.painter().rect(
-                key,
-                t.components.control.radius,
-                t.hover,
-                egui::Stroke::new(1.0_f32, t.border),
-                egui::StrokeKind::Inside,
-            );
-            ui.painter()
-                .galley(key.min + vec2(6.0, 3.0), galley, t.text_secondary);
+            paint_keys(ui, t, rect, &[keys]);
+            response.on_hover_text(tr!("keymap.fixed"));
         }
+        ui.data_mut(|d| d.insert_temp(state_id, state));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1239,5 +1673,80 @@ impl Ide {
                 *builtin_command = Some((plugin, restart));
             }
         });
+    }
+}
+
+/// What Settings > Keymap is doing besides showing the actions.
+#[derive(Clone, Default)]
+struct KeymapState {
+    filter: String,
+    /// The action waiting for a combination of keys.
+    capture: Option<String>,
+    /// A combination other actions have: the action it goes to, and the others.
+    conflict: Option<(String, Combo, Vec<String>)>,
+}
+
+/// What a click on an action of the keymap asks.
+enum KeymapChange {
+    Capture(String),
+    Remove(String, Combo),
+    Reset(String),
+}
+
+/// Takes the keys pressed while Settings > Keymap waits for a combination: the first one with
+/// its modifiers, `Some(None)` for Escape, which cancels. The others, and the text typed, are
+/// dropped.
+fn take_combo(ctx: &egui::Context) -> Option<Option<Combo>> {
+    ctx.input_mut(|i| {
+        let mut taken = None;
+        i.events.retain(|event| match event {
+            egui::Event::Key {
+                key,
+                pressed,
+                modifiers,
+                ..
+            } => {
+                if *pressed && taken.is_none() {
+                    if *key == egui::Key::Escape && modifiers.is_none() {
+                        taken = Some(None);
+                    } else if let Some(combo) = Combo::of(*key, *modifiers) {
+                        taken = Some(Some(combo));
+                    }
+                }
+                false
+            }
+            egui::Event::Text(_) | egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => {
+                false
+            }
+            _ => true,
+        });
+        taken
+    })
+}
+
+/// The shortcuts of a row of the keymap, right-aligned, each as a key.
+fn paint_keys(ui: &egui::Ui, t: &Theme, rect: Rect, keys: &[String]) {
+    let mut right = rect.right() - 10.0;
+    for keys in keys.iter().rev() {
+        let galley =
+            ui.painter()
+                .layout_no_wrap(keys.clone(), FontId::proportional(11.5), t.text_secondary);
+        let key = Rect::from_min_size(
+            pos2(
+                right - galley.size().x - 12.0,
+                rect.center().y - galley.size().y / 2.0 - 3.0,
+            ),
+            galley.size() + vec2(12.0, 6.0),
+        );
+        ui.painter().rect(
+            key,
+            t.components.control.radius,
+            t.hover,
+            egui::Stroke::new(1.0_f32, t.border),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter()
+            .galley(key.min + vec2(6.0, 3.0), galley, t.text_secondary);
+        right = key.left() - 6.0;
     }
 }

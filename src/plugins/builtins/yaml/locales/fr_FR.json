@@ -1,6 +1,13 @@
 {
+  "yaml.automatic_schema": "Automatique (selon le nom du fichier)",
+  "yaml.catalog_loading": "Le catalogue de SchemaStore est en cours de téléchargement…",
+  "yaml.choose_schema": "Choisir le schéma JSON de ce fichier",
   "yaml.convert_to_json": "Convertir en JSON",
   "yaml.format_changes_data": "Non reformaté : la nouvelle mise en page changerait les données du fichier",
   "yaml.json_exists": "{file} existe déjà",
+  "yaml.no_schema": "Aucun schéma JSON",
+  "yaml.remote_schemas_off": "Les schémas de SchemaStore sont désactivés dans les paramètres",
+  "yaml.schema": "Schéma : {name}",
+  "yaml.search_schemas": "Rechercher un schéma",
   "yaml.unknown_alias": "Un alias (*nom) renvoie à une ancre qui n'existe pas"
 }

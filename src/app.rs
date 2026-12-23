@@ -27,26 +27,34 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod appearance;
 mod bookmarks;
+mod commit_checks;
 mod disk_watch;
 mod file_index;
 mod folder_details;
 mod fonts_page;
+mod gist_sync;
 mod groups;
-mod history;
+pub(crate) mod history;
 mod inspect;
 mod navigation;
+mod open_documents;
 mod plugins_page;
 mod portable;
+mod project_structure;
 mod projects_page;
 mod reformat;
 mod run_configs;
+mod run_console;
+mod server_edits;
 mod settings_page;
 mod split;
 mod stripe;
 mod symbols;
 mod terminal_windows;
 use crate::editor::FormatRequest;
+use crate::languages::lsp::members::Members;
 use settings_page::{Draft, Page, RunTool};
 
 const TITLE_HEIGHT: f32 = 40.0;
@@ -72,7 +80,7 @@ static TERMINAL_TOOL: ToolWindow = ToolWindow {
     title: Text("terminal"),
     icon: "terminal",
     dock: Dock::Bottom,
-    shortcut: "Ctrl+`",
+    shortcut: "Alt+F12, Ctrl+`",
 };
 static NOTIFICATIONS_TOOL: ToolWindow = ToolWindow {
     id: "notifications",
@@ -82,105 +90,70 @@ static NOTIFICATIONS_TOOL: ToolWindow = ToolWindow {
     shortcut: "",
 };
 
-/// Actions of Search Everywhere and of the main menu: (label, shortcut, icon).
-const ACTIONS: [(Text, &str, &str); 21] = [
+/// Actions of Search Everywhere and of the main menu: (label, action of the keymap, icon).
+const ACTIONS: [(Text, &str, &str); 23] = [
     (Text("open_project_dialog"), "", "project"),
-    (Text("open_file_dialog"), "Ctrl+O", "openNewTab"),
-    (Text("save_all"), "Ctrl+S", "save"),
-    (Text("terminal"), "Alt+F12", "terminal"),
-    (Text("settings_dialog"), "Ctrl+Alt+S", "settings"),
+    (Text("open_file_dialog"), "file.open", "openNewTab"),
+    (Text("save_all"), "file.save", "save"),
+    (Text("terminal"), "window.terminal", "terminal"),
+    (Text("settings_dialog"), "file.settings", "settings"),
     (Text("plugins_dialog"), "", "settings"),
-    (Text("run_current_file"), "Shift+F10", "run"),
+    (Text("run_current_file"), "run.run", "run"),
     (Text("refresh_project"), "", "refresh"),
     (Text("open_project_new_window"), "", "openNewTab"),
     (Text("new_file_project"), "", "add"),
     (Text("notifications"), "", "notifications"),
-    (Text("reformat_code"), "Ctrl+Alt+L", "edit"),
-    (Text("optimize_imports"), "Ctrl+Alt+O", "edit"),
+    (Text("reformat_code"), "code.reformat", "edit"),
+    (Text("optimize_imports"), "code.optimize_imports", "edit"),
     (Text("projects.all"), "", "project"),
-    (Text("toggle_bookmark"), "F11", "add"),
-    (Text("show_bookmarks"), "Shift+F11", "project"),
+    (Text("toggle_bookmark"), "bookmarks.toggle", "add"),
+    (Text("show_bookmarks"), "bookmarks.show", "project"),
     (Text("show_history"), "", "refresh"),
     (Text("split_right"), "", "sideBySide"),
     (Text("split_down"), "", "unified"),
     (Text("close_split"), "", "editorOnly"),
     (Text("inspect_code"), "", "problems"),
+    (Text("override_methods"), "code.override_methods", "edit"),
+    (Text("implement_methods"), "code.implement_methods", "edit"),
 ];
 
-const SHORTCUTS: [(Text, Text); 64] = [
-    (Text("ctrl_o"), Text("open_file")),
-    (Text("ctrl_n"), Text("go_symbol")),
-    (Text("alt_insert"), Text("new_file")),
-    (Text("ctrl_s"), Text("save")),
-    (Text("ctrl_shift_s"), Text("save_as")),
-    (Text("ctrl_f4"), Text("close_tab")),
-    (Text("ctrl_w_ctrl_shift_w"), Text("extend_shrink_selection")),
-    (Text("ctrl_shift_j"), Text("join_lines")),
-    (Text("f2_shift_f2"), Text("next_previous_problem")),
-    (Text("ctrl_shift_u"), Text("toggle_case")),
-    (Text("alt_shift_up_down"), Text("move_line")),
-    (Text("ctrl_f"), Text("find_file")),
+/// The actions of the debugger, in the Run menu and Find Action: (label, action of the keymap,
+/// command of the `debugging` plugin, which handles the keys itself).
+const DEBUG_ACTIONS: [(Text, &str, &str); 6] = [
+    (Text("debug"), "debug.debug", "debug"),
+    (
+        Text("toggle_line_breakpoint"),
+        "debug.toggle_breakpoint",
+        "toggle_breakpoint",
+    ),
+    (Text("step_over"), "debug.step_over", "step_over"),
+    (Text("step_into"), "debug.step_into", "step_into"),
+    (Text("step_out"), "debug.step_out", "step_out"),
+    (Text("resume_program"), "debug.resume", "resume"),
+];
+
+/// The plugin of [`DEBUG_ACTIONS`].
+const DEBUGGER: &str = "debugging";
+
+/// Whether a command of a plugin is one of [`DEBUG_ACTIONS`], listed with the actions of the
+/// IDE already.
+fn debug_action(plugin: &str, command: &str) -> bool {
+    plugin == DEBUGGER && DEBUG_ACTIONS.iter().any(|(_, _, id)| *id == command)
+}
+
+/// The shortcuts the keymap does not change (moving the caret and selecting, the bookmark
+/// numbers, the switcher, double Shift): Settings > Keymap lists them, read-only. The commands
+/// of the editor are actions of the keymap. (keys, action)
+const SHORTCUTS: [(Text, Text); 9] = [
     (Text("double_shift_ctrl_p"), Text("search_everywhere")),
-    (Text("ctrl_shift_n"), Text("go_file")),
-    (Text("ctrl_alt_s"), Text("settings")),
-    (Text("alt_1"), Text("project_window")),
-    (Text("alt_f12_ctrl"), Text("terminal")),
-    (Text("shift_f10_f5"), Text("run_current_file")),
-    (Text("ctrl_f2"), Text("stop_run")),
-    (Text("ctrl_space"), Text("code_completion")),
-    (Text("shift_f6"), Text("rename")),
-    (Text("ctrl_alt_l"), Text("reformat_code")),
-    (Text("ctrl_alt_shift_l"), Text("reformat_file")),
-    (Text("ctrl_alt_o"), Text("optimize_imports")),
-    (
-        Text("ctrl_f_ctrl_r_f3"),
-        Text("find_replace_next_occurrence"),
-    ),
-    (Text("ctrl_shift_f"), Text("find_project")),
-    (Text("ctrl_click_ctrl_b"), Text("go_declaration_usages")),
-    (
-        Text("ctrl_shift_b_ctrl_alt"),
-        Text("type_declaration_implementations"),
-    ),
-    (Text("alt_f7"), Text("usages")),
-    (Text("ctrl_f12"), Text("file_structure")),
-    (Text("alt_enter"), Text("quick_actions_import")),
     (Text("ctrl_shift_m"), Text("matching_bracket_brace")),
-    (Text("ctrl_e"), Text("recent_files")),
-    (Text("ctrl_g"), Text("go_line")),
-    (Text("ctrl_ctrl"), Text("collapse_expand_code")),
-    (
-        Text("ctrl_shift_ctrl_shift"),
-        Text("collapse_all_expand_all"),
-    ),
-    (Text("ctrl_alt_left"), Text("back_previous_location")),
-    (Text("ctrl_alt_right"), Text("forward_next_location")),
-    (Text("ctrl_k"), Text("commit")),
-    (Text("ctrl_shift_k"), Text("push")),
-    (Text("ctrl_t"), Text("update_project")),
-    (Text("alt_0"), Text("commit_window")),
-    (Text("alt_9"), Text("git_window")),
-    (Text("alt_8"), Text("kubernetes_window")),
     (Text("f7_shift_f7"), Text("next_previous_difference")),
     (Text("esc"), Text("give_keyboard_back_ide_terminal")),
-    (Text("ctrl_shift_a"), Text("find_action")),
-    (Text("ctrl_shift_e"), Text("recent_locations")),
     (Text("ctrl_tab"), Text("switch_file")),
-    (Text("f11"), Text("toggle_bookmark")),
-    (Text("shift_f11"), Text("show_bookmarks")),
     (Text("ctrl_shift_1_9"), Text("numbered_bookmark")),
     (Text("ctrl_1_9"), Text("go_numbered_bookmark")),
-    (Text("alt_j"), Text("add_next_occurrence")),
-    (Text("ctrl_alt_shift_j"), Text("select_all_occurrences")),
     (Text("alt_shift_click"), Text("add_remove_caret")),
-    (Text("alt_shift_insert"), Text("column_selection")),
-    (Text("ctrl_shift_up_down"), Text("move_statement")),
-    (Text("ctrl_alt_t"), Text("surround_with")),
-    (Text("ctrl_p"), Text("parameter_info")),
-    (Text("ctrl_q"), Text("quick_documentation")),
-    (Text("ctrl_shift_i"), Text("quick_definition")),
-    (Text("ctrl_h_ctrl_alt"), Text("hierarchies")),
-    (Text("ctrl_alt_shift_t"), Text("refactor_this")),
+    (Text("ctrl_click"), Text("go_declaration_usages")),
 ];
 
 /// What to select once a document is open.
@@ -251,6 +224,8 @@ struct Settings {
     theme_light: Option<String>,
     theme_dark: Option<String>,
     font_size: f32,
+    /// The size of the code in presentation mode, in points; 0 for the default one.
+    presentation_font_size: f32,
     recent: Vec<PathBuf>,
     /// The external plugins that are on in the project (`<project>::<id>`), and the built-in
     /// plugins that are off in it. They are kept in the project (`.atelier/config.json`, see
@@ -267,12 +242,19 @@ struct Settings {
     sticky_lines_off: bool,
     breadcrumbs_off: bool,
     spellcheck_off: bool,
+    /// The names declared in the code are not spell checked.
+    spellcheck_names_off: bool,
+    /// No schema of SchemaStore is downloaded for the JSON and YAML files.
+    remote_schemas_off: bool,
     /// Files that an ignore file (`.gitignore`…) names are hidden from the project tree.
     hide_ignored: bool,
     /// No check of the code before a commit.
     commit_check_off: bool,
     /// A folder that carries the settings from a machine to another (OneDrive, Dropbox…).
     sync_folder: Option<PathBuf>,
+    /// The private Gist that carries the settings from a machine to another, and what this
+    /// machine knows of it.
+    gist_sync: gist_sync::State,
     /// The fonts of the interface and of the code.
     fonts: ui::Fonts,
     /// What the user answered when offered to connect an AI to the MCP server of a project,
@@ -287,6 +269,11 @@ struct Settings {
     window_maximized: bool,
     /// The buttons of the tool windows the user moved or hid (see `stripe`).
     stripes: stripe::Layout,
+    /// The shortcuts the user changed in Settings > Keymap.
+    keymap: crate::keymap::Overrides,
+    /// The AI assistant: its providers and the model of each use (Settings > Tools > AI
+    /// Assistant). Their API keys are in the credential store of the system, not here.
+    ai: crate::features::ai::settings::Settings,
 }
 
 impl Settings {
@@ -430,11 +417,34 @@ enum Pending {
     Quit,
 }
 
+/// What closes once the programs running in terminals may be stopped.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum TerminalClose {
+    /// The active pane of the Terminal panel.
+    Pane,
+    /// A tab of the Terminal panel.
+    Tab(usize),
+    /// The active pane of a terminal window, or the window.
+    WindowPane(egui::ViewportId),
+    Window(egui::ViewportId),
+    /// The IDE.
+    Quit,
+}
+
 struct Note {
     title: String,
     text: String,
     error: bool,
     at: Instant,
+    /// What its balloon offers to do.
+    action: Option<NoteAction>,
+}
+
+/// What a notification offers to do.
+#[derive(Clone, Debug)]
+enum NoteAction {
+    /// Puts back the settings kept before a bundle of the Gist was taken.
+    RestoreSettings(PathBuf),
 }
 
 impl Note {
@@ -457,6 +467,8 @@ enum Target {
     /// A 0-based line and column of the active document.
     Line(usize, usize),
     Action(usize),
+    /// An action of View > Appearance.
+    Appearance(appearance::Toggle),
     Builtin(&'static str, &'static str),
     /// An entry a plugin offers for the text typed, with that text.
     Query(&'static str, &'static str, String),
@@ -667,6 +679,8 @@ pub struct Ide {
     /// The Reformat File dialog, open with its choices, and the choices of the last time.
     reformat_dialog: Option<reformat::Choice>,
     reformat_choice: reformat::Choice,
+    /// The Project Structure dialog (Ctrl+Alt+Shift+S).
+    project_structure: Option<project_structure::Dialog>,
     plugin_filter: String,
     /// When the font size last changed with the wheel, to show it briefly.
     zoom_hint: Option<Instant>,
@@ -687,8 +701,10 @@ pub struct Ide {
     palette_mode: PaletteMode,
     /// The run configurations, and the project they were read for.
     run_configs: (PathBuf, run_configs::RunConfigs),
-    /// The terminal pane each configuration last ran in.
-    run_panes: std::collections::HashMap<String, u64>,
+    /// The last run of each configuration: its console and how it went.
+    run_panes: std::collections::HashMap<String, run_console::RunSession>,
+    /// What the plugins list in the Services window, gathered while it shows.
+    plugin_services: Vec<crate::features::services::Item>,
     run_dialog: Option<run_configs::Dialog>,
     symbol_index: symbols::Index,
     /// Files in the order they were last used, the most recent first.
@@ -726,9 +742,13 @@ pub struct Ide {
     comparison: Option<history::Comparison>,
     /// What Inspect Code found in the project files.
     inspection: Option<inspect::Inspection>,
+    /// The checks of a commit that change the code (Reformat, Optimize Imports, Cleanup) at work.
+    commit_checks: Option<crate::languages::Oneshot<Vec<commit_checks::Changed>>>,
     /// The lines to come back to, and the document and revision they were last matched to.
     bookmarks: Vec<bookmarks::Bookmark>,
     bookmark_rev: (usize, u64),
+    /// The description and number being given to a bookmark (Ctrl+F11).
+    bookmark_dialog: Option<bookmarks::Dialog>,
     palette_index: usize,
     /// Files of the project for Search Everywhere, listed in the background.
     file_index: file_index::Index,
@@ -762,9 +782,16 @@ pub struct Ide {
     notes: Vec<Note>,
     /// Notifications shown as balloons, by index in `notes`.
     balloons: Vec<usize>,
+    /// The settings synced through a private Gist.
+    gist: gist_sync::Gist,
     pending: Option<Pending>,
     /// Project waiting for the "this window / new window" choice.
     project_choice: Option<PathBuf>,
+    /// A terminal, or the IDE, waiting to be closed while programs still run in its shells,
+    /// and the names of these programs.
+    terminal_close: Option<(TerminalClose, Vec<String>)>,
+    /// The programs of the terminals were asked about before quitting.
+    quit_checked: bool,
     can_quit: bool,
     cursor: (usize, usize),
     /// Language intelligence (completion, problems, tooltips) for the open project.
@@ -803,6 +830,8 @@ pub struct Ide {
     /// Source editor scroll position (0 to 1), and its last change for the preview to follow.
     editor_scroll: f32,
     scroll_sync: Option<f32>,
+    /// Full screen, distraction-free, Zen and presentation modes (View > Appearance).
+    appearance: appearance::Appearance,
 }
 
 /// What survives a dev-mode reload. Unsaved text is kept, so a reload never loses work.
@@ -1014,6 +1043,13 @@ impl Ide {
 
     fn blank(root: PathBuf, settings: Settings, reload: Option<Arc<AtomicBool>>) -> Self {
         let builtins = builtin::all();
+        // The tool windows have an action of the keymap each.
+        crate::keymap::register_tools(
+            [&PROJECT_TOOL, &TERMINAL_TOOL, &NOTIFICATIONS_TOOL]
+                .into_iter()
+                .chain(builtins.iter().flat_map(|p| p.tool_windows())),
+        );
+        crate::keymap::set(&settings.keymap);
         let (plugins, plugin_errors) = plugins::load(&root);
         let draft = Draft::of(&settings);
         let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
@@ -1023,6 +1059,7 @@ impl Ide {
             problems: (0, 0),
             bookmarks: bookmarks::load(&crate::cli::data_dir(), &root),
             bookmark_rev: (usize::MAX, 0),
+            bookmark_dialog: None,
             nav_back: Vec::new(),
             nav_forward: Vec::new(),
             pending_nav: None,
@@ -1087,6 +1124,7 @@ impl Ide {
             settings_fresh: false,
             reformat_dialog: None,
             reformat_choice: Default::default(),
+            project_structure: None,
             plugin_filter: String::new(),
             zoom_hint: None,
             plugin_selected: None,
@@ -1100,6 +1138,7 @@ impl Ide {
             palette_mode: PaletteMode::Everywhere,
             run_configs: Default::default(),
             run_panes: std::collections::HashMap::new(),
+            plugin_services: Vec::new(),
             run_dialog: None,
             symbol_index: symbols::Index::default(),
             recent_files: Vec::new(),
@@ -1126,6 +1165,7 @@ impl Ide {
             main_bar: None,
             comparison: None,
             inspection: None,
+            commit_checks: None,
             new_name: String::new(),
             tree_dialog: None,
             jump_list: Vec::new(),
@@ -1146,8 +1186,11 @@ impl Ide {
             logged_status: tr!("ready").into(),
             notes: Vec::new(),
             balloons: Vec::new(),
+            gist: Default::default(),
             pending: None,
             project_choice: None,
+            terminal_close: None,
+            quit_checked: false,
             can_quit: false,
             cursor: (1, 1),
             reload,
@@ -1168,6 +1211,7 @@ impl Ide {
             last_shift: None,
             editor_scroll: 0.0,
             scroll_sync: None,
+            appearance: Default::default(),
         }
     }
 
@@ -1229,6 +1273,7 @@ impl Ide {
             crate::plugins::builtins::markdown::remote_svg::RemoteSvg::default(),
         ));
         ide.sync_in(&cc.egui_ctx);
+        ide.gist_start(&cc.egui_ctx);
         // `atelier <folder|file>`: a folder is the project, a file opens in the current one.
         if let Some(path) = target.clone().filter(|p| p.is_dir()) {
             ide.switch_project(path);
@@ -1444,6 +1489,7 @@ impl Ide {
             text,
             error,
             at: Instant::now(),
+            action: None,
         });
         if self.notes.len() > 200 {
             self.notes.remove(0);
@@ -1454,6 +1500,20 @@ impl Ide {
         }
         if balloon {
             self.balloons.push(self.notes.len() - 1);
+        }
+    }
+
+    /// A notification with a balloon that offers `action`.
+    fn push_note_action(&mut self, title: &str, text: String, action: NoteAction) {
+        self.push_note(title, text, false, true);
+        if let Some(note) = self.notes.last_mut() {
+            note.action = Some(action);
+        }
+    }
+
+    fn run_note_action(&mut self, action: NoteAction, ctx: &egui::Context) {
+        match action {
+            NoteAction::RestoreSettings(backup) => self.gist_undo(&backup, ctx),
         }
     }
 
@@ -1804,6 +1864,11 @@ impl Ide {
         true
     }
     fn request(&mut self, action: Pending) {
+        // Quitting stops the programs of the terminals: asked first, then the unsaved files.
+        if matches!(action, Pending::Quit) && !self.quit_checked {
+            self.close_terminals(TerminalClose::Quit);
+            return;
+        }
         let dirty = match action {
             Pending::Close(i) => self.documents.get(i).is_some_and(Document::dirty),
             _ => self.documents.iter().any(Document::dirty),
@@ -1872,8 +1937,12 @@ impl Ide {
             self.active_terminal = self.terminals.len() - 1;
         }
     }
-    /// Starts the active pane's shell again, in the same place.
+    /// Starts the active pane's shell again, in the same place; a run console runs its
+    /// configuration again.
     fn restart_terminal(&mut self) {
+        if self.rerun_active() {
+            return;
+        }
         let Some(shell) = self
             .terminals
             .get_mut(self.active_terminal)
@@ -2001,8 +2070,79 @@ impl Ide {
         }
     }
 
-    /// Closes the active pane, or the tab when it is the last one.
+    /// The process ids of the shells of a tab: all of them, or its active pane only.
+    fn shells(tab: &TerminalTab, active_only: bool) -> Vec<u32> {
+        (tab.root.leaves().iter())
+            .filter(|p| !active_only || p.id == tab.active)
+            .filter(|p| !p.term.exited)
+            .filter_map(|p| p.term.pid())
+            .collect()
+    }
+
+    /// Closes `what` now when nothing runs in its shells, or asks first.
+    fn close_terminals(&mut self, what: TerminalClose) {
+        let window = |id: egui::ViewportId| self.terminal_windows.iter().find(|w| w.id == id);
+        let shells = match what {
+            TerminalClose::Pane => (self.terminals.get(self.active_terminal))
+                .map(|tab| Self::shells(tab, tab.count() > 1))
+                .unwrap_or_default(),
+            TerminalClose::Tab(index) => (self.terminals.get(index))
+                .map(|tab| Self::shells(tab, false))
+                .unwrap_or_default(),
+            TerminalClose::WindowPane(id) => window(id)
+                .map(|w| Self::shells(&w.tab, w.tab.count() > 1))
+                .unwrap_or_default(),
+            TerminalClose::Window(id) => window(id)
+                .map(|w| Self::shells(&w.tab, false))
+                .unwrap_or_default(),
+            TerminalClose::Quit => (self.terminals.iter())
+                .chain(self.terminal_windows.iter().map(|w| &w.tab))
+                .flat_map(|tab| Self::shells(tab, false))
+                .collect(),
+        };
+        let mut running = crate::stats::running_under(&shells);
+        running.extend(self.runs_in(&shells));
+        if running.is_empty() {
+            self.close_terminals_now(what);
+        } else {
+            self.terminal_close = Some((what, running));
+        }
+    }
+
+    fn close_terminals_now(&mut self, what: TerminalClose) {
+        let window =
+            |ide: &Self, id: egui::ViewportId| ide.terminal_windows.iter().position(|w| w.id == id);
+        match what {
+            TerminalClose::Pane => self.close_pane_now(),
+            TerminalClose::Tab(index) => self.close_terminal_now(index),
+            TerminalClose::WindowPane(id) => {
+                if let Some(w) = window(self, id) {
+                    self.window_action_now(w, terminal_windows::WindowAction::ClosePane);
+                }
+            }
+            TerminalClose::Window(id) => {
+                if let Some(w) = window(self, id) {
+                    self.window_action_now(w, terminal_windows::WindowAction::Close);
+                }
+            }
+            TerminalClose::Quit => {
+                self.quit_checked = true;
+                self.request(Pending::Quit);
+            }
+        }
+    }
+
+    /// Closes the active pane, or the tab when it is the last one, once its programs may stop.
     fn close_pane(&mut self) {
+        self.close_terminals(TerminalClose::Pane);
+    }
+
+    /// Closes tab `index` of the Terminal panel, once its programs may stop.
+    fn close_terminal(&mut self, index: usize) {
+        self.close_terminals(TerminalClose::Tab(index));
+    }
+
+    fn close_pane_now(&mut self) {
         let index = self.active_terminal;
         match self.terminals.get_mut(index) {
             Some(tab) if tab.count() > 1 => {
@@ -2013,10 +2153,10 @@ impl Ide {
                     tab.active = first.id;
                 }
             }
-            _ => self.close_terminal(index),
+            _ => self.close_terminal_now(index),
         }
     }
-    fn close_terminal(&mut self, index: usize) {
+    fn close_terminal_now(&mut self, index: usize) {
         if index < self.terminals.len() {
             self.terminals.remove(index);
         }
@@ -2060,11 +2200,22 @@ impl Ide {
             let language = doc.language.clone();
             return self.run_in_wsl(&language, wsl);
         }
+        if matches!(doc.language.as_str(), "c" | "cpp") {
+            let path = path.clone();
+            return crate::languages::cpp::run_program(&path, self);
+        }
         let path = path.to_string_lossy().into_owned();
         let command = match doc.language.as_str() {
             "rs" => plugins::shell_command("cargo", &["run".into()]),
             "py" => plugins::shell_command("python", &["-u".into(), path]),
             "java" => plugins::shell_command("java", &[path]),
+            // The package of the file, all its files.
+            "go" => match std::path::Path::new(&path).parent() {
+                Some(dir) => {
+                    plugins::command_in(dir, &self.root, "go", &["run".into(), ".".into()])
+                }
+                None => plugins::shell_command("go", &["run".into(), path]),
+            },
             "js" => plugins::shell_command("node", &[path]),
             "ts" => plugins::shell_command("tsx", &[path]),
             "html" => {
@@ -2090,6 +2241,7 @@ impl Ide {
             "rs" => crate::wsl::shell_command("cargo", &["run".into()]),
             "py" => crate::wsl::shell_command("python3", &["-u".into(), path]),
             "java" => crate::wsl::shell_command("java", &[path]),
+            "go" => crate::wsl::shell_command("go", &["run".into(), path]),
             "js" => crate::wsl::shell_command("node", &[path]),
             "ts" => crate::wsl::shell_command("tsx", &[path]),
             "html" => format!(
@@ -2207,8 +2359,9 @@ impl Ide {
         self.apply_pending_nav();
     }
 
-    /// Applies the changes of a rename to the other files: the open documents change (and
-    /// stay to be saved), the others are written.
+    /// Applies the changes of a refactoring to the other files, computed from their open
+    /// documents' text: an open document changes as one step of its undo history (and stays to
+    /// be saved), a file that is not open is written.
     fn apply_file_edits(&mut self, files: Vec<(PathBuf, Vec<crate::languages::TextEdit>)>) {
         let apply = |text: &str, edits: &[crate::languages::TextEdit]| {
             let mut new = text.to_string();
@@ -2225,14 +2378,9 @@ impl Ide {
         };
         let mut changed = 0;
         for (path, edits) in files {
-            let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
-            if let Some(doc) = self
-                .documents
-                .iter_mut()
-                .find(|d| d.path.as_ref() == Some(&canonical))
-            {
-                let new = apply(&doc.text, &edits);
-                doc.view.replace_text(&mut doc.text, &new);
+            if let Some(index) = self.document_of(&path) {
+                let doc = &mut self.documents[index];
+                doc.view.apply_ranges(&mut doc.text, &edits);
                 changed += 1;
             } else if let Ok(text) = fs::read_to_string(&path)
                 && fs::write(&path, apply(&text, &edits)).is_ok()
@@ -2310,7 +2458,16 @@ impl Ide {
             17 => self.split_to(false),
             18 => self.split_to(true),
             19 => self.close_splits(),
-            _ => self.start_inspection(),
+            20 => self.start_inspection(),
+            21 => self.request_members(Members::Override),
+            _ => self.request_members(Members::Implement),
+        }
+    }
+
+    /// Override Methods (Ctrl+O) or Implement Methods (Ctrl+I) in the editor of the active tab.
+    fn request_members(&mut self, kind: Members) {
+        if let Some(doc) = self.documents.get_mut(self.active) {
+            doc.view.request_members(kind);
         }
     }
 
@@ -2322,70 +2479,108 @@ impl Ide {
         // The shortcuts of the plugins first: theirs hold more keys than the ones below, which
         // would take them (Ctrl+Shift+F, Find in Files, opened the search of the file as Ctrl+F).
         self.each_builtin(|plugin, ide| plugin.shortcuts(ctx, ide));
-        let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
-        // egui ignores extra Shift when matching logical shortcuts: most specific first.
-        if pressed(command | Modifiers::SHIFT, Key::S) {
+        // The keymap: the bindings of the user, else those of IntelliJ, modifiers exactly.
+        let action = |id| crate::keymap::pressed(ctx, id);
+        if action("file.save_as") {
             self.save_document(self.active, true);
         }
-        if pressed(command | Modifiers::ALT | Modifiers::SHIFT, Key::L) {
+        if action("code.reformat_file") {
             self.open_reformat_dialog();
         }
-        if pressed(command | Modifiers::ALT, Key::L) {
+        if action("file.project_structure") {
+            self.open_project_structure();
+        }
+        if action("code.reformat") {
             self.reformat_code();
         }
-        if pressed(command | Modifiers::ALT, Key::O) {
+        if action("code.optimize_imports") {
             self.reformat(FormatRequest {
                 imports_only: true,
                 ..Default::default()
             });
         }
-        if pressed(command | Modifiers::ALT, Key::S) {
+        if action("file.settings") {
             self.open_settings(self.settings_page);
         }
-        if pressed(command, Key::S) {
+        if action("file.save") {
             self.save_document(self.active, false);
         }
-        if pressed(command, Key::O) {
-            self.choose_file();
-        }
-        if pressed(command | Modifiers::ALT, Key::ArrowLeft) {
+        if action("navigate.back") {
             self.navigate_history(true);
         }
-        if pressed(command | Modifiers::ALT, Key::ArrowRight) {
+        if action("navigate.forward") {
             self.navigate_history(false);
         }
-        if pressed(command | Modifiers::SHIFT, Key::N) {
+        if action("navigate.file") {
             self.open_palette();
         }
-        if pressed(command, Key::N) {
+        if action("navigate.symbol") {
             self.open_palette_as(PaletteMode::Symbols);
         }
-        if pressed(Modifiers::ALT, Key::Insert) {
+        if action("file.new") {
             self.new_document();
         }
-        if pressed(command, Key::F4) && !self.documents.is_empty() {
+        if action("file.close_tab") && !self.documents.is_empty() {
             self.request(Pending::Close(self.active));
         }
-        if pressed(command, Key::F) {
+        if action("find.find") {
             let selected = self.selected_text();
             self.find.show(selected, false);
         }
-        if pressed(command, Key::R) {
+        if action("find.replace") {
             let selected = self.selected_text();
             self.find.show(selected, true);
         }
-        if pressed(Modifiers::SHIFT, Key::F3) {
+        if action("find.previous") {
             self.find_request = Some(crate::find::Action::Previous);
         }
-        if pressed(Modifiers::NONE, Key::F3) {
+        if action("find.next") {
             self.find_request = Some(crate::find::Action::Next);
         }
-        if pressed(Modifiers::SHIFT, Key::F11) {
+        if action("ai.inline.toggle") {
+            crate::features::ai::inline::toggle();
+        }
+        if action("bookmarks.show") {
             self.open_palette_as(PaletteMode::Bookmarks);
         }
-        if pressed(Modifiers::NONE, Key::F11) {
+        if action("bookmarks.toggle") {
             self.toggle_bookmark();
         }
+        if action("bookmarks.describe") {
+            self.describe_caret_bookmark();
+        }
+        if action("navigate.recent_locations") {
+            self.open_palette_as(PaletteMode::Locations);
+        }
+        if action("navigate.find_action") {
+            self.open_palette_as(PaletteMode::Actions);
+        }
+        if action("navigate.recent_files") {
+            self.open_palette_as(PaletteMode::Recent);
+        }
+        if action("navigate.line") && !self.documents.is_empty() {
+            self.open_palette_as(PaletteMode::Line);
+        }
+        if action("run.run") {
+            self.run_selected();
+        }
+        if action("run.stop") {
+            self.stop_run();
+        }
+        for (toggle, id, ..) in appearance::ACTIONS {
+            if action(id) {
+                self.toggle_appearance(ctx, toggle);
+            }
+        }
+        // The tool windows (Alt+1…), those of the plugins too.
+        for tool in self.all_tools() {
+            if crate::keymap::tool_pressed(ctx, tool) {
+                self.toggle_tool(tool);
+            }
+        }
+        // Fixed keys. egui ignores extra Shift when matching logical shortcuts: most specific
+        // first.
+        let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
         for (i, key) in [
             Key::Num1,
             Key::Num2,
@@ -2407,35 +2602,11 @@ impl Ide {
                 self.go_to_bookmark(number);
             }
         }
-        if pressed(command | Modifiers::SHIFT, Key::E) {
-            self.open_palette_as(PaletteMode::Locations);
-        }
-        if pressed(command | Modifiers::SHIFT, Key::A) {
-            self.open_palette_as(PaletteMode::Actions);
-        }
         if pressed(command | Modifiers::SHIFT, Key::Tab) {
             self.switch_key(false);
         }
         if pressed(command, Key::Tab) {
             self.switch_key(true);
-        }
-        if pressed(command, Key::E) {
-            self.open_palette_as(PaletteMode::Recent);
-        }
-        if pressed(command, Key::G) && !self.documents.is_empty() {
-            self.open_palette_as(PaletteMode::Line);
-        }
-        if pressed(command, Key::Backtick) || pressed(Modifiers::ALT, Key::F12) {
-            self.toggle_tool(&TERMINAL_TOOL);
-        }
-        if pressed(Modifiers::ALT, Key::Num1) {
-            self.toggle_tool(&PROJECT_TOOL);
-        }
-        if pressed(Modifiers::SHIFT, Key::F10) || pressed(Modifiers::NONE, Key::F5) {
-            self.run_selected();
-        }
-        if pressed(command, Key::F2) {
-            self.stop_run();
         }
         // Double Shift opens Search Everywhere.
         let (shift, other) = ctx.input(|i| {
@@ -2512,6 +2683,10 @@ impl Ide {
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         let ctx = &ui.ctx().clone();
+        if self.chrome_hidden() {
+            self.bare_title_bar(ui);
+            return;
+        }
         egui::Panel::top("toolbar")
             .exact_size(TITLE_HEIGHT)
             .frame(egui::Frame::new())
@@ -2545,7 +2720,8 @@ impl Ide {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         self.window_controls(ui, maximized);
                         ui.add_space(6.0);
-                        if ui::icon_button(ui, "settings", tr!("settings_ctrl_alt_s")).clicked() {
+                        let tip = crate::keymap::tip(tr!("settings"), "file.settings");
+                        if ui::icon_button(ui, "settings", &tip).clicked() {
                             self.open_settings(self.settings_page);
                         }
                         if ui::icon_button(ui, "search", tr!("search_everywhere_double_shift"))
@@ -2560,7 +2736,10 @@ impl Ide {
                         .ui(ui, |ui| {
                             for (index, (label, shortcut, _)) in ACTIONS.iter().enumerate() {
                                 if ui
-                                    .add(egui::Button::new(label.get()).shortcut_text(*shortcut))
+                                    .add(
+                                        egui::Button::new(label.get())
+                                            .shortcut_text(crate::keymap::shortcut(shortcut)),
+                                    )
                                     .clicked()
                                 {
                                     self.perform_action(index);
@@ -2568,20 +2747,53 @@ impl Ide {
                                 }
                             }
                         });
-                        ui.add_enabled_ui(false, |ui| {
-                            ui::icon_button(ui, "debug", tr!("debugger_not_available"));
-                        });
+                        let label = self.run_label();
+                        let tip = |text: String, id: &str| crate::keymap::tip(&text, id);
+                        let debug = tip(trf!("debug_label", label = label), "debug.debug");
+                        if ui::icon_button(ui, "debug", &debug).clicked() {
+                            self.run_builtin_command(DEBUGGER, "debug");
+                        }
                         if self.run_pane().is_some()
                             && ui::icon_button(ui, "stop", tr!("stop_run")).clicked()
                         {
                             self.stop_run();
                         }
-                        let label = self.run_label();
-                        if ui::icon_button(ui, "run", &trf!("run_label", label = label)).clicked() {
+                        let run = tip(trf!("run_label", label = label), "run.run");
+                        if ui::icon_button(ui, "run", &run).clicked() {
                             self.run_selected();
                         }
                         self.run_widget(ui);
                     });
+                });
+            });
+    }
+
+    /// The title bar of a mode of View > Appearance: nothing full screen; else only what moves
+    /// the window and its buttons, which it has no other way to show.
+    fn bare_title_bar(&mut self, ui: &mut egui::Ui) {
+        let ctx = &ui.ctx().clone();
+        if self.appearance.full_screen {
+            return;
+        }
+        egui::Panel::top("toolbar_bare")
+            .exact_size(TITLE_HEIGHT)
+            .frame(egui::Frame::new())
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                ui::over_backdrop(ui);
+                let bar = ui.interact(
+                    ui.max_rect(),
+                    egui::Id::unique("title_bar_bare"),
+                    Sense::click_and_drag(),
+                );
+                let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                if bar.double_clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                } else if bar.drag_started_by(egui::PointerButton::Primary) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.window_controls(ui, maximized);
                 });
             });
     }
@@ -2687,9 +2899,11 @@ impl Ide {
             ));
             ui.add(button).clicked()
         };
+        // The shortcut of an action, as the keymap has it.
+        let keys = crate::keymap::shortcut;
         let menu = ui.menu_button(tr!("file"), |ui| {
             ui.set_min_width(MENU_WIDTH);
-            if item(ui, "add", tr!("new_file"), "Alt+Insert") {
+            if item(ui, "add", tr!("new_file"), &keys("file.new")) {
                 self.new_document();
                 ui.close();
             }
@@ -2698,7 +2912,7 @@ impl Ide {
                 ui.close();
             }
             ui.separator();
-            if item(ui, "folder", tr!("open_file_dialog"), "Ctrl+O") {
+            if item(ui, "folder", tr!("open_file_dialog"), &keys("file.open")) {
                 self.choose_file();
                 ui.close();
             }
@@ -2726,11 +2940,11 @@ impl Ide {
                 }
             });
             ui.separator();
-            if item(ui, "save", tr!("save"), "Ctrl+S") {
+            if item(ui, "save", tr!("save"), &keys("file.save")) {
                 self.save_document(self.active, false);
                 ui.close();
             }
-            if item(ui, "", tr!("save_as_dialog"), "Ctrl+Shift+S") {
+            if item(ui, "", tr!("save_as_dialog"), &keys("file.save_as")) {
                 self.save_document(self.active, true);
                 ui.close();
             }
@@ -2738,9 +2952,48 @@ impl Ide {
                 self.save_all();
                 ui.close();
             }
+            ui.menu_button((menu_icon(ui, "refresh"), tr!("local_history")), |ui| {
+                ui.set_min_width(MENU_WIDTH);
+                if item(ui, "", tr!("show_history"), "") {
+                    self.open_palette_as(PaletteMode::History);
+                    ui.close();
+                }
+                let history = crate::features::local_history::ID;
+                for (label, action, command) in [
+                    (
+                        "local_history.project_history",
+                        "local_history.show_project",
+                        "project",
+                    ),
+                    (
+                        "local_history.put_label_short",
+                        "local_history.put_label",
+                        "put_label",
+                    ),
+                ] {
+                    if item(ui, "", crate::i18n::Text(label).get(), &keys(action)) {
+                        self.run_builtin_command(history, command);
+                        ui.close();
+                    }
+                }
+            });
             ui.separator();
-            if item(ui, "settings", tr!("settings_dialog"), "Ctrl+Alt+S") {
+            if item(
+                ui,
+                "settings",
+                tr!("settings_dialog"),
+                &keys("file.settings"),
+            ) {
                 self.open_settings(self.settings_page);
+                ui.close();
+            }
+            if item(
+                ui,
+                "structure",
+                tr!("project_structure_dialog"),
+                &keys("file.project_structure"),
+            ) {
+                self.open_project_structure();
                 ui.close();
             }
             ui.separator();
@@ -2752,7 +3005,7 @@ impl Ide {
         open_on_hover(ui, &menu.response);
         let menu = ui.menu_button(tr!("edit"), |ui| {
             ui.set_min_width(MENU_WIDTH);
-            if item(ui, "search", tr!("find_dialog"), "Ctrl+F") {
+            if item(ui, "search", tr!("find_dialog"), &keys("find.find")) {
                 let selected = self.selected_text();
                 self.find.show(selected, false);
                 ui.close();
@@ -2768,7 +3021,7 @@ impl Ide {
                 }
                 ui.close();
             }
-            if item(ui, "", tr!("replace_dialog"), "Ctrl+R") {
+            if item(ui, "", tr!("replace_dialog"), &keys("find.replace")) {
                 let selected = self.selected_text();
                 self.find.show(selected, true);
                 ui.close();
@@ -2789,11 +3042,8 @@ impl Ide {
                 .flat_map(|p| p.commands().into_iter().map(move |c| (p.id(), c)))
                 .collect();
             for (plugin, command) in core {
-                let (label, shortcut) = command
-                    .label
-                    .split_once("  ")
-                    .unwrap_or((&command.label, ""));
-                if item(ui, "", label, shortcut) {
+                let (label, shortcut) = crate::keymap::command_label(plugin, &command);
+                if item(ui, "", &label, &shortcut) {
                     self.run_builtin_command(plugin, command.id);
                     ui.close();
                 }
@@ -2802,25 +3052,63 @@ impl Ide {
         open_on_hover(ui, &menu.response);
         let menu = ui.menu_button(tr!("code"), |ui| {
             ui.set_min_width(MENU_WIDTH);
-            if item(ui, "", tr!("reformat_code"), "Ctrl+Alt+L") {
+            if item(ui, "", tr!("reformat_code"), &keys("code.reformat")) {
                 self.reformat_code();
                 ui.close();
             }
-            if item(ui, "", tr!("reformat_file"), tr!("ctrl_alt_shift_l")) {
+            if item(ui, "", tr!("reformat_file"), &keys("code.reformat_file")) {
                 self.open_reformat_dialog();
                 ui.close();
             }
-            if item(ui, "", tr!("optimize_imports"), "Ctrl+Alt+O") {
+            if item(
+                ui,
+                "",
+                tr!("optimize_imports"),
+                &keys("code.optimize_imports"),
+            ) {
                 self.reformat(FormatRequest {
                     imports_only: true,
                     ..Default::default()
                 });
                 ui.close();
             }
+            ui.separator();
+            if item(
+                ui,
+                "",
+                tr!("override_methods"),
+                &keys("code.override_methods"),
+            ) {
+                self.request_members(Members::Override);
+                ui.close();
+            }
+            if item(
+                ui,
+                "",
+                tr!("implement_methods"),
+                &keys("code.implement_methods"),
+            ) {
+                self.request_members(Members::Implement);
+                ui.close();
+            }
         });
         open_on_hover(ui, &menu.response);
         let menu = ui.menu_button(tr!("view"), |ui| {
             ui.set_min_width(MENU_WIDTH);
+            ui.menu_button((menu_icon(ui, "editorOnly"), tr!("appearance")), |ui| {
+                ui.set_min_width(MENU_WIDTH);
+                for (toggle, id, _, enter, exit) in appearance::ACTIONS {
+                    let label = if self.appearance_on(toggle) {
+                        exit
+                    } else {
+                        enter
+                    };
+                    if item(ui, "", label.get(), &keys(id)) {
+                        self.toggle_appearance(ui.ctx(), toggle);
+                        ui.close();
+                    }
+                }
+            });
             ui.menu_button((menu_icon(ui, "structure"), tr!("tool_windows")), |ui| {
                 ui.set_min_width(MENU_WIDTH);
                 for tool in self.all_tools() {
@@ -2828,7 +3116,7 @@ impl Ide {
                         ui,
                         tool.icon,
                         tool.title.get(),
-                        &crate::i18n::shortcut(tool.shortcut),
+                        &crate::keymap::tool_shortcut(tool),
                     ) {
                         self.open_tool(tool);
                         ui.close();
@@ -2881,10 +3169,39 @@ impl Ide {
         open_on_hover(ui, &menu.response);
         let menu = ui.menu_button(tr!("run"), |ui| {
             ui.set_min_width(MENU_WIDTH);
-            if item(ui, "run", tr!("run_current_file"), "Shift+F10") {
+            if item(ui, "run", tr!("run_current_file"), &keys("run.run")) {
                 self.run_file();
                 ui.close();
             }
+            if item(
+                ui,
+                "coverage",
+                tr!("run_with_coverage"),
+                &keys("run.with_coverage"),
+            ) {
+                self.run_builtin_command("coverage", "run");
+                ui.close();
+            }
+            if item(ui, "", tr!("run_all_tests_with_coverage"), "") {
+                self.run_builtin_command("testing", "all_coverage");
+                ui.close();
+            }
+            if item(ui, "profiler", tr!("profile_run"), &keys("run.profile")) {
+                self.run_builtin_command("profiler", "profile");
+                ui.close();
+            }
+            for (index, (label, shortcut, command)) in DEBUG_ACTIONS.iter().enumerate() {
+                // Debug goes with Run, then the breakpoint and the steps.
+                if index == 1 {
+                    ui.separator();
+                }
+                let icon = if index == 0 { "debug" } else { "" };
+                if item(ui, icon, label.get(), &keys(shortcut)) {
+                    self.run_builtin_command(DEBUGGER, command);
+                    ui.close();
+                }
+            }
+            ui.separator();
             self.external_commands_menu(ui);
         });
         open_on_hover(ui, &menu.response);
@@ -2908,12 +3225,9 @@ impl Ide {
                     ui.menu_button((menu_icon(ui, icon), *name), |ui| {
                         ui.set_min_width(MENU_WIDTH);
                         for command in commands {
-                            let label = command
-                                .label
-                                .split_once(" : ")
-                                .map_or(command.label.as_str(), |(_, l)| l);
-                            let (label, shortcut) = label.split_once("  ").unwrap_or((label, ""));
-                            if item(ui, "", label, shortcut) {
+                            let (label, shortcut) = crate::keymap::command_label(plugin, command);
+                            let label = label.split_once(" : ").map_or(label.as_str(), |(_, l)| l);
+                            if item(ui, "", label, &shortcut) {
                                 self.run_builtin_command(plugin, command.id);
                                 ui.close();
                             }
@@ -3156,7 +3470,12 @@ impl Ide {
     /// Run configuration widget: IntelliJ's "Current File".
     fn run_widget(&mut self, ui: &mut egui::Ui) {
         let label = self.run_label();
-        let response = ui::icon_text_button(ui, None, &label, true);
+        // How the last run of the selected configuration went.
+        let state = (self.run_configs.1.selected.clone()).and_then(|name| self.run_state(&name));
+        let response = ui::icon_text_button(ui, state.map(|s| s.static_icon()), &label, true);
+        if let Some(state) = state {
+            response.clone().on_hover_text(state.describe());
+        }
         egui::Popup::menu(&response)
             .id(egui::Id::unique("run_menu"))
             .show(|ui| {
@@ -3164,16 +3483,49 @@ impl Ide {
                 if ui
                     .add(
                         egui::Button::new(trf!("run_label", label = label))
-                            .shortcut_text("Shift+F10"),
+                            .shortcut_text(crate::keymap::shortcut("run.run")),
                     )
                     .clicked()
                 {
                     self.run_selected();
                     ui.close();
                 }
+                if ui
+                    .add(
+                        egui::Button::new(trf!("debug_label", label = label))
+                            .shortcut_text(crate::keymap::shortcut("debug.debug")),
+                    )
+                    .clicked()
+                {
+                    self.run_builtin_command(DEBUGGER, "debug");
+                    ui.close();
+                }
+                if ui
+                    .add(
+                        egui::Button::new(trf!("run_label_with_coverage", label = label))
+                            .shortcut_text(crate::keymap::shortcut("run.with_coverage")),
+                    )
+                    .clicked()
+                {
+                    self.run_builtin_command("coverage", "run");
+                    ui.close();
+                }
+                if ui
+                    .add(
+                        egui::Button::new(trf!("profile_label", label = label))
+                            .shortcut_text(crate::keymap::shortcut("run.profile")),
+                    )
+                    .clicked()
+                {
+                    self.run_builtin_command("profiler", "profile");
+                    ui.close();
+                }
                 if self.run_pane().is_some()
                     && ui
-                        .add(egui::Button::new(tr!("stop_run")).shortcut_text("Ctrl+F2"))
+                        .add(
+                            egui::Button::new(tr!("stop_run"))
+                                .shortcut_text(crate::keymap::shortcut("run.stop")),
+                        )
                         .clicked()
                 {
                     self.stop_run();
@@ -3498,6 +3850,13 @@ impl Ide {
         if self.tool_header(ui, tool.title.get(), |_, _| {}) {
             self.toggle_tool(tool);
         }
+        // What the plugins run, for the Services window: they are out of reach while it draws.
+        if tool.id == crate::features::services::TOOL_WINDOWS[0].id {
+            self.plugin_services = (self.builtins.iter())
+                .filter(|p| self.builtin_enabled(p.id()) && p.applies())
+                .flat_map(|p| p.services())
+                .collect();
+        }
         egui::Frame::new()
             .inner_margin(Margin {
                 left: 8,
@@ -3512,6 +3871,13 @@ impl Ide {
                     }
                 });
             });
+    }
+
+    /// The active document when it is text, for the Structure window.
+    fn outline_document(&self) -> Option<&project::Document> {
+        self.documents
+            .get(self.active)
+            .filter(|d| d.loading.is_none() && !d.binary && d.diff.is_none())
     }
 
     fn toggle_folder(&mut self, path: &Path) {
@@ -3650,7 +4016,7 @@ impl Ide {
                 ui,
                 Some("add"),
                 tr!("new_file_dialog"),
-                Some("Alt+Insert"),
+                Some(&crate::keymap::shortcut("file.new")),
                 false,
             )
             .clicked()
@@ -4675,7 +5041,23 @@ impl Ide {
             vcs.unwrap_or(if library { t.text_secondary } else { t.text })
         };
         let font = FontId::proportional(13.0);
-        let end = ui::paint_text(ui, rect, x, &name, color, font);
+        let mut end = ui::paint_text(ui, rect, x, &name, color, font);
+        // A word of a plugin after the name (the coverage of a file or a folder).
+        if let Some((label, color)) = self
+            .builtins
+            .iter()
+            .filter(|p| self.builtin_enabled(p.id()))
+            .find_map(|p| p.tree_label(path))
+        {
+            end = ui::paint_text(
+                ui,
+                rect,
+                end + 8.0,
+                &label,
+                color,
+                FontId::proportional(12.0),
+            );
+        }
         if let Some(mark) = &folder_mark {
             ui::paint_text(
                 ui,
@@ -4761,8 +5143,12 @@ impl Ide {
         let mut close = None;
         let mut close_pane = false;
         let mut detach: Option<usize> = None;
+        let mut rerun: Option<String> = None;
         let mut tab_rects: Vec<Rect> = Vec::new();
         for (index, tab) in self.terminals.iter().enumerate() {
+            // The console of a run configuration: its state before the name, Rerun after it.
+            let run = self.run_of_tab(tab);
+            let run_width = if run.is_some() { 42.0 } else { 0.0 };
             let galley = ui.painter().layout_no_wrap(
                 tab.name().to_string(),
                 FontId::proportional(12.5),
@@ -4780,7 +5166,7 @@ impl Ide {
                 )
                 .size()
                 .x;
-            let width = galley.size().x + 44.0 + usage_width + 8.0;
+            let width = galley.size().x + 44.0 + usage_width + 8.0 + run_width;
             if x + width > limit {
                 break;
             }
@@ -4796,11 +5182,42 @@ impl Ide {
                 self.drag = Some(Drag::Tab(index));
             }
             ui::paint_tab(ui, rect, active, response.hovered());
+            let name_x = rect.left() + 12.0 + if run.is_some() { 20.0 } else { 0.0 };
+            let name_end = name_x + galley.size().x;
             ui.painter().galley(
-                pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0),
+                pos2(name_x, rect.center().y - galley.size().y / 2.0),
                 galley,
                 t.text,
             );
+            if let Some((name, state)) = &run {
+                let icon = pos2(rect.left() + 19.0, rect.center().y);
+                run_console::paint_state(ui, icon, *state);
+                ui.interact(
+                    Rect::from_center_size(icon, vec2(16.0, 16.0)),
+                    egui::Id::unique(("terminal_run_state", index)),
+                    Sense::hover(),
+                )
+                .on_hover_text(state.describe());
+                let button = Rect::from_center_size(
+                    pos2(name_end + 13.0, rect.center().y),
+                    vec2(18.0, 18.0),
+                );
+                let clicked = ui.interact(
+                    button,
+                    egui::Id::unique(("terminal_rerun", index)),
+                    Sense::click(),
+                );
+                if clicked.hovered() {
+                    ui.painter()
+                        .rect_filled(button, t.components.control.radius, t.pressed);
+                }
+                ui::paint_icon(ui, "rerun", button.shrink(2.0));
+                let tip =
+                    crate::keymap::tip(&trf!("rerun_configuration", label = name), "run.rerun");
+                if clicked.on_hover_text(tip).clicked() {
+                    rerun = Some(name.clone());
+                }
+            }
             if let Some(text) = usage {
                 ui.painter().text(
                     pos2(rect.right() - 30.0, rect.center().y),
@@ -4875,6 +5292,9 @@ impl Ide {
         }
         if let Some(index) = select {
             self.active_terminal = index;
+        }
+        if let Some(name) = rerun {
+            self.rerun(&name);
         }
         if let Some(index) = close {
             self.close_terminal(index);
@@ -5194,9 +5614,11 @@ impl Ide {
     fn balloons(&mut self, ctx: &egui::Context) {
         let t = self.theme(ctx);
         self.balloons.retain(|&i| {
-            self.notes
-                .get(i)
-                .is_some_and(|n| n.error || n.at.elapsed() < Duration::from_secs(6))
+            self.notes.get(i).is_some_and(|n| {
+                // One that offers something stays long enough to be read.
+                let shown = if n.action.is_some() { 20 } else { 6 };
+                n.error || n.at.elapsed() < Duration::from_secs(shown)
+            })
         });
         if self.balloons.is_empty() {
             return;
@@ -5204,6 +5626,7 @@ impl Ide {
         ctx.request_repaint_after(Duration::from_millis(500));
         let mut close = None;
         let mut open_log = false;
+        let mut act = None;
         egui::Area::new(egui::Id::unique("balloons"))
             .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -(STATUS_HEIGHT + 12.0)))
             .order(egui::Order::Foreground)
@@ -5239,12 +5662,21 @@ impl Ide {
                             if note.error && ui.link(tr!("show_notifications")).clicked() {
                                 open_log = true;
                             }
+                            if note.action.is_some() && ui.link(tr!("undo")).clicked() {
+                                act = Some(index);
+                            }
                         });
                     ui.add_space(8.0);
                 }
             });
         if let Some(index) = close {
             self.balloons.retain(|&i| i != index);
+        }
+        if let Some(index) = act {
+            self.balloons.retain(|&i| i != index);
+            if let Some(action) = self.notes.get_mut(index).and_then(|n| n.action.take()) {
+                self.run_note_action(action, ctx);
+            }
         }
         if open_log {
             self.show_tool(&NOTIFICATIONS_TOOL);
@@ -5255,10 +5687,13 @@ impl Ide {
     // ---- Editor -------------------------------------------------------------------------
 
     fn editor(&mut self, ui: &mut egui::Ui) {
+        self.sync_open_documents();
         let ctx = &ui.ctx().clone();
         let gutter = self.gutter();
         let mut gutter_command = None;
         let mut run_line = None;
+        let mut break_line = None;
+        let mut describe_line = None;
         let mut reformat = false;
         let mut navigate: Option<(crate::languages::Location, Option<PathBuf>, usize)> = None;
         let mut file_edits: Vec<(PathBuf, Vec<crate::languages::TextEdit>)> = Vec::new();
@@ -5274,7 +5709,17 @@ impl Ide {
             .show(ui, |ui| {
                 // The other groups, and the place left for the main one.
                 let full = ui.available_rect_before_wrap();
-                let main = self.layout_ui(ui, full, None).unwrap_or(full);
+                let mut main = self.layout_ui(ui, full, None).unwrap_or(full);
+                // Distraction-free: the text in a column in the middle, as wide as the right
+                // margin, when the editor is not split.
+                if self.distraction_free() && main == full {
+                    let font = FontId::monospace(self.editor_font_size());
+                    let char_width = ui.fonts_mut(|f| f.glyph_width(&font, 'M'));
+                    let width = appearance::COLUMN_CHARS * char_width + 80.0;
+                    if width < main.width() {
+                        main = Rect::from_center_size(main.center(), vec2(width, main.height()));
+                    }
+                }
                 let ui = &mut ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(main)
@@ -5285,7 +5730,13 @@ impl Ide {
                     self.welcome(ui);
                     return;
                 }
-                self.tabs(ui);
+                let chrome_hidden = self.chrome_hidden();
+                if !chrome_hidden {
+                    self.tabs(ui);
+                }
+                // Distraction-free: no line numbers, gutter icons nor annotations.
+                let quiet = self.distraction_free();
+                let font_size = self.editor_font_size();
                 let uncolored = self.uncolored_languages();
                 let enabled_builtins: Vec<bool> = self
                     .builtins
@@ -5306,7 +5757,7 @@ impl Ide {
                 // A diff: the file before and after, in editors of their own.
                 if let Some(diff) = &mut doc.diff {
                     let highlight = !uncolored.contains(&diff.language());
-                    let font = FontId::monospace(self.settings.font_size);
+                    let font = FontId::monospace(font_size);
                     diff.show(ui, &t, font, highlight);
                     return;
                 }
@@ -5442,11 +5893,21 @@ impl Ide {
                             *acc -= steps * 0.1;
                             steps
                         });
-                        let size = (self.settings.font_size + total).clamp(8.0, 36.0);
-                        if size != self.settings.font_size {
-                            self.settings.font_size = size;
-                            self.zoom_hint = Some(Instant::now());
-                            ui::install(ui.ctx(), self.theme_now, size);
+                        if self.appearance.mode == appearance::Mode::Presentation {
+                            // Until the mode ends: Settings keeps its size.
+                            let size = &mut self.appearance.presentation_size;
+                            let new = (*size + total).clamp(8.0, 72.0);
+                            if new != *size {
+                                *size = new;
+                                self.zoom_hint = Some(Instant::now());
+                            }
+                        } else {
+                            let size = (self.settings.font_size + total).clamp(8.0, 36.0);
+                            if size != self.settings.font_size {
+                                self.settings.font_size = size;
+                                self.zoom_hint = Some(Instant::now());
+                                ui::install(ui.ctx(), self.theme_now, size);
+                            }
                         }
                     }
                 }
@@ -5460,7 +5921,14 @@ impl Ide {
                             egui::Id::unique("zoom_hint"),
                         ));
                         let galley = painter.layout_no_wrap(
-                            format!("{} px", self.settings.font_size),
+                            format!(
+                                "{} px",
+                                if self.appearance.mode == appearance::Mode::Presentation {
+                                    self.appearance.presentation_size
+                                } else {
+                                    self.settings.font_size
+                                }
+                            ),
                             ui::semibold(13.0),
                             t.text,
                         );
@@ -5482,8 +5950,11 @@ impl Ide {
                         ui.ctx().request_repaint_after(SHOW_FOR - at.elapsed());
                     }
                 }
-                let font = FontId::monospace(self.settings.font_size);
-                let annotations = gutter.annotations.as_deref();
+                // Again: Ctrl + wheel may have changed it just above.
+                let font = FontId::monospace(appearance::font_size(
+                    &self.appearance,
+                    self.settings.font_size,
+                ));
                 let assist = self.languages.assists(&doc.path, &doc.language).then(|| {
                     crate::editor::Assist {
                         service: &self.languages,
@@ -5508,10 +5979,13 @@ impl Ide {
                     highlight: !uncolored.contains(&doc.language.as_str()),
                     font,
                     theme: t,
-                    marks: &gutter.marks,
-                    run_marks: &gutter.runs,
-                    annotations,
-                    gutter_commands: &gutter.commands,
+                    marks: &[],
+                    run_marks: &[],
+                    breakpoints: &[],
+                    breakable: doc.path.is_some(),
+                    execution_line: None,
+                    annotations: None,
+                    gutter_commands: &[],
                     assist,
                     search: if self.find.open {
                         self.find.matches()
@@ -5522,19 +5996,26 @@ impl Ide {
                     inlay_hints: !self.settings.inlay_hints_off,
                     bookmarks: &bookmark_lines,
                     sticky_lines: !self.settings.sticky_lines_off,
-                    breadcrumbs: !self.settings.breadcrumbs_off,
+                    breadcrumbs: !self.settings.breadcrumbs_off && !chrome_hidden,
                     spellcheck: !self.settings.spellcheck_off,
                     line_colors: &[],
-                    line_numbers: true,
+                    coverage: &[],
+                    line_numbers: !quiet,
                 };
+                let options = gutter.apply(options, quiet);
                 let editor_id = egui::Id::unique(("source", doc.path.clone(), self.active));
+                doc.view.allow_inline_completion(doc.path.as_deref());
                 let output = doc.view.show(ui, editor_id, &mut doc.text, &options);
+                self.appearance.editor_escape |= doc.view.take_escape();
                 self.cursor = (output.line, output.column);
                 self.problems = (output.errors, output.warnings);
                 if let Some(target) = output.navigate {
                     navigate = Some((target, doc.path.clone(), doc.view.cursor));
                 }
                 file_edits = output.file_edits;
+                if let Some(name) = &output.refactoring {
+                    crate::features::local_history::label_before(&self.root, name);
+                }
                 if let Some(message) = output.message {
                     self.status = message;
                 }
@@ -5542,6 +6023,8 @@ impl Ide {
                     gutter_command = output.command;
                 }
                 run_line = output.run;
+                break_line = output.breakpoint;
+                describe_line = output.describe_bookmark;
                 reformat |= output.reformat;
                 {
                     use crate::find::Action;
@@ -5611,10 +6094,18 @@ impl Ide {
         if let Some((plugin, path, layout)) = new_layout {
             self.builtins[plugin].set_editor_layout(&path, layout);
         }
-        if let Some(line) = run_line
+        if let Some(line) = run_line {
+            self.click_run_mark(self.active, line);
+        }
+        if let Some(line) = break_line
             && let Some(path) = self.documents.get(self.active).and_then(|d| d.path.clone())
         {
-            self.each_builtin(|plugin, ide| plugin.run_mark(&path, line, ide));
+            self.each_builtin(|plugin, ide| plugin.toggle_breakpoint(&path, line, ide));
+        }
+        if let Some(line) = describe_line
+            && let Some(path) = self.documents.get(self.active).and_then(|d| d.path.clone())
+        {
+            self.describe_bookmark(&path, line);
         }
         if let Some((plugin, command)) = gutter_command {
             self.run_builtin_command(plugin, command);
@@ -5628,6 +6119,7 @@ impl Ide {
         if !file_edits.is_empty() {
             self.apply_file_edits(file_edits);
         }
+        self.apply_server_edits();
     }
 
     fn tabs(&mut self, ui: &mut egui::Ui) {
@@ -5783,7 +6275,7 @@ impl Ide {
                                     ui,
                                     Some("closeSmall"),
                                     tr!("close"),
-                                    Some("Ctrl+F4"),
+                                    Some(&crate::keymap::shortcut("file.close_tab")),
                                     false,
                                 )
                                 .clicked()
@@ -5988,14 +6480,15 @@ impl Ide {
     fn welcome(&mut self, ui: &mut egui::Ui) {
         let t = self.theme(ui.ctx());
         let rect = ui.max_rect();
+        let keys = crate::keymap::shortcut;
         let lines = [
-            (tr!("search_everywhere"), tr!("double_shift")),
-            (tr!("go_file"), tr!("ctrl_shift_n")),
-            (tr!("open_file"), "Ctrl+O"),
-            (tr!("go_symbol"), "Ctrl+N"),
-            (tr!("new_file"), "Alt+Insert"),
-            ("Terminal", "Alt+F12"),
-            ("Commit", "Ctrl+K"),
+            (tr!("search_everywhere"), tr!("double_shift").to_string()),
+            (tr!("go_file"), keys("navigate.file")),
+            (tr!("recent_files"), keys("navigate.recent_files")),
+            (tr!("go_symbol"), keys("navigate.symbol")),
+            (tr!("new_file"), keys("file.new")),
+            ("Terminal", keys("window.terminal")),
+            ("Commit", keys("git.commit")),
         ];
         let top = rect.center().y - lines.len() as f32 * 15.0 - 20.0;
         for (i, (label, shortcut)) in lines.iter().enumerate() {
@@ -6010,7 +6503,7 @@ impl Ide {
             ui.painter().text(
                 pos2(rect.center().x + 6.0, y),
                 Align2::LEFT_CENTER,
-                *shortcut,
+                shortcut,
                 FontId::proportional(13.5),
                 t.link,
             );
@@ -6027,6 +6520,9 @@ impl Ide {
     // ---- Status bar ---------------------------------------------------------------------
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
+        if self.chrome_hidden() {
+            return;
+        }
         let ctx = &ui.ctx().clone();
         let t = self.theme(ctx);
         let mut open_problems = false;
@@ -6178,6 +6674,7 @@ impl Ide {
                             let _ = self.persist_settings();
                         }
                         self.each_builtin(|plugin, ide| plugin.status_bar(ui, ide));
+                        crate::features::ai::inline::status_bar(ui);
                         if let Some(doc) = self.documents.get(self.active) {
                             // Sampled, on every frame: the first 2000 lines within the first
                             // 64 KB, borrowed. A minified file is one line of megabytes; copying
@@ -6326,8 +6823,10 @@ impl Ide {
         self.projects_dialog(ctx);
         self.new_project_dialog(ctx);
         self.reformat_dialog(ctx);
+        self.project_structure_dialog(ctx);
         self.run_dialog(ctx);
         self.tree_dialogs(ctx);
+        self.bookmark_dialog(ctx);
         if self.show_new_file {
             let modal = crate::ui::modal(ctx, "new_file").show(ctx, |ui| {
                 ui.set_width(420.0);
@@ -6471,6 +6970,48 @@ impl Ide {
                 None => {}
             }
         }
+        if let Some((what, programs)) = self.terminal_close.clone() {
+            let modal = crate::ui::modal(ctx, "programs_running").show(ctx, |ui| {
+                ui.set_width(460.0);
+                ui::dialog_title(ui, tr!("programs_running"));
+                ui.label(if what == TerminalClose::Quit {
+                    tr!("programs_running_quit")
+                } else {
+                    tr!("programs_running_detail")
+                });
+                ui.add_space(4.0);
+                for program in &programs {
+                    ui.label(RichText::new(program).monospace());
+                }
+                ui.add_space(12.0);
+                let mut close = None;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui::button(ui, tr!("cancel")).clicked()
+                        || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                    {
+                        close = Some(false);
+                    }
+                    let label = if what == TerminalClose::Quit {
+                        tr!("exit")
+                    } else {
+                        tr!("close_anyway")
+                    };
+                    if ui::primary_button(ui, label).clicked() {
+                        close = Some(true);
+                    }
+                });
+                close
+            });
+            match modal.inner {
+                Some(true) => {
+                    self.terminal_close = None;
+                    self.close_terminals_now(what);
+                }
+                Some(false) => self.terminal_close = None,
+                None if modal.should_close() => self.terminal_close = None,
+                None => {}
+            }
+        }
         if let Some(action) = self.pending.clone() {
             crate::ui::modal(ctx, "unsaved").show(ctx, |ui| {
                 ui.set_width(460.0);
@@ -6497,6 +7038,8 @@ impl Ide {
                         || ui.input(|i| i.key_pressed(egui::Key::Escape))
                     {
                         self.pending = None;
+                        // A later quit asks about the terminals again.
+                        self.quit_checked = false;
                     }
                     if ui::button(ui, tr!("don_t_save")).clicked() {
                         self.pending = None;
@@ -6571,20 +7114,15 @@ impl Ide {
 
     /// Ctrl+F2: stops what runs in the active terminal, as Ctrl+C there would.
     fn stop_run(&mut self) {
-        // The terminal of the selected configuration, else the active one.
-        let run = self.run_pane();
-        let pane = match run {
-            Some(id) => self
-                .terminals
-                .iter_mut()
-                .flat_map(|tab| tab.root.leaves_mut())
-                .find(|p| p.id == id),
-            None => self
-                .terminals
-                .get_mut(self.active_terminal)
-                .and_then(|tab| tab.pane()),
+        // The run of a configuration, else what runs in the active terminal.
+        if self.stop_config_run() {
+            return;
         }
-        .filter(|pane| !pane.term.exited);
+        let pane = self
+            .terminals
+            .get_mut(self.active_terminal)
+            .and_then(|tab| tab.pane())
+            .filter(|pane| !pane.term.exited);
         match pane {
             Some(pane) => {
                 let result = pane.term.write(b"\x03");
@@ -6781,11 +7319,37 @@ impl Ide {
                 hits.push(Hit {
                     mark: None,
                     label: label.get().to_string(),
-                    hint: shortcut.to_string(),
+                    hint: crate::keymap::shortcut(shortcut),
                     icon: Some(*icon),
                     file: None,
                     target: Target::Action(i),
                 });
+            }
+        }
+        for (toggle, id, label, ..) in appearance::ACTIONS {
+            if label.get().to_lowercase().contains(&query) {
+                hits.push(Hit {
+                    mark: None,
+                    label: label.get().to_string(),
+                    hint: crate::keymap::shortcut(id),
+                    icon: Some("editorOnly"),
+                    file: None,
+                    target: Target::Appearance(toggle),
+                });
+            }
+        }
+        if self.builtin_enabled(DEBUGGER) {
+            for (label, shortcut, command) in DEBUG_ACTIONS {
+                if label.get().to_lowercase().contains(&query) {
+                    hits.push(Hit {
+                        mark: None,
+                        label: label.get().to_string(),
+                        hint: crate::keymap::shortcut(shortcut),
+                        icon: Some("debug"),
+                        file: None,
+                        target: Target::Builtin(DEBUGGER, command),
+                    });
+                }
             }
         }
         for plugin in &self.builtins {
@@ -6793,15 +7357,15 @@ impl Ide {
                 continue;
             }
             for command in plugin.commands() {
+                if debug_action(plugin.id(), command.id) {
+                    continue;
+                }
                 if command.label.to_lowercase().contains(&query) {
-                    let (label, hint) = command
-                        .label
-                        .split_once("  ")
-                        .unwrap_or((&command.label, ""));
+                    let (label, hint) = crate::keymap::command_label(plugin.id(), &command);
                     hits.push(Hit {
                         mark: None,
-                        label: label.to_string(),
-                        hint: hint.to_string(),
+                        label,
+                        hint,
                         // The icon of the plugin the command belongs to.
                         icon: Some(plugin.icon()),
                         file: None,
@@ -6929,6 +7493,16 @@ impl Ide {
         let mut chosen = enter
             .then(|| hits.get(self.palette_index).map(|h| h.target.clone()))
             .flatten();
+        // Shift+F11: F2 edits the description of the selected bookmark.
+        if self.palette_mode == PaletteMode::Bookmarks
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F2))
+            && let Some(Target::Place(path, line)) =
+                hits.get(self.palette_index).map(|h| h.target.clone())
+        {
+            self.show_palette = false;
+            self.describe_bookmark(&path, line);
+            return;
+        }
         let width = 680.0_f32.min(ctx.content_rect().width() - 40.0);
         let area = egui::Area::new(egui::Id::unique("search_everywhere"))
             .anchor(Align2::CENTER_TOP, vec2(0.0, 90.0))
@@ -7165,6 +7739,7 @@ impl Ide {
             self.show_palette = false;
             match target {
                 Target::Action(index) => self.perform_action(index),
+                Target::Appearance(toggle) => self.toggle_appearance(ctx, toggle),
                 Target::Builtin(plugin, command) => self.run_builtin_command(plugin, command),
                 Target::Query(plugin, command, query) => self.each_builtin(|p, ide| {
                     if p.id() == plugin {
@@ -7537,10 +8112,16 @@ impl Ide {
 
     /// Change markers, annotations and menu entries of the active document's gutter.
     fn gutter(&mut self) -> Gutter {
+        self.gutter_of(self.active)
+    }
+
+    /// Change markers, run icons, coverage, breakpoints, annotations and menu entries of the
+    /// gutter of a document: the same in every editor that shows it.
+    fn gutter_of(&mut self, document: usize) -> Gutter {
         let mut gutter = Gutter::default();
         let Some(path) = self
             .documents
-            .get(self.active)
+            .get(document)
             .filter(|d| d.loading.is_none() && !d.binary)
             .and_then(|d| d.path.clone())
         else {
@@ -7555,7 +8136,7 @@ impl Ide {
             if !enabled {
                 continue;
             }
-            let doc = &self.documents[self.active];
+            let doc = &self.documents[document];
             let text = &doc.text;
             gutter.marks.extend(plugin.line_marks(&path, text));
             gutter
@@ -7564,12 +8145,78 @@ impl Ide {
             if gutter.annotations.is_none() {
                 gutter.annotations = plugin.annotations(&path);
             }
+            if gutter.coverage.is_none() {
+                gutter.coverage = plugin.coverage_marks(&path);
+            }
             let id = plugin.id();
             gutter
                 .commands
                 .extend(plugin.gutter_commands(&path).into_iter().map(|c| (id, c)));
         }
+        (gutter.breakpoints, gutter.execution_line) = self.debug_marks(document);
         gutter
+    }
+
+    /// The run icon of `line` (0-based) of a document was clicked, in any of its editors.
+    fn click_run_mark(&mut self, document: usize, line: usize) {
+        let Some(doc) = self.documents.get(document) else {
+            return;
+        };
+        let Some(path) = doc.path.clone() else {
+            return;
+        };
+        let (language, text) = (doc.language.clone(), doc.text.clone());
+        self.each_builtin(|plugin, ide| {
+            // A plugin may keep the marks of the last document drawn, maybe another editor's:
+            // this one's first.
+            plugin.run_marks(&path, &language, &text);
+            plugin.run_mark(&path, line, ide);
+        });
+    }
+
+    /// An entry of the gutter menu of a document was chosen, in any of its editors: the command
+    /// acts on the active document, so the document is the active one while it runs.
+    fn click_gutter_command(&mut self, document: usize, plugin: &str, command: &str) {
+        self.with_active(document, |ide| ide.run_builtin_command(plugin, command));
+    }
+
+    /// Runs `f` with `document` as the active document, then makes the previous one active
+    /// again, unless `f` opened or chose another.
+    fn with_active(&mut self, document: usize, f: impl FnOnce(&mut Self)) {
+        if document >= self.documents.len() {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.active, document);
+        f(self);
+        if self.active == document && previous < self.documents.len() {
+            self.active = previous;
+        }
+    }
+
+    /// The breakpoints of a document, and the line the debugged program is stopped at in it.
+    fn debug_marks(&mut self, document: usize) -> (Vec<builtin::BreakMark>, Option<usize>) {
+        let mut breakpoints = Vec::new();
+        let mut execution_line = None;
+        let Some(path) = self
+            .documents
+            .get(document)
+            .filter(|d| d.loading.is_none() && !d.binary)
+            .and_then(|d| d.path.clone())
+        else {
+            return (breakpoints, execution_line);
+        };
+        let enabled: Vec<bool> = self
+            .builtins
+            .iter()
+            .map(|p| self.builtin_enabled(p.id()))
+            .collect();
+        for (plugin, enabled) in self.builtins.iter_mut().zip(enabled) {
+            if enabled {
+                breakpoints.extend(plugin.breakpoints(&path, &self.documents[document].text));
+                execution_line = execution_line.or_else(|| plugin.execution_line(&path));
+            }
+        }
+        (breakpoints, execution_line)
     }
 
     fn run_tree_command(&mut self, plugin: &str, command: &str, paths: &[PathBuf]) {
@@ -7770,8 +8417,36 @@ fn drop_zone(rect: Rect, pointer: egui::Pos2) -> (bool, bool, Rect) {
 struct Gutter {
     marks: Vec<builtin::LineMark>,
     runs: Vec<builtin::RunMark>,
+    breakpoints: Vec<builtin::BreakMark>,
+    execution_line: Option<usize>,
     annotations: Option<String>,
     commands: Vec<(&'static str, builtin::Command)>,
+    coverage: Option<std::sync::Arc<[builtin::CoverMark]>>,
+}
+
+impl Gutter {
+    /// `options` with this gutter, or without it while `quiet` (distraction-free): what every
+    /// editor of the document shows, the main one and those of the other groups.
+    fn apply<'a>(
+        &'a self,
+        options: crate::editor::Options<'a>,
+        quiet: bool,
+    ) -> crate::editor::Options<'a> {
+        crate::editor::Options {
+            marks: if quiet { &[] } else { &self.marks },
+            run_marks: if quiet { &[] } else { &self.runs },
+            breakpoints: &self.breakpoints,
+            execution_line: self.execution_line,
+            annotations: self.annotations.as_deref().filter(|_| !quiet),
+            gutter_commands: if quiet { &[] } else { &self.commands },
+            coverage: if quiet {
+                &[]
+            } else {
+                self.coverage.as_deref().unwrap_or(&[])
+            },
+            ..options
+        }
+    }
 }
 
 impl Host for Ide {
@@ -7784,6 +8459,22 @@ impl Host for Ide {
     fn run_active_file(&mut self) {
         self.run_file();
     }
+    fn selected_run(&self) -> Option<(String, String, String)> {
+        // The configurations are read when the run widget is first drawn.
+        let read;
+        let configs = if self.run_configs.0 == self.root {
+            &self.run_configs.1
+        } else {
+            read = run_configs::RunConfigs::load(&self.root);
+            &read
+        };
+        let config = configs.selected()?;
+        Some((
+            config.name.clone(),
+            config.command.clone(),
+            config.dir.clone(),
+        ))
+    }
     fn root(&self) -> &Path {
         &self.root
     }
@@ -7795,6 +8486,21 @@ impl Host for Ide {
     }
     fn inspect_files(&self, files: &[PathBuf]) -> Vec<builtin::Problem> {
         self.check_before_commit(files)
+    }
+    fn start_commit_checks(&mut self, files: &[PathBuf], checks: builtin::CommitChecks) -> bool {
+        Ide::start_commit_checks(self, files, checks)
+    }
+    fn commit_checks_done(&mut self) -> Option<usize> {
+        Ide::commit_checks_done(self)
+    }
+    fn problem_fixes(
+        &mut self,
+        files: &[PathBuf],
+    ) -> crate::languages::Oneshot<Vec<builtin::ProblemFix>> {
+        Ide::problem_fixes(self, files)
+    }
+    fn apply_fixes(&mut self, fixes: Vec<builtin::ProblemFix>) -> usize {
+        Ide::apply_fixes(self, fixes)
     }
     fn active_file(&self) -> Option<PathBuf> {
         self.documents.get(self.active).and_then(|d| d.path.clone())
@@ -7818,8 +8524,29 @@ impl Host for Ide {
         self.documents.push(project::Document::diff(tab));
         self.active = self.documents.len() - 1;
     }
+    fn open_text(&mut self, title: String, text: String, extension: &str) {
+        let doc = project::Document::virtual_text(title, text, extension);
+        // The same title comes back to its tab, with the new text.
+        match self
+            .documents
+            .iter()
+            .position(|d| d.path.is_none() && d.caption.is_some() && d.caption == doc.caption)
+        {
+            Some(i) => {
+                self.documents[i] = doc;
+                self.active = i;
+            }
+            None => {
+                self.documents.push(doc);
+                self.active = self.documents.len() - 1;
+            }
+        }
+    }
     fn run_configuration(&mut self, name: String, command: String) {
         self.run_temporary(&name, &command);
+    }
+    fn run_console(&mut self, name: String, command: String) {
+        self.run_config(&run_configs::RunConfig::new(name, command));
     }
     fn run_in_new_terminal(&mut self, command: String) {
         self.set_terminal(true);
@@ -7962,6 +8689,108 @@ impl Host for Ide {
     }
     fn balloon(&mut self, title: &str, text: String, error: bool) {
         self.push_note(title, text, error, true);
+    }
+    fn outline(&self) -> Option<builtin::Outline> {
+        let doc = self.outline_document()?;
+        Some(builtin::Outline {
+            key: doc_key(&doc.path, self.active),
+            path: doc.path.clone(),
+            revision: doc.view.revision(),
+            cursor: doc.view.cursor,
+        })
+    }
+    fn outline_symbols(&self) -> Option<crate::languages::Oneshot<Vec<crate::languages::Symbol>>> {
+        let doc = self.outline_document()?;
+        if !self.languages.assists(&doc.path, &doc.language) {
+            return None;
+        }
+        let reference = crate::languages::DocRef {
+            key: doc_key(&doc.path, self.active),
+            path: doc.path.clone(),
+            language: doc.language.clone(),
+        };
+        Some(self.languages.symbols(&reference, &doc.text))
+    }
+    fn insert_text(&mut self, text: &str) {
+        if let Some(doc) = self.documents.get_mut(self.active)
+            && !doc.read_only
+            && doc.diff.is_none()
+        {
+            let range = doc.view.selection();
+            doc.view.replace_range(&mut doc.text, range, text);
+        }
+    }
+    fn active_text(&self) -> Option<(String, std::ops::Range<usize>)> {
+        let doc = self
+            .documents
+            .get(self.active)
+            .filter(|d| d.diff.is_none())?;
+        Some((doc.text.clone(), doc.view.selection()))
+    }
+    fn find_files(&mut self, query: &str) -> Vec<PathBuf> {
+        let repaint = self.repaint.clone();
+        self.file_index.refresh(&self.root, move || repaint());
+        self.file_index.poll();
+        (self.file_hits(&query.to_lowercase()).into_iter())
+            .filter_map(|hit| hit.file)
+            .collect()
+    }
+    fn open_ai_settings(&mut self) {
+        self.open_settings(Page::AiAssistant);
+    }
+    fn select_in_editor(&mut self, range: std::ops::Range<usize>) {
+        if let Some(doc) = self.documents.get_mut(self.active) {
+            let end = range.end.min(doc.text.len());
+            let start = range.start.min(end);
+            if doc.text.is_char_boundary(start) && doc.text.is_char_boundary(end) {
+                doc.view.select(start, end);
+            }
+        }
+    }
+    fn run_configurations(&self) -> Vec<(String, Option<crate::features::services::State>)> {
+        // The configurations are read when the run widget is first drawn.
+        let read;
+        let configs = if self.run_configs.0 == self.root {
+            &self.run_configs.1
+        } else {
+            read = run_configs::RunConfigs::load(&self.root);
+            &read
+        };
+        let mut names: Vec<String> = configs
+            .configurations
+            .iter()
+            .map(|c| c.name.clone())
+            .collect();
+        // A run whose temporary configuration was dropped still has its console.
+        let mut others: Vec<String> = self
+            .run_panes
+            .keys()
+            .filter(|n| !names.contains(n))
+            .cloned()
+            .collect();
+        others.sort();
+        names.extend(others);
+        names
+            .into_iter()
+            .map(|name| {
+                let state = self
+                    .run_state(&name)
+                    .map(run_console::RunState::service_state);
+                (name, state)
+            })
+            .collect()
+    }
+    fn run_action(&mut self, name: &str, action: builtin::RunAction) {
+        match action {
+            builtin::RunAction::Run => self.rerun(name),
+            builtin::RunAction::Stop => {
+                self.stop_config(name);
+            }
+            builtin::RunAction::Show => self.show_run_console(name),
+        }
+    }
+    fn plugin_services(&self) -> Vec<crate::features::services::Item> {
+        self.plugin_services.clone()
     }
 }
 
@@ -8192,6 +9021,10 @@ impl eframe::App for Ide {
         self.debug_screenshot(ctx);
         self.apply_pending_nav();
         self.poll_inspection();
+        // Read by the checks in the background; cheap to set at each frame.
+        crate::spelling::set_check_names(!self.settings.spellcheck_names_off);
+        crate::languages::json::store::set_enabled(!self.settings.remote_schemas_off);
+        crate::features::ai::settings::publish(&self.settings.ai);
         self.track_recent_files();
         self.update_window_title(ctx);
         self.follow_themes(ctx);
@@ -8228,6 +9061,7 @@ impl eframe::App for Ide {
         }
         self.each_builtin(|plugin, ide| plugin.update(ctx, ide));
         self.follow_plugin_languages();
+        self.gist_poll(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && !self.can_quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.request(Pending::Quit);
@@ -8242,6 +9076,7 @@ impl eframe::App for Ide {
             self.balloons(ctx);
             return;
         }
+        self.note_escape_owner(ctx);
         if self.pending.is_none()
             && self.project_choice.is_none()
             && !self.show_palette
@@ -8279,6 +9114,7 @@ impl eframe::App for Ide {
                 }
             }
         }
+        self.watch_runs(ctx);
         if !self.terminals.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
@@ -8307,6 +9143,8 @@ impl eframe::App for Ide {
         self.dialogs(ctx);
         self.log_status();
         self.balloons(ctx);
+        self.appearance_hint(ctx);
+        self.leave_mode_on_escape(ctx);
         self.release_closed_files(ctx);
     }
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

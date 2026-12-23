@@ -89,6 +89,11 @@ pub(super) enum Choice {
     Fix(QuickFix),
     /// A word to add to the dictionary of the user.
     Dictionary(String),
+    /// Renames the name at `at` to `name` with the rename of the language (a misspelled name).
+    Rename {
+        at: Range<usize>,
+        name: String,
+    },
     /// The refactorings of the selection (Ctrl+Alt+Shift+T).
     Refactor,
     /// The ways to surround the selection (Ctrl+Alt+T).
@@ -97,6 +102,8 @@ pub(super) enum Choice {
     Native(super::refactor::Native),
     /// A refactoring of the language server, that may change several files.
     Workspace(crate::languages::lsp::extras::Refactoring),
+    /// A command of a plugin, run on the active document: `(plugin, command)` (Fix with AI).
+    Command(&'static str, &'static str),
 }
 
 pub(super) struct Entry {
@@ -279,6 +286,9 @@ pub struct AssistState {
     pub apply: Option<Vec<TextEdit>>,
     /// Changes to other files, for the caller.
     pub file_edits: Vec<(std::path::PathBuf, Vec<TextEdit>)>,
+    /// The name of the refactoring being made, for the caller to put a label in the Local
+    /// History before its changes.
+    pub refactoring: Option<String>,
     usages: UsageState,
     /// Ctrl+F12 was pressed: show the structure of the file.
     want_symbols: bool,
@@ -318,7 +328,7 @@ pub(super) fn severity_color(severity: Severity) -> Color32 {
     }
 }
 
-fn kind_style(kind: ItemKind) -> (&'static str, Color32) {
+pub fn kind_style(kind: ItemKind) -> (&'static str, Color32) {
     match kind {
         ItemKind::Function => ("f", Color32::from_rgb(0xA5, 0x7B, 0xDB)),
         ItemKind::Method => ("m", Color32::from_rgb(0xA5, 0x7B, 0xDB)),
@@ -366,6 +376,7 @@ impl EditorState {
                     match result {
                         Ok(plan) => {
                             keep = false;
+                            self.assist.refactoring = Some(tr!("rename").into());
                             for file in plan {
                                 match file.path {
                                     None => self.assist.apply = Some(file.edits),
@@ -410,7 +421,7 @@ impl EditorState {
             if let Some(fixes) = answer.take() {
                 self.assist.fixes = None;
                 // A typo under the caret comes first.
-                let mut entries = self.spelling_entries(text);
+                let mut entries = self.spelling_entries(text, true);
                 entries.extend(fixes.into_iter().map(|fix| Entry {
                     label: fix.title.clone(),
                     detail: String::new(),
@@ -430,6 +441,24 @@ impl EditorState {
                             choice: Choice::Fix(fix),
                         }),
                 );
+                // A problem on the line of the caret: the AI assistant may fix it, once it is set up.
+                let line = self.line_of(self.cursor);
+                if crate::features::ai::for_use(crate::features::ai::Use::Actions).is_some()
+                    && (self.assist.diagnostics.iter()).any(|d| self.line_of(d.range.start) == line)
+                {
+                    entries.push(Entry {
+                        label: crate::features::ai::chat::prompt::Action::Fix
+                            .label()
+                            .to_string(),
+                        detail: String::new(),
+                        kind: None,
+                        indent: 0,
+                        choice: Choice::Command(
+                            crate::features::ai::chat::PLUGIN,
+                            crate::features::ai::chat::prompt::Action::Fix.id(),
+                        ),
+                    });
+                }
                 // The actions of the IDE on the code, as IntelliJ's intentions list them.
                 for (label, shortcut, choice) in [
                     (tr!("refactor_this"), "Ctrl+Alt+Shift+T", Choice::Refactor),
@@ -571,15 +600,17 @@ impl EditorState {
     /// Keys while the popup is open, and the shortcut that opens it. Some(changed) when the
     /// key was taken.
     pub(super) fn assist_key(&mut self, text: &mut String, key: Key, m: Modifiers) -> Option<bool> {
-        if key == Key::Space && m.command {
+        // The commands of the language server, by their actions in the keymap.
+        let bound = |id: &str| crate::keymap::bound(id, key, m);
+        if bound("code.completion") {
             self.assist.want = Some(true);
             return Some(false);
         }
-        if key == Key::Enter && m.alt {
+        if bound("code.context_actions") {
             self.assist.want_fixes = true;
             return Some(false);
         }
-        if key == Key::F6 && m.shift {
+        if bound("code.rename") {
             self.request_rename(text);
             return Some(false);
         }
@@ -590,28 +621,29 @@ impl EditorState {
             self.assist.rename = None;
             return Some(false);
         }
-        if key == Key::F12 && m.command {
+        if bound("code.file_structure") {
             self.assist.want_symbols = true;
             return Some(false);
         }
-        if key == Key::F2 && !m.command && !m.alt {
-            self.next_problem(!m.shift);
-            return Some(false);
+        for (id, forward) in [
+            ("code.next_problem", true),
+            ("code.previous_problem", false),
+        ] {
+            if bound(id) {
+                self.next_problem(forward);
+                return Some(false);
+            }
         }
-        if key == Key::F7 && m.alt {
-            self.assist_goto_kind(self.cursor, Nav::Usages);
-            return Some(false);
-        }
-        if key == Key::B && m.command {
-            let kind = if m.alt {
-                Nav::Implementation
-            } else if m.shift {
-                Nav::Type
-            } else {
-                Nav::Definition
-            };
-            self.assist_goto_kind(self.cursor, kind);
-            return Some(false);
+        for (id, kind) in [
+            ("code.usages", Nav::Usages),
+            ("code.declaration", Nav::Definition),
+            ("code.type_declaration", Nav::Type),
+            ("code.implementation", Nav::Implementation),
+        ] {
+            if bound(id) {
+                self.assist_goto_kind(self.cursor, kind);
+                return Some(false);
+            }
         }
         if let Some(chooser) = &mut self.assist.chooser {
             let count = chooser.shown.len();
@@ -818,6 +850,17 @@ impl EditorState {
                 self.word_added(text, &word);
                 false
             }
+            Choice::Rename { at, name } => {
+                self.assist.rename = Some(Rename {
+                    word: at,
+                    name,
+                    focus: false,
+                    submit: true,
+                    error: None,
+                    answer: None,
+                });
+                false
+            }
             Choice::Refactor => {
                 self.intel.want = Some(super::intel::Want::Refactor);
                 false
@@ -831,13 +874,17 @@ impl EditorState {
                         let _ = std::fs::write(path, "");
                     }
                 }
+                let changed = !refactoring.files.is_empty();
+                self.assist.refactoring = Some(refactoring.title.clone());
                 for file in refactoring.files {
                     match file.path {
                         None => self.apply_edits(text, file.edits),
                         Some(path) => self.assist.file_edits.push((path, file.edits)),
                     }
                 }
-                true
+                // The server makes the rest when it runs the command.
+                self.intel.command = refactoring.command;
+                changed
             }
             Choice::Native(which) => {
                 let language = self.language.clone();
@@ -847,6 +894,11 @@ impl EditorState {
             Choice::Surround => {
                 let language = self.language.clone();
                 self.open_surround(text, &language);
+                false
+            }
+            Choice::Command(plugin, command) => {
+                // Taken with the next frame, as an entry of the menu of the editor.
+                self.menu_command = Some((plugin, command));
                 false
             }
         }

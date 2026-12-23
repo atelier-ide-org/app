@@ -67,18 +67,15 @@ fn temporary_configurations_are_taken_again_and_few() {
 }
 
 #[test]
-fn the_line_starts_in_the_working_directory() {
+fn the_run_starts_in_the_working_directory() {
     let root = std::path::Path::new("/p");
-    assert_eq!(RunConfig::new("a", "cargo run").line(root), "cargo run");
-    let line = RunConfig {
-        dir: "web/".into(),
+    assert_eq!(RunConfig::new("a", "cargo run").folder(root), root);
+    let folder = RunConfig {
+        dir: " web/".into(),
         ..RunConfig::new("a", "npm start")
     }
-    .line(root);
-    assert!(
-        line.ends_with("npm start") && line.contains("web"),
-        "{line}"
-    );
+    .folder(root);
+    assert_eq!(folder, root.join("web"));
 }
 
 #[test]

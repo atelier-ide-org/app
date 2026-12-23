@@ -1,7 +1,7 @@
 //! LCOV coverage reports.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Default, Clone)]
 pub struct FileCov {
@@ -12,6 +12,9 @@ pub struct FileCov {
 #[derive(Default)]
 pub struct Coverage {
     files: HashMap<String, FileCov>,
+    /// The path of each file as the report names it (joined to its base), by key: the keys are
+    /// lowercased on Windows, the Coverage window shows the names as they are.
+    paths: HashMap<String, PathBuf>,
 }
 
 /// Stable key for comparing paths from different sources.
@@ -29,8 +32,10 @@ impl Coverage {
         for line in text.lines() {
             let line = line.trim();
             if let Some(sf) = line.strip_prefix("SF:") {
-                let k = key(&base.join(sf));
+                let path = base.join(sf);
+                let k = key(&path);
                 cov.files.entry(k.clone()).or_default();
+                cov.paths.entry(k.clone()).or_insert(path);
                 current = Some(k);
             } else if let Some(da) = line.strip_prefix("DA:") {
                 let mut it = da.split(',');
@@ -58,6 +63,22 @@ impl Coverage {
 
     pub fn merge(&mut self, other: Coverage) {
         self.files.extend(other.files);
+        self.paths.extend(other.paths);
+    }
+
+    /// A file read from another kind of report (Cobertura, JaCoCo).
+    pub fn insert(&mut self, path: PathBuf, file: FileCov) {
+        let k = key(&path);
+        self.paths.insert(k.clone(), path);
+        self.files.insert(k, file);
+    }
+
+    /// The files of the report, with their paths as the report names them.
+    pub fn files(&self) -> impl Iterator<Item = (&Path, &FileCov)> {
+        self.files.iter().filter_map(|(k, file)| {
+            let path = self.paths.get(k)?;
+            Some((path.as_path(), file))
+        })
     }
 
     pub fn is_empty(&self) -> bool {

@@ -14,8 +14,8 @@ pub fn edits_between(old: &str, new: &str) -> Vec<TextEdit> {
         return Vec::new();
     }
     let diff = TextDiff::from_lines(old, new);
-    let old_lines: Vec<&str> = diff.old_slices().to_vec();
-    let new_lines: Vec<&str> = diff.new_slices().to_vec();
+    let old_lines: Vec<&str> = diff.iter_old_slices().collect();
+    let new_lines: Vec<&str> = diff.iter_new_slices().collect();
     // Byte offset of each line of `old`, and of the end.
     let mut starts = Vec::with_capacity(old_lines.len() + 1);
     let mut at = 0;

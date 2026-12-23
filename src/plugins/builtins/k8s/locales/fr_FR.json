@@ -23,7 +23,7 @@
   "k8s.kubectl_cannot_found_install_add": "kubectl est introuvable : installez-le et ajoutez-le au PATH",
   "k8s.kubernetes": "Kubernetes",
   "k8s.kubernetes_refresh": "Kubernetes : actualiser",
-  "k8s.kubernetes_resources_alt_8": "Kubernetes : ressources  Alt+8",
+  "k8s.kubernetes_resources": "Kubernetes : ressources",
   "k8s.kubernetes_rollout_restart_selected_resource": "Kubernetes : rollout restart de la ressource sélectionnée",
   "k8s.new_key": "Nouvelle clé",
   "k8s.no_resources": "Aucune ressource",
