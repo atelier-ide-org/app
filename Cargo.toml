@@ -115,7 +115,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 # The Jump List of the recent projects: the COM interfaces of the shell, which windows-sys does
 # not have. Already built for the web viewer (wry), with these features.
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
