@@ -2,6 +2,326 @@
 
 Every version of Atelier IDE. The entries come from the files of `.changeset/` (see [Versions & releases](https://atelier-ide-org.github.io/docs/contributing/releases)).
 
+## 0.9.0 (2026-12-24)
+
+### Features
+
+- Ctrl+O (Redéfinir les méthodes) marche aussi en TypeScript et JavaScript : la liste à cocher propose les méthodes et accesseurs des classes de base, écrits dans la classe au curseur avec un appel à `super` (et `override` quand le `tsconfig.json` active `noImplicitOverride`).
+
+#### Corrections automatiques avant un commit
+
+Les options du commit (roue dentée de la fenêtre Commit) proposent, comme IntelliJ, « Reformater le code », « Optimiser les imports » et « Nettoyer le code » : avant le commit, ces vérifications sont appliquées aux fichiers commités en entier (un fichier commité en partie reste tel quel, ce que dit l'infobulle), sur leur texte enregistré, puis le commit continue. Le nettoyage applique les corrections que les serveurs de langage marquent comme sûres : la correction de tout le fichier (`source.fixAll`) et le correctif préféré de chaque problème. La liste des problèmes trouvés avant un commit a un bouton « Corriger » pour chaque problème qui a une correction sûre, et « Tout corriger » ; on peut toujours « Commiter quand même ».
+
+#### Assistant IA : discussion, actions IA et messages de commit
+
+La fenêtre « Assistant IA » (à droite, sans raccourci par défaut, comme dans IntelliJ ; on lui en donne un dans Paramètres > Raccourcis) discute avec un modèle des fournisseurs configurés dans Paramètres > Outils > Assistant IA. Le fournisseur et le modèle se choisissent par conversation dans l'en-tête ; par défaut, ceux réglés pour la discussion. La réponse arrive au fil de l'eau et s'affiche en Markdown ; « Arrêter » l'interrompt, « Régénérer » (ou « Réessayer » après une erreur) la redemande, et le dernier message peut être modifié puis renvoyé. Les jetons de la dernière réponse sont indiqués discrètement.
+
+Chaque bloc de code de la réponse a ses boutons : Copier, Insérer au curseur, Remplacer la sélection, Afficher le diff et appliquer (un onglet de diff contre le fichier courant, puis « Appliquer » s'il n'a pas changé entre-temps) et Nouveau fichier.
+
+Le contexte joint s'affiche en pastilles au-dessus du champ : le fichier courant (à activer ou non), la sélection (jointe d'office quand il y en a une), les fichiers ajoutés avec `@` (recherche floue, comme Aller au fichier) et les problèmes du fichier. Les instructions envoyées au modèle disent qu'il travaille dans l'IDE Atelier, donnent le nom du projet et le contenu joint avec ses chemins et langages, dans un ordre fixe pour profiter de la mise en cache des invites.
+
+Les conversations (nouvelle, renommer, supprimer) sont gardées par projet dans le dossier de données de l'IDE et retrouvées au démarrage ; leur titre vient du premier message. Sans assistant configuré, la fenêtre propose d'ouvrir ses paramètres. Rien n'est envoyé à un fournisseur sans une action de l'utilisateur.
+
+Le menu de l'éditeur a un sous-menu « Actions IA », aussi dans Rechercher une action et dans les raccourcis : Expliquer le code, Trouver les problèmes, Refactoriser / améliorer, Écrire la documentation, Générer des tests, Corriger avec l'IA et Traduire dans un autre langage (qui demande lequel). Elles portent sur la sélection, sinon sur la fonction au curseur, et ouvrent la discussion avec le fournisseur et le modèle réglés pour les actions. Sur un problème, Alt+Entrée propose aussi « Corriger avec l'IA », qui envoie le diagnostic et le code autour.
+
+La fenêtre Commit a un bouton « Générer le message de commit avec l'IA » à côté du message : il envoie le diff des fichiers sélectionnés (coupé s'il est très gros, ce qui est signalé au modèle) et les sujets des dix derniers commits comme exemples de style, et le message s'écrit au fil de l'eau dans le champ. Les Conventional Commits ne sont suivis que si l'historique récent les suit.
+
+#### Complétion en ligne de l'assistant IA
+
+Comme la complétion d'une ligne entière d'IntelliJ et Copilot, une pause dans la frappe en fin de ligne (ou devant des parenthèses fermantes) demande au fournisseur choisi pour la complétion dans l'assistant IA la suite du code, affichée en gris italique après le curseur ; ses lignes suivantes s'affichent dans un cadre sous la ligne. Tab l'accepte en une seule étape d'annulation, Ctrl+→ accepte le mot suivant, Échap l'ignore ; toute autre modification ou tout déplacement du curseur la fait disparaître, et taper son début garde le reste. Ces touches ne servent à la suggestion que lorsqu'elle est affichée et se changent dans Paramètres › Raccourcis clavier (`ai.inline.accept`, `ai.inline.accept_word`, `ai.inline.dismiss`, `ai.inline.toggle`). Le bouton « IA » de la barre d'état montre l'état (activée, en cours, erreur, désactivée) et l'active ou la désactive d'un clic.
+
+Rien n'est envoyé quand elle est désactivée ou qu'aucun fournisseur n'est choisi pour la complétion, ni depuis les fichiers `.env*`, `*.pem`, `*.key`, les clés SSH (`id_rsa*`…) et les fichiers dont le nom contient `secret` ou `credential`. Seuls 6000 caractères avant le curseur et 2000 après, coupés en fin de ligne, sont envoyés ; la réponse est nettoyée (blocs Markdown, phrases d'introduction, ligne répétée, texte déjà présent après le curseur) et limitée à dix lignes.
+
+#### Assistant IA multi-fournisseur
+
+L'assistant IA parle à plusieurs fournisseurs : Anthropic (Claude), OpenAI, Google Gemini, Mistral, un serveur Ollama local et tout serveur compatible OpenAI (OpenRouter, Groq, DeepSeek, LM Studio, vLLM…) par son URL de base. Les réponses arrivent en continu et peuvent être interrompues ; les erreurs donnent le statut HTTP et le message de l'API, un refus du modèle est affiché comme tel.
+
+La page **Paramètres › Outils › Assistant IA** ajoute, renomme et supprime les fournisseurs, avec leur URL, leur clé d'API, un bouton « Tester la connexion » et la liste des modèles à proposer. Chaque usage (chat, complétion en ligne, message de commit, actions IA) a son fournisseur et son modèle ; la complétion en ligne se désactive et son délai se règle. L'assistant est éteint tant qu'aucun fournisseur n'est configuré, et la page dit ce qui est envoyé (la conversation, le code sélectionné, le code autour du curseur) : avec Ollama, tout reste sur la machine.
+
+Les clés d'API sont gardées dans le magasin d'identifiants du système (Gestionnaire d'identifiants de Windows, Trousseau de macOS, Secret Service sous Linux), jamais dans les paramètres ni dans leur export ; à défaut, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` et `MISTRAL_API_KEY` sont lues. L'export des paramètres emporte la liste des fournisseurs et les choix de modèles, sans les clés.
+
+#### Exécuter, tester et déboguer un fichier C ou C++
+
+Un fichier C ou C++ qui a une fonction `main` a son icône d'exécution dans la marge, et Maj+F10 l'exécute dans une console d'exécution. Il est compilé comme son projet le fait : un projet CMake est configuré dans `build/` en Debug (avec `compile_commands.json` pour clangd) puis compilé avec `cmake --build build`, et le programme lancé est la cible exécutable qui contient le fichier ; un dossier avec un `Makefile` est compilé avec `make`, et son programme est la cible par défaut quand elle est évidente ; un projet Meson est compilé avec `meson compile -C builddir`. Sans projet, le fichier est compilé seul, avec les informations de débogage, par le premier compilateur trouvé : clang, gcc, sinon MSVC (trouvé par `vswhere`, dans l'environnement de `vcvars64.bat`). Les erreurs de compilation s'affichent dans la console, avec des liens vers le fichier et la ligne.
+
+Le même fichier se débogue avec codelldb depuis la marge ou avec Maj+F9 : il est d'abord compilé de la même façon.
+
+Les tests d'un projet CMake qui active CTest (`enable_testing()`) s'exécutent dans la fenêtre Tests, après la compilation, avec leurs résultats lus dans le rapport JUnit de `ctest`. Les tests GoogleTest (`TEST`, `TEST_F`, `TEST_P`) ont leur icône dans la marge et s'exécutent un par un ; sans CTest, le programme de tests GoogleTest est lancé directement et son rapport XML est lu.
+
+#### Listes de modifications et remise (shelve)
+
+La fenêtre Commit range les modifications dans des listes nommées, comme IntelliJ : une liste « Modifications » par défaut, et d'autres créées, renommées, supprimées ou rendues actives depuis le menu contextuel d'une liste. Une nouvelle modification va dans la liste active. Un fichier passe d'une liste à l'autre par glisser-déposer ou avec « Déplacer vers une autre liste de modifications… » (**F6**). Seuls les fichiers de la liste active sont cochés pour le commit au départ ; rendre une autre liste active coche ses fichiers à la place. Les listes sont gardées dans le projet (`.atelier/changelists.json`, hors du contrôle de version).
+
+« Remiser les modifications… » (menu d'un fichier ou d'une liste, barre d'outils de la fenêtre Commit) met les modifications de côté dans un patch du projet (`.atelier/shelf`, hors du contrôle de version) et les retire de la copie de travail. Le nouvel onglet **Remise** les liste avec leur date ; « Reprendre de la remise » les applique à nouveau avec `git apply --3way`, qui signale les conflits, et les remet dans leur liste ; « Supprimer » les efface. Le Stash ne change pas.
+
+#### Client HTTP pour les fichiers .http et .rest
+
+Le plugin intégré Client HTTP lance les requêtes des fichiers `.http` et `.rest`, dans la syntaxe du client HTTP d'IntelliJ : requêtes séparées par `###`, `# @name`, en-têtes, corps (ou `< ./fichier`), variables `{{nom}}` et `@nom = valeur`, variables dynamiques (`{{$uuid}}`, `{{$timestamp}}`…). Une icône verte sur la ligne de chaque requête la lance, **Ctrl+Entrée** lance celle sous le curseur, et « Lancer toutes les requêtes du fichier » les enchaîne. Les environnements viennent de `http-client.env.json` et `http-client.private.env.json` et se choisissent dans la barre de titre. La fenêtre Client HTTP montre le statut, la durée, la taille, les en-têtes et le corps (JSON indenté) des 50 dernières réponses, qu'on peut ouvrir dans l'éditeur. Les fichiers `.http` sont colorés.
+
+#### La commande atelier ouvre un dossier dans une nouvelle fenêtre
+
+`atelier <dossier>` lancé d'un terminal ouvre le dossier dans une nouvelle fenêtre, sans demander à une fenêtre ouverte de remplacer son projet. Un fichier va à la fenêtre dont le projet le contient, sinon dans une nouvelle fenêtre. `-r` (`--reuse-window`) confie tout à une fenêtre ouverte, `-n` (`--new-window`) force une nouvelle fenêtre.
+
+#### Commit partiel depuis le diff
+
+Le diff d'un fichier de la copie de travail montre une case à cocher près de chaque modification, entre les deux éditeurs (ou dans la marge de la vue unifiée) : décocher une modification la laisse hors du commit, comme les cases de la fenêtre Commit, avec qui elles restent synchronisées. Les fichiers renommés se commitent aussi en partie, comparés à leur ancien nom ; un fichier ajouté n'a qu'une modification, le fichier entier.
+
+#### La console d'exécution donne le code de sortie et l'état de chaque configuration
+
+Une configuration d'exécution tourne dans un shell lancé pour elle seule, qui se termine avec le programme : la console finit par « Processus terminé avec le code de sortie N », comme dans IntelliJ. L'onglet de la console, le widget d'exécution et la liste des configurations montrent l'état du dernier lancement : en cours, réussi (code 0), en échec ou arrêté.
+
+Le bouton Réexécuter de l'onglet, ou **Ctrl+F5** dans la console, relance la configuration (en arrêtant d'abord le lancement en cours) ; **Ctrl+F2** l'arrête (Ctrl+C, puis tout l'arbre de processus au second appui) et **Maj+F10** lance toujours la configuration choisie.
+
+#### Couverture dans l'arborescence du projet
+
+Après un lancement avec couverture, l'arborescence du projet montre à côté de chaque fichier et dossier mesurés la part de leurs lignes exécutées, en vert, jaune ou rouge comme la fenêtre Couverture. L'œil de la fenêtre Couverture la masque avec les barres de la gouttière.
+
+#### Exécuter avec la couverture en Go, en C#, en Kotlin et en C ou C++
+
+Exécuter avec la couverture mesure maintenant les tests et les configurations d'exécution de Go, de .NET, de Kotlin et du C ou C++ :
+
+- **Go** : les tests s'exécutent avec `-coverprofile` (le profil de couverture de Go est lu, ses chemins d'import rapportés aux fichiers du module de `go.mod`, une ligne partagée par un `if` et son bloc marquée comme une branche) ; une configuration `go run` est construite avec `go build -cover` puis son profil écrit par `go tool covdata textfmt` (Go 1.20 et plus récent).
+- **C# (.NET)** : `dotnet test` collecte avec coverlet (`XPlat Code Coverage`), dans un dossier de résultats à lui, et le rapport Cobertura le plus récent est lu ; sans le collecteur dans le projet des tests, le message dit `dotnet add package coverlet.collector`. Une configuration `dotnet run` passe par dotnet-coverage.
+- **Kotlin** : par JaCoCo et Gradle comme Java ; un fichier Kotlin qui omet les premiers dossiers de son paquet est retrouvé, et une configuration `gradle test` lance `jacocoTestReport` après les tests.
+- **C et C++** (CMake) : le projet est reconstruit dans `build-coverage` avec la couverture de clang (`llvm-profdata` et `llvm-cov export`) ou de gcc (`gcovr`), puis `ctest` ou le programme du dossier de construction y est exécuté ; sans ces outils, le message dit quoi installer.
+
+Les configurations créées par l'IDE (`Set-Location …; & 'go' 'run' '.'`) sont comprises, et un fichier Go ou C# ouvert s'exécute avec la couverture sans configuration (`go run .` dans son dossier, `dotnet run` de son projet).
+
+#### Couverture de code et profileur
+
+« Exécuter avec la couverture » lance les tests (depuis l'icône de la gouttière, le menu de l'éditeur ou le menu Exécuter) ou la configuration d'exécution choisie avec l'outil de couverture de leur langage : cargo-llvm-cov pour Rust, Vitest, Jest, le lanceur de Node.js, Bun ou c8 pour JavaScript et TypeScript, pytest-cov ou coverage.py pour Python, JaCoCo pour Maven et Gradle. Les lignes exécutées sont marquées en vert dans la gouttière, celles qui ne l'ont pas été en rouge, et celles dont une branche n'a jamais été prise en jaune ; la fenêtre Couverture liste les dossiers et les fichiers avec la part de leurs lignes et de leurs branches couvertes, et ouvre un fichier d'un clic. Un rapport lcov, Cobertura ou JaCoCo du projet s'y ouvre aussi depuis l'arborescence. Quand l'outil manque, l'IDE donne la commande qui l'installe.
+
+« Profiler » lance la configuration d'exécution sous le profileur par échantillonnage de son langage (`--cpu-prof` de Node.js, py-spy pour Python, samply pour Rust et les programmes natifs) ; la fenêtre Profileur montre le flame graph, qu'un clic agrandit sur un appel, et la liste des fonctions avec leur temps propre et leur temps total. Un fichier `.cpuprofile` ou speedscope s'y ouvre aussi depuis l'arborescence.
+
+#### Ctrl+O redéfinit et Ctrl+I implémente les méthodes, comme dans IntelliJ
+
+Ctrl+O (Redéfinir les méthodes) et Ctrl+I (Implémenter les méthodes) écrivent dans la classe au curseur les méthodes de ses supertypes : en Java, une liste à cocher les propose ; en Rust, TypeScript et JavaScript, l'action du serveur de langage les écrit toutes. Ouvrir un fichier n'a plus de raccourci : il reste dans le menu Fichier et dans Rechercher une action.
+
+#### Ctrl+Y supprime toujours la ligne
+
+Comme dans IntelliJ, **Ctrl+Y** supprime la ligne du curseur même juste après une annulation ; on rétablit avec **Ctrl+Maj+Z**. La page **Raccourcis clavier** des réglages liste aussi Annuler, Rétablir et Supprimer la ligne.
+
+#### Déboguer C# et Kotlin
+
+Un programme C# se débogue depuis la marge, avec Maj+F9 ou depuis une configuration `dotnet run` : son projet est compilé en Debug avec `dotnet build`, puis son assemblage est lancé sous netcoredbg, l'adaptateur de Samsung, pris dans le PATH ou téléchargé et vérifié la première fois. Les tests .NET ne se déboguent pas encore.
+
+Le `main` d'un fichier Kotlin se débogue avec java-debug, l'adaptateur de Java : le programme est compilé par Gradle (qui donne son class path), par Maven ou par `kotlinc`, puis sa classe (`MainKt`) est lancée sous le débogueur.
+
+#### Déboguer les tests C# et Kotlin, et les points d'arrêt Kotlin
+
+Déboguer un fichier de tests C# (xUnit, NUnit, MSTest) débogue le test du curseur, sinon les classes du fichier : `dotnet test` est lancé avec un hôte de tests qui attend le débogueur, netcoredbg s'y attache, et l'hôte continue tout seul. Une configuration `dotnet test …` se débogue aussi. La sortie de `dotnet test`, avec le résultat de chaque test, s'affiche dans la console du débogage ; arrêter la session arrête `dotnet test` et ses processus, et la fin de `dotnet test` termine la session.
+
+Déboguer un fichier de tests Kotlin construit par Gradle ou Maven débogue le test du curseur, sinon ceux du fichier : les tests sont lancés par le build en attente du débogueur (`test --debug-jvm`, `-Dmaven.surefire.debug`) et java-debug s'y attache.
+
+Les points d'arrêt dans les fichiers Kotlin sont maintenant placés : java-debug lit un fichier comme du Java pour trouver la classe d'une ligne, alors l'IDE lui donne, pour chaque fichier Kotlin, des fichiers Java où chaque ligne d'un point d'arrêt est dans une classe du nom que le compilateur Kotlin donne à son code (`AppKt` pour les fonctions du fichier, `Shop`, `Shop$Cart`, `Shop$Companion`, les lambdas et les classes locales suivant ce nom). Les cadres de la pile d'un programme Kotlin ouvrent leur fichier Kotlin.
+
+#### Un débogueur : points d'arrêt, pas à pas, pile d'appels et variables
+
+Un clic sur le numéro d'une ligne pose un point d'arrêt (ou **Ctrl+F8**) ; il devient une coche quand le débogueur l'a placé, un cercle gris quand il n'a pas pu. Les points d'arrêt suivent leur ligne quand du code est ajouté au-dessus et sont gardés entre deux sessions.
+
+**Maj+F9** (ou le bouton Déboguer de la barre de titre) débogue la configuration d'exécution choisie, sinon le fichier actif. La ligne où le programme est arrêté est surlignée dans l'éditeur. La fenêtre **Débogage** (**Alt+5**) montre la pile d'appels, les variables en arbre et la console, où une expression s'évalue. **F8**, **F7** et **Maj+F8** font le pas à pas principal, détaillé et sortant, **F9** reprend le programme, **Ctrl+F2** l'arrête.
+
+Les adaptateurs sont téléchargés et vérifiés la première fois : codelldb pour Rust, js-debug pour Node.js, debugpy pour Python, java-debug (dans jdtls) pour Java.
+
+#### Le débogueur : points d'arrêt conditionnels, espions, exceptions et attache à un processus
+
+Un point d'arrêt peut ne s'arrêter que si une condition est vraie, qu'après un nombre de passages, ou écrire un message au lieu de s'arrêter : un clic droit sur son point puis **Modifier le point d'arrêt…**, ou **Ctrl+Maj+F8**, ouvre la fenêtre **Points d'arrêt**, qui les liste tous. Un point conditionnel porte un point d'interrogation, un point qui écrit un message est un losange. Ces réglages sont gardés avec les points d'arrêt. La même fenêtre choisit les exceptions sur lesquelles chaque débogueur s'arrête (non interceptées, levées, paniques…).
+
+La fenêtre **Débogage** a des espions : des expressions évaluées à chaque arrêt dans le cadre choisi, gardées d'une session à l'autre (**+** pour en ajouter, double-clic pour en modifier, ou **Ajouter aux espions** sur une variable). Un double-clic sur une variable change sa valeur, quand le débogueur le permet.
+
+**Attacher à un processus…** (**Ctrl+Alt+F5**) débogue un programme qui tourne déjà : un programme natif avec codelldb, Python avec debugpy, Node.js par son inspecteur. Enfin, le code de sortie d'un programme Node.js est maintenant affiché.
+
+#### Docker, en plugin intégré
+
+Une fenêtre **Docker** (et un groupe **Docker** dans la fenêtre Services, Alt+8) liste les conteneurs, en cours et arrêtés, les images, les volumes et les réseaux du démon, avec la commande `docker` installée. Un conteneur se démarre, s'arrête, redémarre, se supprime après confirmation, s'inspecte, se suit dans ses logs ou s'ouvre dans un shell du terminal ; une image se lance (nom, ports, variables), se récupère par son nom ou se supprime. Les fichiers Compose du projet se démarrent et s'arrêtent, chaque service se lance depuis la gouttière de `compose.yaml`, et les Dockerfile sont colorés et construisent leur image depuis la gouttière ou le menu de l'arborescence. Sans `docker` ou sans son démon, la fenêtre l'explique, avec un lien pour l'installer.
+
+#### Une fenêtre TODO liste les commentaires TODO et FIXME du projet
+
+La fenêtre **TODO** (dans la barre des fenêtres d'outils, en bas) liste les commentaires du projet qui contiennent le mot TODO ou FIXME, groupés par fichier avec leur nombre, comme IntelliJ. Seuls les commentaires comptent, d'après la syntaxe de chaque langage ; les chaînes et le code sont ignorés, ainsi que les dépendances et les dossiers de compilation, comme pour la recherche dans le projet. Un clic ouvre le fichier à la ligne. La liste se lit en arrière-plan à la première ouverture, se relit avec le bouton Actualiser et suit chaque fichier enregistré.
+
+#### Fenêtres Structure (Alt+7) et Services (Alt+8), comme dans IntelliJ
+
+La fenêtre **Structure** (Alt+7, à gauche) montre le plan du fichier actif sous forme d'arbre, suit le curseur, se filtre et va au symbole d'un clic ; la fenêtre **Services** (Alt+8, en bas) réunit les configurations d'exécution avec leur état et des boutons pour les lancer, les arrêter ou afficher leur console, la session de débogage et les contextes Kubernetes. Les fenêtres Sessions IA et Kubernetes n'ont plus de raccourci, comme leurs équivalents d'IntelliJ.
+
+#### Git par blocs de modifications : annuler des lignes, valider une partie d'un fichier
+
+Un clic sur la marque d'une modification dans la gouttière de l'éditeur ouvre une fenêtre avec les anciennes lignes et **Annuler les modifications des lignes**, qui remet le bloc comme il est dans HEAD. **Ctrl+Alt+Z** fait de même pour le bloc du curseur, et l'action est aussi dans le menu contextuel du texte et dans celui de la gouttière. C'est une modification du document comme une autre : **Ctrl+Z** la reprend.
+
+Dans la fenêtre **Commit**, le fichier sélectionné montre ses blocs de modifications, chacun avec sa case à cocher : seuls les blocs cochés sont validés, la copie de travail ne change pas et le reste du fichier reste une modification. Un fichier dont une partie des blocs est décochée a une case à moitié cochée.
+
+#### Les dépendances résolues de chaque projet dans la fenêtre Gradle
+
+Chaque projet de la fenêtre **Gradle** a un nœud **Dépendances** : ses configurations (`compileClasspath`, `runtimeClasspath`, `testCompileClasspath`…) et l'arbre de leurs dépendances résolues, tel que `gradle dependencies` le donne. Gradle est interrogé en arrière-plan la première fois que le nœud est ouvert. Une version choisie par un conflit s'affiche `1.0 → 2.0`, et les marques du rapport sont gardées : `(*)` pour une dépendance déjà listée, `(c)` pour une contrainte, `(n)` pour une dépendance non résolue, `FAILED` en rouge. Le bouton **Filtrer** de la barre d'outils cherche une dépendance par son nom ou sa version et ouvre le chemin qui y mène.
+
+#### Un libellé dans l'historique local avant chaque refactorisation
+
+Comme IntelliJ, Atelier pose un libellé « Avant : <refactorisation> » dans l'historique local du projet avant un renommage, un changement de signature, un déplacement, une extraction (variable, constante, méthode), un inline ou une refactorisation proposée par le serveur de langage. Les modifications qu'un serveur de langage demande sur plusieurs fichiers reçoivent aussi le leur, sauf juste après une refactorisation qui a déjà posé le sien. On revient ainsi à l'état d'avant depuis Local History.
+
+#### Historique local d'un dossier et du projet, étiquettes
+
+L'historique local ne se limite plus à un fichier : **Afficher l'historique** dans le menu d'un dossier de l'arbre du projet, ou **Fichier › Historique local › Historique local du projet**, liste les versions gardées de tous les fichiers du dossier ou du projet, les plus récentes en premier, avec pour chacune l'heure, le chemin et sa nature (créé, modifié, supprimé). Un champ filtre la liste par chemin ou par étiquette. Choisir une version montre ce qu'elle a changé par rapport à la précédente, ou par rapport au fichier actuel ; on peut l'ouvrir en diff, la rétablir, ou **restaurer un fichier supprimé**. L'action **Poser une étiquette…** (raccourci à choisir dans le keymap) marque l'état du projet à un instant ; les étiquettes s'affichent dans les listes d'historique, et une étiquette « Avant la mise à jour du projet » est posée avant chaque mise à jour Git. Seuls les fichiers enregistrés à partir de cette version apparaissent dans l'historique d'un dossier : les versions plus anciennes restent visibles dans l'historique de leur fichier.
+
+#### Client HTTP : scripts et cURL
+
+Les scripts de réponse (`> {% … %}` ou `> ./script.js`) et les scripts avant la requête (`< {% … %}`) des fichiers `.http` s'exécutent avec Node.js, s'il est installé : `response` (statut, en-têtes, corps lu comme JSON, type de contenu), `client.test`, `client.assert`, `client.log`, `client.global.set/get`, et `request.variables.set`. Les valeurs de `client.global.set` deviennent des variables des requêtes suivantes pour la session. Les tests, logs et erreurs s'affichent dans un onglet Tests de la réponse. « Importer depuis cURL » insère au curseur la requête d'une commande `curl` collée (bash, PowerShell ou cmd) et « Copier en cURL » copie la requête sous le curseur en commande `curl`.
+
+#### Alt+Entrée propose une trentaine d'intentions de plus, comme IntelliJ
+
+Sur les conditions : inverser les opérandes d'une comparaison, appliquer la loi de De Morgan, inverser la condition d'un `if` (les blocs s'échangent), fusionner ou séparer des `if` imbriqués, transformer `else { if … }` en `else if`, renvoyer la condition au lieu de `true` et `false`, retirer le `else` superflu après un `return`. Sur les instructions : séparer ou joindre une déclaration et son affectation, mettre la valeur d'un appel dans une variable locale, utiliser ou développer une affectation composée (`x += 1`), convertir une fonction fléchée en fonction et l'inverse, mettre ou retirer les accolades d'une fonction fléchée, parcourir les éléments au lieu des index (`for…of`, `for (var x : liste)`), ajouter `await` (et `async` à la fonction), rendre une fonction `async`, envelopper une valeur Rust dans `Some(…)` ou `Ok(…)`, remplacer `.unwrap()` par `?`, trier les imports, joindre une ligne à la suivante. Sur les littéraux : une concaténation devient un gabarit de chaîne (JavaScript), un `format!` (Rust) ou une f-string (Python), `.format(…)` devient une f-string, les arguments de `format!` et `println!` entrent dans la chaîne, chaînes brutes, base d'un nombre (hexadécimal, décimal, binaire, octal) et casse de son suffixe (`10L`, `1.5f`).
+
+#### Alt+Entrée propose près de soixante intentions de plus, dans plus de langages
+
+Sur les conditions : une expression conditionnelle `c ? a : b` devient un `if`/`else` et l'inverse (aussi `a if c else b` en Python et `if (c) a else b` en Kotlin), s'inverse, et `a != null ? a : b` devient `a ?? b` (JavaScript, TypeScript, C#) ou `a ?: b` (Kotlin) ; une suite de `if … else if` sur une même valeur devient un `switch` (JavaScript, TypeScript, Java, C#) ou un `match` (Rust), un `switch` redevient une suite de `if` ; on ajoute un `else` à un `if` ou un cas `default` à un `switch` ; en Rust, `if let` devient un `match` et l'inverse, `if x.is_some()` devient `if let Some(x) = &x`. Sur les expressions : retirer une double négation `!!a`, simplifier `a == true` et `a == false`, remplacer `a && a.b` par `a?.b`, `== None` par `is None` et `len(a) == 0` par `not a` en Python, inverser `a.equals(b)` ou le remplacer par `Objects.equals(a, b)` (l'import est ajouté) en Java, retirer des parenthèses superflues. Sur les boucles : `for…of` devient `forEach` et l'inverse, une boucle Java sur les éléments devient une boucle sur les index, `range(len(a))` devient `enumerate(a)` en Python et `a.indices` devient `a.withIndex()` en Kotlin, `while true` devient `loop` en Rust ; la boucle sur les index devient aussi une boucle sur les éléments en C# (`foreach`) et en C++. Sur les déclarations : `let` devient `const` quand la variable n'est plus affectée, le type explicite s'écrit en Rust (`let n: i32 = 1`) ou remplace `var` en Java et C#, et `var` le remplace dans une méthode ; `const a = o.a, b = o.b` devient `const { a, b } = o`, `{ a: a }` devient `{ a }` et l'inverse, `val` et `var` s'échangent en Kotlin, un échange par une variable temporaire devient `a, b = b, a`. Sur les fonctions et les éléments : rendre public ou privé un élément Rust, rendre une fonction `const`, ajouter `#[derive(Debug)]`, ajouter `@Override` ou rendre une méthode `static` en Java, ajouter `-> None` ou passer de `lambda` à `def` et l'inverse en Python, ajouter ou retirer le type de retour et ajouter `: any` à un paramètre en TypeScript, passer d'un export nommé à un export par défaut et l'inverse, écrire une méthode d'objet en syntaxe abrégée. Sur les littéraux : séparer les chiffres d'un grand nombre par des `_` ou les retirer, joindre deux chaînes, convertir un gabarit de chaîne en concaténation, une chaîne Java avec des `\n` en bloc de texte, un caractère en chaîne et l'inverse. Mettre une valeur dans une variable locale marche aussi en Kotlin et en C#.
+
+#### Raccourcis clavier modifiables
+
+Dans Paramètres > Raccourcis clavier, un clic droit sur une action ajoute, retire ou rétablit ses raccourcis, comme dans IntelliJ : un raccourci déjà pris signale l'action qui l'a et propose de le lui retirer, et « Tout rétablir » revient au keymap IntelliJ (Windows). Les raccourcis de l'IDE, des fenêtres d'outils et des commandes des plugins suivent ces choix, jusque dans les menus et les infobulles.
+
+#### Choix du keymap et raccourcis de l'éditeur modifiables
+
+Paramètres › Keymap propose plusieurs keymaps : « IntelliJ (Windows/Linux) » (par défaut, inchangé), « IntelliJ (macOS) » (Cmd sur macOS, Meta ailleurs), « VS Code » (Ctrl+P aller au fichier, Ctrl+Maj+P palette de commandes, Ctrl+` terminal, F12 définition, Maj+F12 usages, F2 renommer, Ctrl+Maj+K supprimer la ligne, Alt+Haut/Bas déplacer la ligne, Ctrl+D occurrence suivante, Ctrl+B barre latérale…) et « Eclipse ». Un keymap change les raccourcis par défaut ; les raccourcis personnalisés sont gardés pour chaque keymap.
+
+Les commandes de l'éditeur deviennent des actions qu'on peut réaffecter : annuler et rétablir, dupliquer la ligne (Ctrl+D), supprimer la ligne (Ctrl+Y), joindre les lignes, changer la casse, commenter (Ctrl+/), étendre et réduire la sélection (Ctrl+W), déplacer la ligne ou l'instruction, ajouter l'occurrence suivante (Alt+J) et les autres commandes multi-curseurs, replier et déplier, ainsi que la complétion, les actions contextuelles, la navigation, les hiérarchies et les refactorisations de l'éditeur. Seuls les déplacements du curseur restent fixes, affichés en gris.
+
+#### Langages C et C++
+
+Les fichiers `.c`, `.h`, `.cpp`, `.hpp`, `.cc`, `.cxx`, `.hh` et `.hxx` ont une analyse locale avec tree-sitter (erreurs de syntaxe, structure avec structs, classes, enums, namespaces, typedefs et macros, occurrences, Ctrl+clic vers la déclaration, complétion des noms, des mots clés et de modèles), puis clangd quand il est installé : complétion, erreurs du compilateur et de clang-tidy, navigation à travers les en-têtes, renommage, actions rapides, indications en ligne et formatage avec clang-format. clangd est cherché dans le PATH (aussi `clangd-18`…) et dans les dossiers de LLVM ; « C/C++ : installer le serveur de langage » télécharge la version publiée de clangd, vérifiée par son SHA-256, dans le dossier de l'IDE. Un projet CMake sans `compile_commands.json` le signale une fois, et « C/C++ : écrire compile_commands.json » lance la commande cmake qui l'écrit dans `build/`. Une configuration d'exécution qui lance un programme compilé du projet (`./build/app`) se débogue avec codelldb.
+
+#### Langage C#
+
+Les fichiers `.cs` et `.csx` ont la complétion, les erreurs, la navigation, les références, le renommage, les infobulles, la structure et le formatage de `csharp-ls` (sur le PATH ou dans `~/.dotnet/tools`, installé par « C# : installer le serveur de langage » avec `dotnet tool install --global csharp-ls`), ou d'OmniSharp. Sans serveur, l'IDE lit le fichier lui-même : crochets non fermés, structure (espaces de noms, types, méthodes, propriétés), occurrences et complétion des noms. « C# : exécuter le projet » et le menu d'un `.csproj` lancent `dotnet run` comme une configuration d'exécution, et une icône dans la marge de `Main` aussi. Les tests xUnit, NUnit et MSTest ont leur icône dans la marge, se lancent avec `dotnet test` et leurs résultats, lus dans le rapport `.trx`, s'affichent dans la fenêtre Tests.
+
+#### Langage Go
+
+Les fichiers `.go` ont une analyse locale avec tree-sitter (erreurs de syntaxe, structure avec les champs et les méthodes sous leur type, occurrences, Ctrl+clic vers la déclaration, complétion des noms, des mots clés et de modèles comme `iferr`), puis gopls quand il est installé : complétion des membres et des paquets non importés, erreurs du compilateur, `go vet` et staticcheck, navigation, renommage, actions rapides, indications en ligne et formatage. gopls est cherché dans le PATH puis dans `$GOBIN`, `$GOPATH/bin` et `~/go/bin` ; « Go : installer le serveur de langage » lance `go install golang.org/x/tools/gopls@latest`. Sans gopls, gofmt formate. La gouttière lance `func main` et chaque fonction `Test…`, `Benchmark…`, `Example…` et `Fuzz…` ; les tests passent par `go test -json` et remplissent la fenêtre Tests. Rechercher partout propose `go run`, `go test`, `go build`, `go vet`, `go mod tidy` et `go generate` dans le module du fichier actif, et le débogueur prend en charge `go run` et `go test` avec Delve (`dlv dap`), installé au premier débogage si besoin.
+
+#### Langage Kotlin
+
+Les fichiers `.kt` et `.kts` sont colorés, et le serveur de langage de Kotlin (le `kotlin-lsp` de JetBrains ou le `kotlin-language-server` de fwcd sur le PATH, sinon la version de fwcd que l'IDE télécharge et vérifie depuis « Kotlin : installer le serveur de langage ») donne la complétion, les erreurs, la navigation, les références, le renommage, les infobulles, la structure et le formatage (ktfmt). Sans serveur, l'IDE lit le fichier lui-même : crochets, commentaires et chaînes non fermés, structure, occurrences, déclaration dans le fichier et complétion des mots-clés et des noms. Une icône dans la marge de `fun main` le lance par `gradle run` (plugin `application`) ou par `kotlinc` puis `java`, et les tests `@Test` passent par Gradle comme ceux de Java.
+
+#### Plein écran, mode sans distraction, mode zen et mode présentation, comme dans IntelliJ
+
+Le menu **Affichage › Apparence** (et Find Action, Ctrl+Maj+A) propose quatre modes : le **plein écran** ; le **mode sans distraction**, qui ne garde que l'éditeur, sans onglets, numéros de ligne, icônes de la marge, fil d'Ariane, fenêtres d'outils, barre de titre ni barre d'état, son texte en colonne au milieu ; le **mode zen**, les deux à la fois ; et le **mode présentation**, en plein écran avec une police plus grande (24 pt par défaut, à régler dans Paramètres › Apparence) et une interface agrandie. Échap ou la même commande quitte le mode et remet les fenêtres d'outils, la police et le zoom comme avant. Les quatre actions n'ont pas de raccourci par défaut, comme dans IntelliJ, et peuvent en recevoir un dans Paramètres › Keymap.
+
+#### Modifier la signature, et les refactorings du serveur de langage qui passent par une commande
+
+**Ctrl+F6** ouvre **Modifier la signature** sur la fonction ou la méthode au curseur (son nom, ses paramètres, ou un appel) : renommer, réordonner, ajouter, retirer ou renommer ses paramètres, avec la valeur que les appels donnent à un nouveau paramètre. La déclaration, son corps (paramètres renommés) et les appels trouvés par le langage suivent. En Java, jdtls fait la modification, méthodes redéfinies comprises ; en JavaScript, TypeScript et Rust, l'IDE la fait lui-même.
+
+**Refactor This** (**Ctrl+Alt+Maj+T**) propose aussi les refactorings que le serveur de langage fait en exécutant une commande (extraire une méthode, changer la signature… de jdtls) : l'IDE exécute la commande et applique les modifications que le serveur renvoie, dans les fichiers ouverts (annulables d'un coup) comme dans les autres, création, renommage et suppression de fichiers compris.
+
+#### Orthographe des noms du code
+
+La vérification de l'orthographe lit aussi les noms que le code déclare (après `fn`, `let`, `const`, `class`, `def`, `function`…), mot par mot : `parseHttpRequest`, `snake_case`, `MAX_SIZE` et les chiffres séparent les mots. Les noms seulement utilisés (ceux des bibliothèques) ne sont pas lus, ni les mots de deux lettres, ni les abréviations courantes (`ctx`, `cfg`, `idx`, `args`, `impl`…), ni les sigles d'un nom en camelCase, ni les mots ajoutés au dictionnaire. Alt+Entrée sur un mot mal écrit d'un nom propose « Renommer en … » avec les suggestions, par le renommage du langage. Un réglage (Éditeur › Général) l'éteint.
+
+#### Points d'arrêt désactivés et mis en sourdine
+
+Un point d'arrêt se désactive sans être retiré, comme dans IntelliJ : case « Activé » dans la fenêtre Points d'arrêt (Ctrl+Maj+F8) et dans la fenêtre de modification d'un point d'arrêt, ou commande « Désactiver le point d'arrêt » du menu de la gouttière. Il est dessiné en cercle vide (en losange vide pour un point de journalisation), reste enregistré avec le projet et n'est pas envoyé au débogueur ; le réactiver pendant une session le renvoie aussitôt. Le bouton « Mettre les points d'arrêt en sourdine » de la fenêtre Debug (et la case de la fenêtre Points d'arrêt) les désactive tous d'un coup sans les toucher : ils passent en gris, et la sourdine est gardée avec le projet.
+
+#### Profiler Go, C#, C et C++ et la JVM
+
+Profiler comprend maintenant d'autres langages :
+
+- **Go** : une configuration `go test` écrit son profil CPU (`-cpuprofile`), que `go tool pprof -raw` écrit en texte et que le profileur lit en flame graph, avec le fichier et la ligne de chaque fonction, les fonctions inlinées comprises ; une configuration `go run` construit le programme puis l'exécute sous samply.
+- **C# (.NET)** : une configuration `dotnet run` construit le projet puis exécute sa bibliothèque sous `dotnet-trace collect --format speedscope` (sans dotnet-trace, le message dit `dotnet tool install -g dotnet-trace`).
+- **C et C++** : le programme du dossier de construction est exécuté sous samply, aussi quand la configuration le construit d'abord (`cmake --build build && ./build/app`) et, sous Windows, sans son `.exe`.
+- **JVM (Java, Kotlin)** : une commande `java` est enregistrée par Java Flight Recorder et ses échantillons lus depuis `jfr print --json` ; `gradle run` est refusé avec ce qu'il faut faire.
+
+D'une ligne de plusieurs commandes, la dernière est profilée après les autres, et un texte que PowerShell a écrit en UTF-16 est lu.
+
+#### Profileur : les profils de samply dans l'IDE
+
+Profiler un programme Rust ou natif enregistre son profil avec samply (`samply record --save-only --unstable-presymbolicate`) puis l'affiche dans la fenêtre Profileur, en flame graph et en liste de fonctions, au lieu de l'ouvrir dans le navigateur. Les fonctions sont nommées avec les symboles que samply écrit à côté du profil, sinon par leur bibliothèque et leur adresse. « Ouvrir dans le navigateur » montre toujours le profil dans le Firefox Profiler (`samply load`). Un profil samply (`.json.gz`) de l'arborescence s'ouvre aussi dans le Profileur.
+
+#### Pull requests GitHub et merge requests GitLab
+
+La fenêtre **Pull requests** (sous-plugin GitHub de Git) liste les pull requests du dépôt — toutes, les miennes ou celles qui attendent ma revue ; ouvertes, fusionnées, fermées ou toutes — avec leur auteur, leurs branches, l'état de leurs vérifications et de leur revue, et une recherche. Une pull request s'ouvre avec sa description rendue en Markdown, ses fichiers (le diff de chacun s'ouvre dans un onglet, ou ses lignes s'affichent pour les commenter), ses revues, les conversations de ses revues et sa conversation.
+
+De là, on fait le checkout de sa branche, on la commente, on envoie une revue (approuver, demander des changements, commenter) avec des commentaires sur des lignes du diff, on la fusionne (commit de fusion, squash ou rebase, après confirmation, en supprimant la branche si demandé) ou on la ferme. **Créer une pull request…** pousse la branche courante et ouvre une pull request vers la base choisie, en brouillon si demandé.
+
+Tout passe par la CLI `gh`. Quand le remote est sur GitLab, la même fenêtre fait de même pour les merge requests avec la CLI `glab`, et dit comment l'installer quand elle manque.
+
+#### Rebase interactif et cherry-pick de modifications choisies
+
+Dans le log Git, **Rebase interactif à partir d'ici…** (menu d'un commit) ouvre la liste des commits de celui-ci jusqu'à HEAD, du plus ancien au plus récent, comme IntelliJ : chacun est gardé (pick), reformulé (reword, avec son nouveau message écrit dans la fenêtre), fusionné au précédent (squash, avec un message à lui ou les messages à la suite ; fixup) ou supprimé (drop), et se déplace en le glissant par sa poignée ou avec **Alt+Haut** / **Alt+Bas**. Le rebase se fait sans éditeur (la liste passe par `GIT_SEQUENCE_EDITOR`, les nouveaux messages par des fichiers du dépôt), les modifications locales mises de côté puis remises. S'il s'arrête sur un conflit, la fenêtre Commit montre son avancement et propose **Continuer**, **Passer** et **Abandonner** ; les conflits se résolvent dans la fenêtre de résolution habituelle.
+
+Dans les fichiers d'un commit, **Cherry-pick des modifications choisies…** liste les modifications du fichier, chacune avec sa case, et applique à la copie de travail celles qui sont cochées.
+
+#### Déplacer (F6) en Java, et une valeur à repérer pour un nouveau paramètre
+
+F6 ouvre Déplacer, comme dans IntelliJ : en Java, jdtls déplace une classe vers un autre paquetage, un membre statique vers une autre classe, ou une méthode d'instance vers le type d'un de ses champs ou paramètres. La destination se choisit dans une liste filtrable (la classe d'un membre statique se cherche ou se tape en nom qualifié), avec l'option de mettre à jour les références. Déplacer est aussi dans Refactoriser (Ctrl+Alt+Maj+T), et son raccourci se change dans Paramètres > Raccourcis clavier.
+
+Modifier la signature (Ctrl+F6) : un nouveau paramètre sans valeur aux appels y reçoit son nom, que l'éditeur sélectionne à chaque appel du fichier courant (un curseur par appel) pour taper la valeur une seule fois ; en Java, jdtls reçoit ce nom comme valeur par défaut.
+
+#### Schémas JSON et YAML de SchemaStore
+
+Le catalogue de SchemaStore (schemastore.org) donne le schéma de centaines de fichiers JSON et YAML d'après leur nom ou leur place (`tsconfig.json`, `.gitlab-ci.yml`, `docker-compose.yml`…) : il est téléchargé une fois, gardé dans le dossier de données d'Atelier et renouvelé chaque semaine ; le schéma d'un fichier est téléchargé la première fois qu'il sert, et gardé aussi. Sans réseau, ce qui a été gardé sert. Les problèmes, la complétion et les infobulles viennent de ce schéma ; ceux des plugins passent avant, et l'adresse qu'un fichier nomme (`$schema`) est elle aussi téléchargée. La barre d'état montre le schéma du fichier JSON ou YAML ouvert, et un clic en choisit un autre pour ce fichier (automatique, aucun, ou un schéma du catalogue), gardé d'une session à l'autre. Un réglage (Éditeur › Général) éteint les téléchargements.
+
+#### Les connexions de bases de données dans la fenêtre Services
+
+La fenêtre Services (Alt+8) a un groupe Bases de données : les connexions enregistrées du plugin Database, chacune avec son type (PostgreSQL, MySQL, Redis…). Un double-clic, ou le bouton Afficher, ouvre la fenêtre Database. La liste suit le fichier des connexions : une connexion ajoutée ou supprimée dans le plugin y apparaît ou en disparaît.
+
+#### Une description pour les signets
+
+Ctrl+F11 (Alt+F3 avec le clavier macOS) ouvre la boîte du signet de la ligne du curseur : une description et un numéro de 1 à 9, ou aucun ; la ligne reçoit un signet si elle n'en a pas. La description s'affiche dans la liste des signets (Shift+F11), où on la cherche aussi, et en info-bulle de la marque du signet dans la gouttière. F2 dans la liste, ou Modifier la description du signet… dans le menu de la gouttière, la change. Les signets enregistrés sans description se lisent comme avant.
+
+#### La structure du projet : modules, SDK, dossiers et bibliothèques
+
+**Fichier › Structure du projet…** (**Ctrl+Alt+Maj+S**) liste les modules du projet : les modules Maven de l'arbre des `pom.xml`, les projets Gradle de `settings.gradle`, les membres d'un espace de travail Cargo et les paquets d'un espace de travail npm ou pnpm. Pour chacun : son SDK et son niveau de langage quand le build les précise (version de Java, toolchain, édition de Rust, `engines` de Node.js, cible de TypeScript), ses dossiers de sources et de tests, et ses bibliothèques, avec un filtre. La fenêtre est en lecture seule ; le bouton **Ouvrir** ouvre le fichier de build du module pour le changer.
+
+#### Structure du projet modifiable et catalogue de versions Gradle
+
+La fenêtre Structure du projet (Ctrl+Alt+Maj+S) modifie maintenant le fichier de build du module : niveau de langage (propriétés `maven.compiler.*` ou réglages du plugin du compilateur Maven, `java { toolchain }` / `sourceCompatibility` de Gradle, `edition` de Cargo), SDK (`rust-version` de Cargo, `engines.node` de `package.json`), ajout et retrait d'une dépendance (`<dependency>` Maven, ligne `implementation(...)` Gradle, `[dependencies]` de Cargo ; `npm install`, `pnpm add`, `yarn add` ou `bun add` lancé dans le terminal pour Node.js) et dossiers de sources et de tests de Maven et Gradle. Chaque modification ne touche que les lignes concernées, garde la mise en forme et les commentaires, s'affiche d'abord en aperçu puis se fait dans l'éditeur du fichier, où Annuler la défait.
+
+Le catalogue de versions de Gradle (`gradle/libs.versions.toml`) est lu : les dépendances `libs.x.y` et `libs.bundles.x` s'affichent avec le module et la version qu'elles désignent, `libs.versions.x` donne la version de Java, et la fenêtre Gradle montre un nœud « Catalogue de versions » (versions, bibliothèques, bundles et plugins).
+
+#### Synchronisation des paramètres par un Gist GitHub privé
+
+La page **Paramètres › Synchronisation des paramètres** propose trois choix : désactivée, un dossier synchronisé (comme avant) ou un **Gist GitHub privé**, à la manière du Settings Sync d'IntelliJ mais avec votre propre compte GitHub, par la CLI GitHub (`gh api`).
+
+Le Gist, secret et décrit « Atelier IDE settings », contient `atelier-settings.json` (exactement le fichier de l'export : jamais une clé d'API, un jeton ni ce qui appartient à la machine) et `atelier-sync.json` (date d'écriture, identifiant aléatoire de la machine, version de l'IDE). La page dit sous quel compte `gh` est connecté, ou propose de lancer `gh auth login` dans un terminal ; elle crée le Gist, ou se connecte à un Gist existant (id ou URL collés, ou Gist « Atelier IDE settings » trouvé dans le compte) pour une deuxième machine, et offre **Synchroniser maintenant**, **Envoyer les paramètres de cette machine**, **Récupérer les paramètres du Gist** et **Déconnecter** (le Gist reste sur GitHub).
+
+Au démarrage, le Gist est lu en arrière-plan et ses paramètres sont pris quand une autre machine les a écrits plus récemment ; quand les paramètres changent, ils sont envoyés dix secondes plus tard, les changements de ces secondes ensemble. Avant de prendre les paramètres du Gist, ceux de la machine sont gardés dans le dossier de données (`settings-backup-<date>.json`, les cinq derniers) et une notification « Paramètres mis à jour depuis le Gist » propose de les annuler. Sans `gh` ou sans connexion à GitHub, la raison est affichée et rien n'est fait.
+
+#### Fermer un terminal ou l'IDE prévient des programmes encore en cours
+
+Fermer un volet, un onglet ou une fenêtre de terminal, ou quitter l'IDE, demande confirmation quand un programme tourne encore dans un de ses shells, et le nomme.
+
+#### Les motifs de la fenêtre TODO, et un filtre
+
+Settings > Editor > TODO liste les motifs des commentaires TODO, comme IntelliJ : des expressions régulières, chacune sensible ou non à la casse, `\btodo\b.*` et `\bfixme\b.*` par défaut. Un motif invalide est signalé sous son champ et ignoré. La fenêtre TODO les utilise et relit le projet quand ils changent. Elle a un champ de filtre, qui garde les TODO dont le texte ou le chemin du fichier contient ce qui est tapé. Sa commande `window.todo.list` n'a pas de raccourci par défaut (Alt+6 est celui de Problems) et s'en voit donner un dans Settings > Keymap.
+
+#### TOML : serveur de langage et schémas
+
+Les fichiers TOML ont les erreurs, la complétion des clés et les infobulles de taplo (sur le PATH, sinon téléchargé et vérifié par l'IDE depuis « TOML : installer le serveur de langage »). `Cargo.toml`, `pyproject.toml`, `rust-toolchain.toml` et `.cargo/config.toml` sont vérifiés d'après leurs schémas de SchemaStore. Sans taplo, l'IDE montre les erreurs de syntaxe et complète les tables, les clés de `[package]`, `[profile.*]` et `[lib]`, les champs d'une dépendance et les éditions d'un `Cargo.toml`.
+
+#### Le visualiseur web sous Linux
+
+Le visualiseur web s'ouvre aussi sous Linux, avec WebKitGTK, dans la fenêtre principale de l'IDE comme sous Windows et macOS. Il a besoin d'une fenêtre X11 : sous Wayland, il dit comment lancer l'IDE avec X11 (par XWayland) et propose d'ouvrir la page dans le navigateur du système. WebKitGTK 4.1 doit être installé (`libwebkit2gtk-4.1`).
+
+### Fixes
+
+- Bibliothèques à jour : egui 0.38, similar 3, fancy-regex 0.21 et wry 0.58
+
+#### Les modifications d'un serveur de langage vont dans l'éditeur ouvert
+
+Quand un serveur de langage modifie un fichier ouvert (refactorisation, renommage, déplacement), les modifications sont faites dans l'éditeur, à leur place, et s'annulent en une fois : le curseur, les blocs repliés et les marques restent sur leur code, et le fichier n'est pas écrit sur le disque, même avec des modifications non enregistrées. Un fichier ouvert que le serveur renomme est déplacé tel qu'il est sur le disque, et son onglet le suit sans perdre ce qui n'était pas enregistré. Les fichiers qui ne sont pas ouverts restent écrits sur le disque.
+
+#### Coller un gros texte ne fait plus planter l'IDE
+
+Coller un gros texte, par exemple d'une seule ligne par-dessus un fichier plus long, pouvait arrêter l'IDE (« index out of bounds » dans l'éditeur). Une ligne qui n'existe plus est maintenant lue comme vide.
+
+#### Docker : « Inspecter » dans un onglet, une console par conteneur
+
+« Inspecter » un conteneur, une image, un volume ou un réseau ouvre son JSON dans un onglet de l'éditeur en lecture seule, coloré, au lieu d'un panneau à droite de la fenêtre Docker ; le même élément inspecté à nouveau reprend son onglet. Les logs, Compose up et la construction d'une image s'exécutent dans une console par conteneur, service ou image, que la commande suivante sur le même élément reprend, sans ajouter de configuration d'exécution temporaire. Dans Kubernetes, Describe et YAML s'ouvrent aussi dans un onglet en lecture seule.
+
+#### Les refactorisations lisent les fichiers ouverts dans leur éditeur
+
+Changer la signature (JavaScript, TypeScript, Rust) et renommer lisent un fichier ouvert dans son éditeur, avec ses modifications non enregistrées, et non plus sur le disque : les appels et les noms changent à leur place, même quand le fichier a changé depuis son dernier enregistrement. Un fichier ouvert change dans son éditeur et s'annule en une fois ; seuls les fichiers qui ne sont pas ouverts sont écrits sur le disque. Avant un renommage, le serveur de langage reçoit le texte des fichiers ouverts qui ont changé sans être affichés, pour que les places qu'il donne soient celles de l'éditeur.
+
+#### La gouttière des vues scindées est celle de l'éditeur principal
+
+Un fichier ouvert dans un autre groupe d'éditeurs montre la même gouttière que dans l'éditeur principal : marques de modification Git, icônes d'exécution (tests, `main`, requêtes HTTP, Dockerfile et services Compose), barres de couverture, annotations Git, points d'arrêt et ligne d'exécution du débogueur, et le menu de la gouttière. Un clic sur une icône d'exécution ou une entrée du menu agit sur le fichier de cette vue, pas sur celui de l'éditeur actif. Les deux éditeurs construisent leur gouttière au même endroit, pour rester identiques.
+
 ## 0.8.0 (2026-12-16)
 
 ### Features
